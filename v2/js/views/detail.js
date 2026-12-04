@@ -266,11 +266,16 @@ function carryHtml(c) {
     : html`<button class="carry" data-act="carry" aria-label="本選考に引き継ぐ">本選考へ ›</button>`;
 }
 
-function fullHtml(c) {
+function headInnerHtml(c) {
   const st = Domain.viewStatus(c, new Date());
   const col = st === 'waiting' ? 'var(--wait)' : (st === 'offer' || st === 'joined') ? 'var(--go)' : 'var(--muted)';
   const tabs = [['info', '概要'], ['events', '予定 ' + store.eventsOf(c.id).length], ['route', '選考ルート']];
-  return html`<div class="card-head"><div class="grab"></div><button class="sideclose" data-act="close-detail" aria-label="閉じる"><svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 2l8 8M10 2l-8 8"/></svg></button><div style="display:flex;align-items:center;gap:12px">${logo(c, 56)}<div><div style="font-size:19px;font-weight:700;letter-spacing:-.01em">${c.name}</div><div style="font-family:var(--mono);font-size:11px;color:${col};margin-top:3px">${Domain.position(c)} ${LABEL[st]}</div></div></div><div class="tabs">${tabs.map(([k, lab]) => html`<button data-act="tab" data-v="${k}" class="${ui.tab === k ? 'on' : ''}">${lab}</button>`)}${carryHtml(c)}</div></div><div class="tab-pane">${tabContent(c)}</div>`;
+  return html`<div class="grab"></div><button class="sideclose" data-act="close-detail" aria-label="閉じる"><svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 2l8 8M10 2l-8 8"/></svg></button><div style="display:flex;align-items:center;gap:12px">${logo(c, 56)}<div><div style="font-size:19px;font-weight:700;letter-spacing:-.01em">${c.name}</div><div style="font-family:var(--mono);font-size:11px;color:${col};margin-top:3px">${Domain.position(c)} ${LABEL[st]}</div></div></div><div class="tabs">${tabs.map(([k, lab]) => html`<button data-act="tab" data-v="${k}" class="${ui.tab === k ? 'on' : ''}">${lab}</button>`)}${carryHtml(c)}</div>`;
+}
+
+function fullParts(c) {
+  const head = headInnerHtml(c), pane = tabContent(c);
+  return { head, pane, full: html`<div class="card-head">${head}</div><div class="tab-pane">${pane}</div>` };
 }
 
 export function sideEmpty() {
@@ -280,29 +285,46 @@ export function sideEmpty() {
   setHtml(el, html`<div id="sideEmpty"><div style="font-size:22px;font-weight:700;letter-spacing:.2em;color:rgba(255,255,255,.14)">就活</div><div>左の一覧から会社を選ぶと<br>ここに詳細が出ます。</div></div>`);
 }
 
-/* 同じ会社を描き直すときは、スクロール位置と書きかけの値を残す。
+/* 同じ会社を描き直すときは、前と同じ HTML なら触らない（保存完了の応答で2回描き直さない）。
+   変わった部分も .tab-pane 自体は残して中身だけ差し替える。要素を作り直して scrollTop を書き戻すと強制リフローになるため。
    見出しとタブの中身の動きも止める。保存のたびに流れ直すと、画面が跳ねて見えるので */
-function paintInto(card, c) {
+function paintInto(card, c, force) {
   const same = card.dataset.id === c.id;
-  const pane = card.querySelector('.tab-pane');
-  const y = pane ? pane.scrollTop : 0;
-  const snap = same ? snapFields(card) : null;
-  keepLogos(card, () => setHtml(card, fullHtml(c)));
+  const parts = fullParts(c);
+  const head = same ? card.querySelector('.card-head') : null;
+  const pane = same ? card.querySelector('.tab-pane') : null;
+  if (same && head && pane) {
+    if (head.style.animation !== 'none') head.style.animation = 'none';
+    if (pane.style.animation !== 'none') pane.style.animation = 'none';
+    const headSame = !force && card._headHtml === parts.head.s;
+    const paneSame = !force && card._paneHtml === parts.pane.s;
+    if (headSame && paneSame) return;
+    const snap = snapFields(card);
+    if (!headSame) {
+      keepLogos(head, () => setHtml(head, parts.head));
+      card._headHtml = parts.head.s;
+    }
+    if (!paneSame) {
+      setHtml(pane, parts.pane);
+      card._paneHtml = parts.pane.s;
+      bindReorder(pane.querySelector('.rlist'), { onMove: moveStage, onRemove: removeStageAt });
+    }
+    restoreFields(card, snap);
+    const kindSel = card.querySelector('#evKind'), kindBox = card.querySelector('#evKindOwnWrap');
+    if (kindSel && kindBox && kindSel.value === KIND_OWN) kindBox.style.display = 'block';
+    return;
+  }
+  keepLogos(card, () => setHtml(card, parts.full));
+  card._headHtml = parts.head.s;
+  card._paneHtml = parts.pane.s;
   bindReorder(card.querySelector('.rlist'), { onMove: moveStage, onRemove: removeStageAt });
   card.dataset.id = c.id;
-  if (same) {
-    const head = card.querySelector('.card-head');
-    const np = card.querySelector('.tab-pane');
-    if (head) head.style.animation = 'none';
-    if (np) { np.style.animation = 'none'; np.scrollTop = y; }
-  }
-  restoreFields(card, snap);
   /* 描き直しても「自分で入力…」を選んだままなら、名前の欄も開いたままにする */
   const kindSel = card.querySelector('#evKind'), kindBox = card.querySelector('#evKindOwnWrap');
   if (kindSel && kindBox && kindSel.value === KIND_OWN) kindBox.style.display = 'block';
 }
 
-export function renderDetail() {
+export function renderDetail(force) {
   const c = current();
   if (!c) {
     ui.openId = null;
@@ -317,12 +339,18 @@ export function renderDetail() {
       card = side.querySelector('.card');
     }
     side.dataset.id = c.id;
-    paintInto(card, c);
+    paintInto(card, c, force);
     return;
   }
   const card = document.querySelector('#sheet .sheet .card');
-  if (card && card.classList.contains('detail')) { paintInto(card, c); return; }
-  showSheet(html`<div class="sheet"><div class="card detail" data-id="${c.id}">${fullHtml(c)}</div></div>`);
+  if (card && card.classList.contains('detail')) { paintInto(card, c, force); return; }
+  const parts = fullParts(c);
+  showSheet(html`<div class="sheet"><div class="card detail" data-id="${c.id}">${parts.full}</div></div>`);
+  const openedCard = document.querySelector('#sheet .sheet .card.detail');
+  if (openedCard) {
+    openedCard._headHtml = parts.head.s;
+    openedCard._paneHtml = parts.pane.s;
+  }
 }
 
 /* 詳細を開く。同じ会社を開き直したときも、開いたときの動きは見せる */
@@ -465,14 +493,18 @@ export const detailActions = {
     ui.tab = el.dataset.v;
     const r = root();
     if (!r) return;
-    /* タブのボタンだけを付け直す（同じ列の「本選考へ ›」の見た目は変えない） */
-    r.querySelectorAll('.tabs [data-act="tab"]').forEach((b) => { b.className = b.dataset.v === ui.tab ? 'on' : ''; });
     const pane = r.querySelector('.tab-pane');
     const c = current();
+    /* DOM を書き換える前にスクロール位置を戻す。setHtml の直後に scrollTop を触ると強制リフローになるため */
+    if (pane && pane.scrollTop) pane.scrollTop = 0;
+    /* タブのボタンだけを付け直す（同じ列の「本選考へ ›」の見た目は変えない） */
+    r.querySelectorAll('.tabs [data-act="tab"]').forEach((b) => { b.className = b.dataset.v === ui.tab ? 'on' : ''; });
     if (pane && c) {
-      setHtml(pane, tabContent(c));
+      const paneH = tabContent(c);
+      setHtml(pane, paneH);
+      const card = r.classList.contains('card') ? r : r.querySelector('.card');
+      if (card) { card._headHtml = headInnerHtml(c).s; card._paneHtml = paneH.s; }
       bindReorder(pane.querySelector('.rlist'), { onMove: moveStage, onRemove: removeStageAt });
-      pane.scrollTop = 0;
       /* 中身が横から入る動きを流し直す。swap と swap-b を交互に付ける（app.css） */
       /* 保存で描き直したときに付けた「動かさない」（animation:none）は外す。残っているとタブの動きも止まる */
       pane.style.animation = '';

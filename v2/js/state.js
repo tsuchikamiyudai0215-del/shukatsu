@@ -23,6 +23,7 @@ export function swapTerms() {
 export const ui = {};
 
 export function resetUi() {
+  bindMedia();
   applyTermOrder();
   const saved = storage.getJson('ui', {});
   ui.page = PAGES.includes(saved.page) ? saved.page : 'list';
@@ -76,6 +77,52 @@ export function rememberStage(name) {
   if (name && !a.includes(name)) { a.push(name); storage.setJson('stages', a); }
 }
 
+/* 画面の幅は matchMedia の change で覚えておく。DOM を書き換えた直後に window.innerWidth を読むと
+   ブラウザがレイアウトを計算し直してしまうため。jsdom など matchMedia の無い環境では innerWidth を使う */
+let mqWide = null;
+let wide = false;
+let onMqWide = null;
+let mqTwo = null;
+let twoCol = false;
+let onMqTwo = null;
+
+function watchMq(query, onChange) {
+  const mq = window.matchMedia(query);
+  if (mq.addEventListener) mq.addEventListener('change', onChange);
+  else if (mq.addListener) mq.addListener(onChange);
+  return mq;
+}
+
+function unwatchMq(mq, onChange) {
+  if (!mq || !onChange) return;
+  if (mq.removeEventListener) mq.removeEventListener('change', onChange);
+  else if (mq.removeListener) mq.removeListener(onChange);
+}
+
+function bindMedia() {
+  unbindMedia();
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+  onMqWide = (e) => { wide = e.matches; };
+  mqWide = watchMq('(min-width: 1000px)', onMqWide);
+  wide = mqWide.matches;
+  onMqTwo = (e) => { twoCol = e.matches; };
+  mqTwo = watchMq('(min-width: 820px)', onMqTwo);
+  twoCol = mqTwo.matches;
+}
+
+export function unbindMedia() {
+  unwatchMq(mqWide, onMqWide);
+  unwatchMq(mqTwo, onMqTwo);
+  mqWide = mqTwo = onMqWide = onMqTwo = null;
+}
+
 export function isWide() {
+  if (mqWide) return wide;
   return window.innerWidth >= 1000;
+}
+
+/* 記録タブが2列になる幅（app.css の @media (min-width:820px) と合わせる） */
+export function isTwoCol() {
+  if (mqTwo) return twoCol;
+  return window.innerWidth >= 820;
 }

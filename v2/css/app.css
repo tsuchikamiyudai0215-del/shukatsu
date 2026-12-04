@@ -291,7 +291,7 @@ button,select,input{font-family:var(--body)}
   background:none;color:var(--go);font-size:11.5px;font-weight:500;opacity:.8;white-space:nowrap}
 .tabs .carry.done{color:var(--dim);opacity:1;cursor:default}
 .tab-pane{flex:1 1 auto;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;
-  touch-action:pan-y;-webkit-overflow-scrolling:touch;contain:layout style;
+  touch-action:pan-y;-webkit-overflow-scrolling:touch;contain:layout paint style;
   padding-bottom:32px;padding-right:4px;animation:tabPaneIn .42s var(--spring) both}
 @keyframes tabPaneIn{
   from{opacity:0;transform:translate3d(16px,0,0)}

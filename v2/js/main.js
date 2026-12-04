@@ -6,14 +6,14 @@
  * start() で始め、戻り値の関数で止める（テストで何度も起動し直すため）。
  */
 import { html, setHtml } from './html.js';
-import { ui, resetUi, saveUi, TERMS, swapTerms, isWide } from './state.js';
+import { ui, resetUi, saveUi, TERMS, swapTerms, isWide, unbindMedia } from './state.js';
 import * as store from './store.js';
 import { hasConfig, clearConfig, note, abortStale } from './api.js';
-import { resetLogos, hydrate, logoLoaded, logoFailed, onLogoChange, importLegacyManual } from './logo.js';
+import { resetLogos, hydrate, logoLoaded, logoFailed, onLogoChange, importLegacyManual, collectLogos } from './logo.js';
 import { toast, staleShow, staleHide, busy, clearNoticeTimers } from './ui/notice.js';
 import { initSheet, closeSheet, closeThen, dropSheet, isSheetOpen } from './ui/sheet.js';
 import { attachLiquid } from './ui/liquid.js';
-import { renderList, tickHero, applyFilter } from './views/list.js';
+import { renderList, tickHero, applyFilter, resetListCache } from './views/list.js';
 import { renderPassport } from './views/passport.js';
 import { renderDetail, openDetail, closeDetail, sideEmpty, detailShown, detailActions, detailChanges, onDetailRerender, onToggle } from './views/detail.js';
 import { openAdd, suggest, addActions, resetAdd } from './views/add.js';
@@ -24,8 +24,10 @@ import { isEditing } from './views/fields.js';
 let cleanups = [];
 let booted = false;
 let detailDirty = false;
-/* スマホでシートを開いている間に、一覧の描き直しを見送ったか。閉じたときに、見送ったときだけ描き直す */
+/* スマホでシートを開いている間や記録タブを見ている間に、一覧の描き直しを見送ったか。戻ったときに作り直す */
 let listDirty = false;
+/* 記録タブへ移るときに一覧の要素を退避しておく。変わっていなければ戻るときにそのまま使い回す */
+let listStash = null;
 let enterTimer = 0;
 let lastFetch = 0;
 
@@ -98,11 +100,38 @@ function renderAll(pageChanged) {
   if (!pageChanged) { clearTimeout(enterTimer); const v = document.getElementById('view'); if (v) v.classList.remove('enter'); }
   /* スマホで詳細などを開いている間は、後ろの見えない一覧を描き直さない。保存のたびに60社分を描き直すと、手前の操作が引っかかる。
      見送ったことを覚えておき、閉じたときに1回だけ描き直す（closedSheet） */
-  const hidden = !pageChanged && !isWide() && isSheetOpen() && document.getElementById('view');
-  if (hidden) listDirty = true;
-  else {
+  const view = document.getElementById('view');
+  const hidden = !pageChanged && !isWide() && isSheetOpen() && view;
+  if (hidden) { listDirty = true; listStash = null; }
+  else if (ui.page === 'pass') {
+    /* 記録タブへ移るとき、今見ている一覧が最新なら要素ごと退避しておく。
+       記録タブを見ている間に保存や更新が来たら退避を捨て、戻るときに作り直す */
+    if (pageChanged && !listDirty && view && view.querySelector('.lanes')) {
+      collectLogos(view);
+      const lanes = view.querySelector('.lanes');
+      if (lanes) lanes.classList.remove('filt-in', 'filt-in-b');
+      const frag = document.createDocumentFragment();
+      while (view.firstChild) frag.appendChild(view.firstChild);
+      listStash = { frag, term: ui.term, next: view.dataset.next || '' };
+    } else if (!pageChanged) {
+      listDirty = true;
+      listStash = null;
+    }
+    renderPassport();
+  } else {
+    const nextAt = listStash && listStash.next ? parseInt(listStash.next, 10) : 0;
+    const expired = !!(nextAt && nextAt <= Date.now());
+    const canReuse = !listDirty && listStash && listStash.term === ui.term && !expired && view;
     listDirty = false;
-    if (ui.page === 'pass') renderPassport(); else renderList(() => { if (!isEditing()) renderAll(); });
+    if (canReuse) {
+      view.replaceChildren(listStash.frag);
+      view.dataset.next = listStash.next;
+      listStash = null;
+      tickHero(() => { if (!isEditing()) renderAll(); });
+    } else {
+      listStash = null;
+      renderList(() => { if (!isEditing()) renderAll(); });
+    }
   }
   if (pageChanged) enter();
   if (ui.openId) {
@@ -123,6 +152,8 @@ function editingInDetail() {
 
 function setTerm(i) {
   ui.term = TERMS[i];
+  listDirty = true;
+  listStash = null;
   saveUi();
   window.scrollTo(0, 0);
   renderAll(true);
@@ -221,6 +252,8 @@ async function connect() {
     store.clearData();
     resetLogos();
     ui.openId = null;
+    listDirty = true;
+    listStash = null;
   }
   renderConnecting();
   try {
@@ -240,7 +273,7 @@ async function connect() {
 const actions = Object.assign({
   open: (el) => openDetail(el.dataset.id),
   term: (el) => setTerm(+el.dataset.v),
-  'swap-terms': () => { swapTerms(); renderAll(); toast(TERMS[0] + 'を先に並べました。', true); },
+  'swap-terms': () => { swapTerms(); listDirty = true; listStash = null; renderAll(); toast(TERMS[0] + 'を先に並べました。', true); },
   page: (el) => setPage(el.dataset.v),
   search: () => openSearch(),
   add: () => { if (!isWide()) ui.openId = null; openAdd(); },
@@ -275,7 +308,7 @@ const actions = Object.assign({
     });
   },
   setup: () => connect(),
-  'setup-open': () => { ui.openId = null; dropSheet(); renderSetup('', true); },
+  'setup-open': () => { ui.openId = null; listDirty = true; listStash = null; dropSheet(); renderSetup('', true); },
   'setup-cancel': () => {
     setHtml(document.getElementById('app'), html``);
     renderAll(true);
@@ -286,6 +319,8 @@ const actions = Object.assign({
     clearConfig();
     store.clearData();
     ui.openId = null;
+    listDirty = true;
+    listStash = null;
     renderSetup();
   }
 }, detailActions, addActions);
@@ -346,13 +381,14 @@ function onStoreError(e) {
 // ============================================================
 
 function pullToRefresh() {
-  let y0 = 0, x0 = 0, pulling = false, dist = 0, locked = false, lastScroll = 0, raf = 0;
+  let y0 = 0, x0 = 0, pulling = false, dist = 0, locked = false, shown = false, lastScroll = 0, raf = 0, resetTimer = 0;
   const el = () => document.getElementById('ptr');
   /* 指の動きは1コマに何回も届く。そのたびに書くと無駄なので、次の描画の前に1回だけ、そのときの距離で書く */
   const draw = () => {
     raf = 0;
     if (!pulling) return;
     const p = el(); if (!p) return;
+    shown = true;
     const t = Math.min(1, dist / 90);
     p.style.opacity = t.toFixed(2);
     p.style.transform = 'translate3d(-50%,' + Math.min(56, dist * 0.6) + 'px,0) scale(' + (0.7 + t * 0.3).toFixed(2) + ')';
@@ -361,12 +397,15 @@ function pullToRefresh() {
   };
   const reset = () => {
     if (raf) { cancelAnimationFrame(raf); raf = 0; }
+    if (!shown) return;
+    shown = false;
     const p = el(); if (!p) return;
     p.classList.remove('spin');
     p.style.transition = 'opacity .3s var(--ease),transform .5s var(--spring)';
     p.style.opacity = '0';
     p.style.transform = 'translate3d(-50%,-40px,0) scale(.7)';
-    setTimeout(() => { p.style.transition = ''; }, 520);
+    clearTimeout(resetTimer);
+    resetTimer = setTimeout(() => { p.style.transition = ''; }, 520);
   };
   listen(window, 'scroll', () => { lastScroll = Date.now(); }, { passive: true });
   listen(document, 'touchstart', (e) => {
@@ -381,8 +420,9 @@ function pullToRefresh() {
     if (e.touches.length !== 1) { pulling = false; reset(); return; }
     const dy = e.touches[0].clientY - y0, dx = e.touches[0].clientX - x0;
     if (!locked) {
-      if (Math.abs(dx) > Math.abs(dy)) { pulling = false; reset(); return; }
+      if (Math.abs(dx) > Math.abs(dy)) { pulling = false; return; }
       if (Math.abs(dy) < 8) return;
+      if (dy <= 0 || window.scrollY > 0) { pulling = false; return; }
       locked = true;
     }
     dist = dy;
@@ -393,13 +433,14 @@ function pullToRefresh() {
     if (!pulling) return;
     pulling = false;
     if (raf) { cancelAnimationFrame(raf); raf = 0; }
+    /* 普通のタップなど、リングを一度も動かしていないときは reset でスタイルを書き換えない */
     if (!(dist > 110 && locked && hasConfig())) { reset(); return; }
     const p = el();
-    if (p) { p.classList.add('spin'); p.style.opacity = '1'; p.style.transform = 'translate3d(-50%,40px,0) scale(1)'; }
+    if (p) { shown = true; p.classList.add('spin'); p.style.opacity = '1'; p.style.transform = 'translate3d(-50%,40px,0) scale(1)'; }
     if (await refresh(true)) toast('最新に更新しました。', true);
     reset();
   }, { passive: true });
-  cleanups.push(() => { if (raf) cancelAnimationFrame(raf); });
+  cleanups.push(() => { if (raf) cancelAnimationFrame(raf); clearTimeout(resetTimer); });
 }
 
 /*
@@ -446,6 +487,8 @@ export function start() {
   booted = false;
   detailDirty = false;
   listDirty = false;
+  listStash = null;
+  resetListCache();
   clearTimeout(enterTimer);
   refreshing = null;
   resetUi();
@@ -475,7 +518,7 @@ export function start() {
   listen(document, 'error', (e) => { if (e.target.tagName === 'IMG' && e.target.closest('.logo')) logoFailed(e.target); }, true);
   /* 入力が終わったら、待たせていた詳細の描き直しをする */
   listen(document, 'focusout', () => setTimeout(() => {
-    if (detailDirty && !isEditing()) { detailDirty = false; if (ui.openId) renderDetail(); }
+    if (detailDirty && !isEditing()) { detailDirty = false; if (ui.openId) renderDetail(true); }
   }, 0));
   /* 画面を離れるときは、待たせている保存を送り切る */
   listen(document, 'visibilitychange', () => {
@@ -495,6 +538,8 @@ export function start() {
     syncPills();
     if (isWide() === wasWide) return;
     wasWide = isWide();
+    listDirty = true;
+    listStash = null;
     dropSheet();
     renderAll(true);
   });
@@ -514,6 +559,7 @@ export function start() {
     ready,
     stop() {
       clearTimeout(enterTimer);
+      unbindMedia();
       cleanups.forEach((fn) => { try { fn(); } catch (e) { /* 何もしない */ } });
       cleanups = [];
       store.resetStore();

@@ -120,6 +120,15 @@ function heroHtml(hero, now) {
   return html`<div class="hero" data-act="open" data-id="${c.id}"><div class="lab" style="margin:0">${head}</div><div style="display:flex;align-items:center;gap:10px;margin-top:10px">${logo(c, 46)}<h1>${c.name}</h1></div><div style="font-family:var(--mono);font-size:11px;color:var(--muted);margin-top:6px;letter-spacing:.06em">${stage} ${fdate(hero.at)}${showTime ? ' ' + ftime(hero.at) : ''}</div><div class="cd" id="heroCd" data-at="${hero.at}" data-until="${until}"></div></div>`;
 }
 
+/* 最後に #view へ入れた一覧の HTML 文字列。次も同じ文字列なら DOM を作り直さない */
+let lastView = null;
+let lastHtml = '';
+
+export function resetListCache() {
+  lastView = null;
+  lastHtml = '';
+}
+
 export function renderList(onEmptyReset) {
   const view = document.getElementById('view');
   if (!view) return;
@@ -171,7 +180,13 @@ export function renderList(onEmptyReset) {
     return html`<section class="lane${hidden(g.k) ? ' is-filt-hidden' : ''}" data-lane="${g.k}"><div class="lab" style="color:${g.col}">${g.lab}<span class="cnt">${g.n}</span></div><div class="rows">${rows(g.k)}</div></section>`;
   });
 
-  keepLogos(view, () => setHtml(view, html`${stripHtml(mgmt, now)}${top}<div class="chips"><div class="chiprow"><button data-act="filt" data-v="all" class="${ui.filt === 'all' ? 'on' : ''}">すべて<b>${total}</b></button>${G.map((g) => html`<button data-act="filt" data-v="${g.k}" class="${ui.filt === g.k ? 'on' : ''}">${g.lab}<b style="color:${ui.filt === g.k ? '' : g.col}">${g.n}</b></button>`)}</div></div><div class="lanes${ui.filt === 'all' ? '' : ' single'}">${lanes}</div>`));
+  const out = html`${stripHtml(mgmt, now)}${top}<div class="chips"><div class="chiprow"><button data-act="filt" data-v="all" class="${ui.filt === 'all' ? 'on' : ''}">すべて<b>${total}</b></button>${G.map((g) => html`<button data-act="filt" data-v="${g.k}" class="${ui.filt === g.k ? 'on' : ''}">${g.lab}<b style="color:${ui.filt === g.k ? '' : g.col}">${g.n}</b></button>`)}</div></div><div class="lanes${ui.filt === 'all' ? '' : ' single'}">${lanes}</div>`;
+  /* 前と同じ HTML なら DOM を作り直さない（引っ張って更新などで変化が無いときの全描き直しを省く） */
+  if (!(view === lastView && out.s === lastHtml && view.querySelector('.lanes'))) {
+    keepLogos(view, () => setHtml(view, out));
+    lastView = view;
+    lastHtml = out.s;
+  }
   /* 見出しに出ていない締切や予定も、時刻を過ぎればレーンやタイルが変わる。一番近い時刻を覚えておき、過ぎたら組み直す */
   const soon = [];
   all.forEach((c) => { if (c.dueAt && Domain.viewStatus(c, new Date(now)) === 'todo') soon.push(instant(c.dueAt)); });
@@ -255,6 +270,8 @@ let filtFlip = false;
 
 /* 絞り込みを切り替える。描き直さずに、レーンの表示だけを変える */
 export function applyFilter() {
+  /* クラスだけを直接変えたので、次の renderList で古い HTML 文字列と取り違えないように消しておく */
+  lastHtml = '';
   document.querySelectorAll('.chiprow button').forEach((b) => { b.className = b.dataset.v === ui.filt ? 'on' : ''; });
   const box = document.querySelector('.lanes');
   if (!box) return;

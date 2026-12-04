@@ -19,6 +19,7 @@ export function resetLogos() {
   /* 起動し直したら、前の起動の探し物は途中で捨てる */
   L.gen = (L.gen || 0) + 1;
   L.ok = new Set();         // 一度表示できた URL（描き直しのちらつきを防ぐ）
+  L.dead = new Set();       // 開いている間にドメイン候補が全部失敗した会社（再描画のたびに失敗を繰り返さない）
   L.pool = new Map();       // URL → 読み終わった img（描き直しで使い回す）
   L.tried = new Set();      // 探しに行った会社
   L.queue = [];
@@ -87,6 +88,8 @@ export function logoUrl(c) {
   /* 探して見つからなかった会社は頭文字。ドメインのアイコンは、無くても代わりの絵が出てしまうので使わない */
   if (c.logo === 'none') return null;
   if (c.logo) return c.logo;
+  /* 開いている間に候補がすべて失敗した会社は、描き直しのたびに失敗を繰り返さない */
+  if (L.dead && L.dead.has(c.id)) return null;
   /* 探し終わるまでのつなぎ */
   const doms = logoDomains(c);
   return doms.length ? ddgIcon(doms[0]) : null;
@@ -121,16 +124,21 @@ const POOL_PER_URL = 3;
  * 作り直すと、長く開いたあとなどはブラウザが画像を捨てていて読み直しになり、その間は白い丸だけが見える（白飛び）。
  * 記録タブのようにロゴの無い画面を挟んでも使い回せるよう、画面から外れた画像も取っておく
  */
+/* root の中で読み込み終わったロゴ画像を控えておく。一覧を退避したあと作り直すときも白飛びさせない */
+export function collectLogos(root) {
+  if (!root) return;
+  root.querySelectorAll('.logo img').forEach((img) => {
+    if (!img.complete || !img.naturalWidth) return;
+    if (img.parentNode && img.parentNode.classList) img.parentNode.classList.add('rdy');
+    const k = img.getAttribute('src');
+    const list = L.pool.get(k) || [];
+    if (!list.includes(img)) list.push(img);
+    L.pool.set(k, list.slice(-POOL_PER_URL));
+  });
+}
+
 export function keepLogos(root, render) {
-  if (root) {
-    root.querySelectorAll('.logo img').forEach((img) => {
-      if (!img.complete || !img.naturalWidth) return;
-      const k = img.getAttribute('src');
-      const list = L.pool.get(k) || [];
-      if (!list.includes(img)) list.push(img);
-      L.pool.set(k, list.slice(-POOL_PER_URL));
-    });
-  }
+  collectLogos(root);
   render();
   if (!root) return;
   root.querySelectorAll('.logo img').forEach((img) => {
@@ -171,6 +179,7 @@ export function logoFailed(img) {
     img.src = chain[step];
     return;
   }
+  if (!c.logo && L.dead) L.dead.add(b.dataset.id);
   toMono();
 }
 
@@ -366,6 +375,7 @@ export async function setManualUrl(id, url) {
   delete L.files[id];
   storage.setJson('file_logos', L.files);
   L.tried.add(id);
+  if (L.dead) L.dead.delete(id);
   store.setLogoLocal(id, url, true);
   if (L.onChange) L.onChange();
   await store.saveLogo(id, url, true);
@@ -375,6 +385,7 @@ export async function refetch(id) {
   delete L.files[id];
   storage.setJson('file_logos', L.files);
   L.tried.add(id);
+  if (L.dead) L.dead.delete(id);
   const c = store.company(id);
   if (!c) return 'none';
   store.setLogoLocal(id, '', false);
@@ -413,6 +424,7 @@ export function fromFile(file, id) {
           L.files[id] = cv.toDataURL('image/png');
           storage.setJson('file_logos', L.files);
           L.tried.add(id);
+          if (L.dead) L.dead.delete(id);
           if (L.onChange) L.onChange();
           resolve();
         } catch (e) {
@@ -462,4 +474,5 @@ export function importLegacyManual(list) {
 
 export function forgetLogo(id) {
   if (L.files[id]) { delete L.files[id]; storage.setJson('file_logos', L.files); }
+  if (L.dead) L.dead.delete(id);
 }

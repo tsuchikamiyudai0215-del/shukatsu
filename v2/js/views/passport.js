@@ -2,7 +2,7 @@
  * 記録タブ。数字はすべて Domain.tally で出し、ここでは並べるだけにする。
  */
 import { html, setHtml } from '../html.js';
-import { ui, TERMS } from '../state.js';
+import { ui, TERMS, isTwoCol } from '../state.js';
 import { termCompanies } from './list.js';
 import { keepLogos } from '../logo.js';
 import { netlog } from '../api.js';
@@ -76,6 +76,8 @@ export function renderPassport() {
    最後に大きなカードが来たときに片方だけ長くなる。カードは10枚もないので全部試せる。
    1列（スマホ）のときは列が見えないので触らない */
 function balance(view) {
+  /* 1列の幅では getComputedStyle を読まずに抜ける（setHtml の直後に読むと強制リフローになるため） */
+  if (!isTwoCol()) return;
   const cols = view.querySelectorAll('.pwrap > .pcol');
   const win = view.ownerDocument.defaultView;
   if (cols.length !== 2 || !win || win.getComputedStyle(cols[0]).display === 'contents') return;

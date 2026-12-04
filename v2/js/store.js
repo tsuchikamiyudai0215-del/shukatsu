@@ -31,6 +31,7 @@ export function clearData() {
   s.inflight = new Set();    // 送っている最中の会社
   s.timers = new Map();
   s.loaded = false;
+  s.lastCache = '';
 }
 
 export function onChange(fn) { s.listeners.push(fn); }
@@ -82,7 +83,11 @@ export function hasPending() {
 // ============================================================
 
 function saveCache() {
-  storage.setJson('cache', { companies: s.order.map((id) => s.confirmed.get(id)), events: s.events, at: Date.now() });
+  const body = JSON.stringify({ companies: s.order.map((id) => s.confirmed.get(id)), events: s.events });
+  /* 中身が前とまったく同じなら、端末の保存領域への書き直しを省く */
+  if (body === s.lastCache) return;
+  s.lastCache = body;
+  storage.set('cache', body.slice(0, -1) + ',"at":' + Date.now() + '}');
 }
 
 /* 区分を今の名前にそろえる。前の名前（夏インターン）のままの行や端末の控えでも、一覧から消えないように */

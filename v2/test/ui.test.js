@@ -1919,3 +1919,86 @@ test('面接の予定を足すとき、締切が別の日時なら聞いてか�
   assert.match(asked[1], /締切も未定/);
   R.stop();
 });
+
+test('記録タブから一覧へ戻るとき、変化が無ければ使い回して秒読みも動き続ける。間に更新・区分変更・期限切れがあれば作り直す', async () => {
+  const R = await boot();
+  const store = await import(pathToFileURL(path.join(__dirname, '../js/store.js')).href);
+  const first = R.$('#view .row');
+  assert.ok(first);
+  R.click('#tb-pass');
+  assert.equal(R.$('#view .row'), null);                         // 記録タブ中は一覧の要素を出さない
+  R.click('#tb-list');
+  assert.equal(R.$('#view .row'), first, '変化が無ければ同じ要素を使い回す');
+  /* 戻ったあとも秒読みが動き続ける */
+  const sec = () => R.$('#heroCd b[data-u="s"]');
+  const t0 = sec().textContent;
+  await until(() => sec().textContent !== t0, 2500);
+
+  /* 記録タブを見ている間に更新が来たら、戻るときに作り直す */
+  R.click('#tb-pass');
+  await store.refresh();
+  R.click('#tb-list');
+  const afterRefresh = R.$('#view .row');
+  assert.notEqual(afterRefresh, first);
+
+  /* 記録タブを見ている間に区分を変えたら、戻るときに作り直す */
+  R.click('#tb-pass');
+  R.click('#sg1');
+  R.click('#tb-list');
+  assert.notEqual(R.$('#view .row'), afterRefresh);
+  R.click('#sg0');
+
+  /* 日付の変わり目や期限切れ（dataset.next 過ぎ）が来ていたら、戻るときに作り直す */
+  const beforeExp = R.$('#view .row');
+  R.$('#view').dataset.next = String(Date.now() - 1000);
+  R.click('#tb-pass');
+  R.click('#tb-list');
+  assert.notEqual(R.$('#view .row'), beforeExp);
+  R.stop();
+});
+
+test('画面の幅は matchMedia の change で切り替え、描画のたびに window.innerWidth を読まない', async () => {
+  const R = await boot();
+  const listeners = new Map();
+  let wideMatches = false;
+  R.w.matchMedia = (q) => ({
+    get matches() { return q.includes('1000') || q.includes('820') ? wideMatches : false; },
+    addEventListener: (_t, fn) => { listeners.set(q, fn); },
+    removeEventListener: () => {}
+  });
+  let reads = 0;
+  Object.defineProperty(R.w, 'innerWidth', { get() { reads++; return wideMatches ? 1280 : 390; }, configurable: true });
+  const state = await import(pathToFileURL(path.join(__dirname, '../js/state.js')).href);
+  state.resetUi();
+  assert.equal(state.isWide(), false);
+  R.click('#tb-pass');
+  R.click('#tb-list');
+  assert.equal(reads, 0);                                        // matchMedia がある環境では innerWidth を読まない
+  wideMatches = true;
+  listeners.get('(min-width: 1000px)')({ matches: true });
+  assert.equal(state.isWide(), true);
+  R.stop();
+});
+
+test('失敗したロゴは開いている間だけ覚えて再描画で繰り返さず、端末の保存領域には書かない', async () => {
+  const R = await boot({ after: (T) => T.api('addCompany', { name: '失敗ロゴ社', domain: 'dead.example' }) });
+  const store = await import(pathToFileURL(path.join(__dirname, '../js/store.js')).href);
+  const logo = await import(pathToFileURL(path.join(__dirname, '../js/logo.js')).href);
+  const id = R.T.api('getData', {}).companies.find((c) => c.name === '失敗ロゴ社').id;
+  store.setLogoLocal(id, '', false);
+  R.click('.chiprow [data-v="all"]');
+  /* 2つの候補とも失敗して頭文字に落ちる */
+  const keysBefore = Object.keys(R.w.localStorage).sort();
+  logo.logoFailed(R.$(`.row[data-id="${id}"] .logo img`));
+  logo.logoFailed(R.$(`.row[data-id="${id}"] .logo img`));
+  assert.ok(R.$(`.row[data-id="${id}"] .logo.mono`));
+  /* 失敗ロゴの記録を端末の保存領域には書かない */
+  assert.deepEqual(Object.keys(R.w.localStorage).sort(), keysBefore);
+  /* 再描画しても壊れた img を作り直さない */
+  R.click('#tb-pass');
+  await store.refresh();
+  R.click('#tb-list');
+  assert.equal(R.$(`.row[data-id="${id}"] .logo img`), null);
+  assert.ok(R.$(`.row[data-id="${id}"] .logo.mono`));
+  R.stop();
+});
