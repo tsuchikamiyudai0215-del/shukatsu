@@ -8,13 +8,13 @@
 import { html, setHtml } from './html.js';
 import { ui, resetUi, saveUi, TERMS, swapTerms, isWide, unbindMedia } from './state.js';
 import * as store from './store.js';
-import { hasConfig, clearConfig, note, abortStale } from './api.js';
+import { hasConfig, clearConfig, note, netlog, abortStale } from './api.js';
 import { resetLogos, hydrate, logoLoaded, logoFailed, onLogoChange, importLegacyManual, collectLogos } from './logo.js';
 import { toast, staleShow, staleHide, busy, clearNoticeTimers } from './ui/notice.js';
 import { initSheet, closeSheet, closeThen, dropSheet, isSheetOpen } from './ui/sheet.js';
 import { attachLiquid } from './ui/liquid.js';
 import { renderList, tickHero, applyFilter, resetListCache } from './views/list.js';
-import { renderPassport } from './views/passport.js';
+import { renderPassport, resetPassportCache } from './views/passport.js';
 import { renderDetail, openDetail, closeDetail, sideEmpty, detailShown, detailActions, detailChanges, onDetailRerender, onToggle } from './views/detail.js';
 import { openAdd, suggest, addActions, resetAdd } from './views/add.js';
 import { openSearch, searchRun } from './views/search.js';
@@ -28,8 +28,28 @@ let detailDirty = false;
 let listDirty = false;
 /* 記録タブへ移るときに一覧の要素を退避しておく。変わっていなければ戻るときにそのまま使い回す */
 let listStash = null;
+/* 一覧へ戻るときに記録タブの要素も退避しておく。データや通信記録が変わっていなければ使い回す */
+let passDirty = false;
+let passStash = null;
 let enterTimer = 0;
 let lastFetch = 0;
+
+function jstDay() {
+  return Math.floor((Date.now() + 9 * 3600000) / 86400000);
+}
+
+function netlogSig() {
+  const log = netlog();
+  const last = log.length ? log[log.length - 1] : null;
+  return log.length + ':' + (last ? last.t + '|' + last.what + '|' + last.result : '');
+}
+
+function dropStashes() {
+  listDirty = true;
+  listStash = null;
+  passDirty = true;
+  passStash = null;
+}
 
 function listen(target, type, fn, opts) {
   target.addEventListener(type, fn, opts);
@@ -56,24 +76,33 @@ function ensureShell() {
   attachLiquid(dock, ['tb-list', 'tb-pass'], (i) => setPage(i === 0 ? 'list' : 'pass'), (i) => (i === 0) === (ui.page === 'list'));
 }
 
-function syncPills() {
+function syncPills(companies) {
   const dock = document.getElementById('tabbar');
   if (dock) {
     dock.classList.toggle('p1', ui.page !== 'list');
     const a = document.getElementById('tb-list'), b = document.getElementById('tb-pass');
-    if (a) a.className = ui.page === 'list' ? 'on' : '';
-    if (b) b.className = ui.page === 'pass' ? 'on' : '';
+    if (a) a.classList.toggle('on', ui.page === 'list');
+    if (b) b.classList.toggle('on', ui.page === 'pass');
   }
   const seg = document.getElementById('seg');
   if (!seg) return;
-  const all = store.companies();
+  const all = companies || store.companies();
+  const counts = [0, 0];
+  for (let i = 0; i < all.length; i++) {
+    const tm = Domain.termOf(all[i].term);
+    if (tm === TERMS[0]) counts[0]++;
+    else if (tm === TERMS[1]) counts[1]++;
+  }
   TERMS.forEach((t, i) => {
     const b = document.getElementById('sg' + i);
     if (!b) return;
-    b.className = ui.term === t ? 'on' : '';
-    /* 並びを入れ替えたときも、ボタンを作り直さずに名前だけ差し替える */
-    b.querySelector('span').textContent = t;
-    b.querySelector('.sgn').textContent = all.filter((c) => Domain.termOf(c.term) === t).length;
+    b.classList.toggle('on', ui.term === t);
+    /* 並びを入れ替えたときも、ボタンを作り直さずに名前だけ差し替える（同じ値なら触らない） */
+    const sp = b.querySelector('span');
+    if (sp && sp.textContent !== t) sp.textContent = t;
+    const sn = b.querySelector('.sgn');
+    const cStr = String(counts[i]);
+    if (sn && sn.textContent !== cStr) sn.textContent = cStr;
   });
   seg.classList.toggle('i1', ui.term === TERMS[1]);
 }
@@ -92,17 +121,18 @@ function enter() {
 /* 画面全体を描き直す。入力中は詳細だけ描き直しを待たせ、入力が終わってから描く */
 function renderAll(pageChanged) {
   if (!hasConfig()) { renderSetup(); return; }
+  const all = store.companies();
   /* 自動のロゴ探しより先に、旧版で手で入れたロゴを写しておく（写すのは最初の1回だけ） */
-  importLegacyManual(store.companies());
+  importLegacyManual(all);
   ensureShell();
-  syncPills();
+  syncPills(all);
   /* 切り替えの直後（0.6秒ほど）に保存などで描き直すと、入場の動きがもう一度流れる。切り替え以外では先に外す */
   if (!pageChanged) { clearTimeout(enterTimer); const v = document.getElementById('view'); if (v) v.classList.remove('enter'); }
   /* スマホで詳細などを開いている間は、後ろの見えない一覧を描き直さない。保存のたびに60社分を描き直すと、手前の操作が引っかかる。
      見送ったことを覚えておき、閉じたときに1回だけ描き直す（closedSheet） */
   const view = document.getElementById('view');
   const hidden = !pageChanged && !isWide() && isSheetOpen() && view;
-  if (hidden) { listDirty = true; listStash = null; }
+  if (hidden) dropStashes();
   else if (ui.page === 'pass') {
     /* 記録タブへ移るとき、今見ている一覧が最新なら要素ごと退避しておく。
        記録タブを見ている間に保存や更新が来たら退避を捨て、戻るときに作り直す */
@@ -116,9 +146,28 @@ function renderAll(pageChanged) {
     } else if (!pageChanged) {
       listDirty = true;
       listStash = null;
+      passDirty = true;
+      passStash = null;
     }
-    renderPassport();
+    const canReusePass = pageChanged && !passDirty && passStash && passStash.term === ui.term
+      && passStash.day === jstDay() && passStash.logSig === netlogSig() && view;
+    passDirty = false;
+    if (canReusePass) {
+      view.replaceChildren(passStash.frag);
+      passStash = null;
+    } else {
+      passStash = null;
+      renderPassport();
+    }
   } else {
+    if (pageChanged && !passDirty && view && view.querySelector('.pwrap')) {
+      const frag = document.createDocumentFragment();
+      while (view.firstChild) frag.appendChild(view.firstChild);
+      passStash = { frag, term: ui.term, day: jstDay(), logSig: netlogSig() };
+    } else if (!pageChanged) {
+      passDirty = true;
+      passStash = null;
+    }
     const nextAt = listStash && listStash.next ? parseInt(listStash.next, 10) : 0;
     const expired = !!(nextAt && nextAt <= Date.now());
     const canReuse = !listDirty && listStash && listStash.term === ui.term && !expired && view;
@@ -140,7 +189,7 @@ function renderAll(pageChanged) {
       if (isEditing() && editingInDetail()) detailDirty = true; else renderDetail();
     }
   } else if (isWide()) sideEmpty();
-  hydrate(store.companies());
+  hydrate(all);
 }
 
 function editingInDetail() {
@@ -152,8 +201,7 @@ function editingInDetail() {
 
 function setTerm(i) {
   ui.term = TERMS[i];
-  listDirty = true;
-  listStash = null;
+  dropStashes();
   saveUi();
   window.scrollTo(0, 0);
   renderAll(true);
@@ -252,8 +300,7 @@ async function connect() {
     store.clearData();
     resetLogos();
     ui.openId = null;
-    listDirty = true;
-    listStash = null;
+    dropStashes();
   }
   renderConnecting();
   try {
@@ -273,7 +320,7 @@ async function connect() {
 const actions = Object.assign({
   open: (el) => openDetail(el.dataset.id),
   term: (el) => setTerm(+el.dataset.v),
-  'swap-terms': () => { swapTerms(); listDirty = true; listStash = null; renderAll(); toast(TERMS[0] + 'を先に並べました。', true); },
+  'swap-terms': () => { swapTerms(); dropStashes(); renderAll(); toast(TERMS[0] + 'を先に並べました。', true); },
   page: (el) => setPage(el.dataset.v),
   search: () => openSearch(),
   add: () => { if (!isWide()) ui.openId = null; openAdd(); },
@@ -308,7 +355,7 @@ const actions = Object.assign({
     });
   },
   setup: () => connect(),
-  'setup-open': () => { ui.openId = null; listDirty = true; listStash = null; dropSheet(); renderSetup('', true); },
+  'setup-open': () => { ui.openId = null; dropStashes(); dropSheet(); renderSetup('', true); },
   'setup-cancel': () => {
     setHtml(document.getElementById('app'), html``);
     renderAll(true);
@@ -319,8 +366,7 @@ const actions = Object.assign({
     clearConfig();
     store.clearData();
     ui.openId = null;
-    listDirty = true;
-    listStash = null;
+    dropStashes();
     renderSetup();
   }
 }, detailActions, addActions);
@@ -488,7 +534,10 @@ export function start() {
   detailDirty = false;
   listDirty = false;
   listStash = null;
+  passDirty = false;
+  passStash = null;
   resetListCache();
+  resetPassportCache();
   clearTimeout(enterTimer);
   refreshing = null;
   resetUi();
@@ -538,8 +587,8 @@ export function start() {
     syncPills();
     if (isWide() === wasWide) return;
     wasWide = isWide();
-    listDirty = true;
-    listStash = null;
+    dropStashes();
+    resetPassportCache();
     dropSheet();
     renderAll(true);
   });

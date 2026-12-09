@@ -11,14 +11,26 @@ const WD = ['日', '月', '火', '水', '木', '金', '土'];
 /* 終了時刻が入っていない予定を、開始から何時間「開催中」とみなすか */
 export const EV_GRACE_MS = 2 * 3600000;
 
+/* 同じ日時文字列は1回の描画で何度も読まれるので、直近の解釈結果だけ軽く控えておく */
+const wallCache = new Map();
+function parseWallCached(s) {
+  const k = String(s == null ? '' : s).slice(0, 16);
+  if (!k) return null;
+  if (wallCache.has(k)) return wallCache.get(k);
+  const w = Domain.parseWall(k);
+  if (wallCache.size > 512) wallCache.clear();
+  wallCache.set(k, w);
+  return w;
+}
+
 /* 日本時間の文字列 → その瞬間の数（ミリ秒）。読めなければ null */
 export function instant(s) {
-  const w = Domain.parseWall(String(s == null ? '' : s).slice(0, 16));
+  const w = parseWallCached(s);
   return w == null ? null : w - JST_MS;
 }
 
 function wall(s) {
-  const w = Domain.parseWall(String(s == null ? '' : s).slice(0, 16));
+  const w = parseWallCached(s);
   return w == null ? null : new Date(w);
 }
 

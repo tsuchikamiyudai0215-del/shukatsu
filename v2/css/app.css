@@ -155,7 +155,7 @@ button,select,input{font-family:var(--body)}
   background:linear-gradient(180deg, rgba(72,222,130,0.32) 0%, rgba(44,164,98,0.14) 100%), rgba(18,38,28,0.44);
   box-shadow:var(--tile-shadow), 0 0 24px -8px rgba(48,209,88,.35)}
 /* iPhone では、見えるときだけ描く仕組みが、スクロールのたびに描き始めと描き止めを繰り返して逆に重くなる。Android では効くので残す */
-.ios .row{content-visibility:visible}
+.ios .row,.ios .pcard{content-visibility:visible}
 .row.is-muted{--base-op:0.42}
 /* iPhone だけ、見た目をほとんど変えずに重い塗り方を外す（Android と PC では軽いので今のまま） */
 /* タイルは、背景と先に混ぜた同じ色の不透明の面にする。60枚分の半透明の重ね塗りと影をなくす */
@@ -234,7 +234,9 @@ button,select,input{font-family:var(--body)}
 .card{
   touch-action:pan-y;
   position:relative;width:100%;max-width:480px;
-  height:85vh;height:85dvh;display:flex;flex-direction:column;overflow:hidden;
+  height:85vh;height:85dvh;display:flex;flex-direction:column;
+  /* overflow:hidden はスクロール枠になり、中のタブ切り替え移動で毎フレーム Layout が走る。clip で見た目を変えずに防ぐ */
+  overflow:hidden;overflow:clip;
   border-radius:var(--r-sheet);border:none;
   /* すりガラスにはしない。後ろの一覧の赤い締切などを拾って色味が変わり、
      後ろのカウントダウンが動くたびにぼかしを計算し直して、中の操作がカクつくため */
@@ -346,7 +348,7 @@ input[type="datetime-local"]:not(:focus):placeholder-shown{color:var(--dim)}
 .big:active{transform:scale(.94);transition:transform .1s var(--press)}
 .big[disabled]{opacity:.4;cursor:default}
 .rail{display:flex;align-items:center}
-.rail i{flex:0 0 auto;border-radius:9px;display:block;transition:all .5s var(--spring)}
+.rail i{flex:0 0 auto;border-radius:9px;display:block}
 .rail u{height:1px;flex:1;display:block}
 .railtxt{display:flex;justify-content:space-between;margin-top:8px}
 .railtxt span{font-size:8.5px;color:var(--dim);flex:1;text-align:center}
@@ -451,6 +453,7 @@ input[type="datetime-local"]:not(:focus):placeholder-shown{color:var(--dim)}
 .pcol{display:contents}
 .po1{order:1}.po2{order:2}.po3{order:3}.po4{order:4}.po5{order:5}.po6{order:6}.po7{order:7}
 .pcard{border-radius:var(--r-card);padding:20px;position:relative;overflow:hidden;
+  contain:layout paint style;content-visibility:auto;contain-intrinsic-size:auto 240px;
   border:1px solid rgba(255,255,255,0.16);box-shadow:var(--glass-edge)}
 .pcard.flat{background:var(--surface)}
 .pcard.flat .ttl{color:var(--muted)}
@@ -520,6 +523,11 @@ input[type="datetime-local"]:not(:focus):placeholder-shown{color:var(--dim)}
 .chiprow{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;padding:2px 0;
   touch-action:pan-x}
 .chiprow::-webkit-scrollbar{display:none}
+/* 右端でスパッと切れると、続きがあるのか分からず切れて見える。右端だけ薄くして「横に続く」ことを見せる。
+   最後のチップまで送ったときに薄い所へかからないよう、列の終わりに同じ幅のすき間を置く */
+.chiprow{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent);
+  mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent)}
+.chiprow::after{content:'';flex:0 0 20px}
 .chiprow button{flex:0 0 auto;
   background:linear-gradient(180deg, rgba(255,255,255,0.12) 0%, rgba(255,255,255,0.03) 100%), rgba(22,22,34,0.6);
   border:1px solid rgba(255,255,255,.16);color:var(--muted);border-radius:var(--r-chip);
@@ -533,8 +541,8 @@ input[type="datetime-local"]:not(:focus):placeholder-shown{color:var(--dim)}
   box-shadow:0 2px 12px rgba(255,255,255,.2), inset 0 1px 0 #FFFFFF}
 .chiprow button.on b{color:#000}
 
-.lanes{transition:opacity .2s var(--ease)}
-.lane{transition:opacity .2s var(--ease);margin-bottom:18px}
+.lanes{}
+.lane{margin-bottom:18px}
 .lane > .lab{display:flex;align-items:center;gap:9px;margin:22px 0 10px}
 .lane .cnt{font-family:var(--disp);font-size:11px;font-weight:700;letter-spacing:0;
   color:var(--text);background:rgba(255,255,255,.1);border-radius:var(--r-chip);
@@ -544,27 +552,22 @@ input[type="datetime-local"]:not(:focus):placeholder-shown{color:var(--dim)}
 .lane > .accord-btn{display:flex;align-items:center;gap:9px;margin:22px 0 10px}
 .lane.is-filt-hidden{display:none !important}
 /* filt-in と filt-in-b は同じ動き。名前の違う動きを交互に付けると、付け直しのたびに最初から流れる（list.js の applyFilter） */
+/* 浮き上がる見出しと先頭の数枚だけを動いている間だけ別の層にして、ページ全体（数千px）の塗り直しを防ぐ */
 #view .lanes.filt-in .lane:not(.is-filt-hidden) > .lab,
 #view .lanes.filt-in .lane:not(.is-filt-hidden) > .accord-btn{
-  animation:enterUp .28s cubic-bezier(.2,.8,.2,1) backwards}
+  animation:enterUp .28s cubic-bezier(.2,.8,.2,1) backwards;will-change:transform,opacity}
 #view .lanes.filt-in-b .lane:not(.is-filt-hidden) > .lab,
 #view .lanes.filt-in-b .lane:not(.is-filt-hidden) > .accord-btn{
-  animation:enterUp2 .28s cubic-bezier(.2,.8,.2,1) backwards}
-#view .lanes.filt-in .lane:not(.is-filt-hidden) .row{
-  animation:enterUp .28s cubic-bezier(.2,.8,.2,1) backwards !important}
-#view .lanes.filt-in-b .lane:not(.is-filt-hidden) .row{
-  animation:enterUp2 .28s cubic-bezier(.2,.8,.2,1) backwards !important}
-#view .lanes.filt-in .lane:not(.is-filt-hidden) .row,
-#view .lanes.filt-in-b .lane:not(.is-filt-hidden) .row{
-  animation-delay:calc(var(--fi,0) * 18ms) !important}
-/* 浮き上がる数枚だけは、画面の外にあっても描く（content-visibility で描き止めると、動きの途中で出てくる）。
-   動いている間だけ別の層にして、動き始めの1コマ目で層を作る手間を先に済ませておく */
-#view .lanes.filt-in .row:not([data-still]),
-#view .lanes.filt-in-b .row:not([data-still]){content-visibility:visible;will-change:transform,opacity}
-/* 残りのタイルは動かさない。60社分を1枚ずつ動かすと、スマホでは2秒近く動きが続いて、次の操作まで重くなる */
-#view.enter .row[data-still],#view.enter .pcard[data-still],
-#view .lanes.filt-in .lane:not(.is-filt-hidden) .row[data-still],
-#view .lanes.filt-in-b .lane:not(.is-filt-hidden) .row[data-still]{animation:none !important}
+  animation:enterUp2 .28s cubic-bezier(.2,.8,.2,1) backwards;will-change:transform,opacity}
+/* まとめ書き（animation:）に !important を付けると、行に直接書いた animation-delay まで 0 で上書きされて、
+   全部の行が同時に出てしまう。遅れは行の側に任せたいので、遅れ以外を1つずつ書く */
+#view .lanes.filt-in .lane:not(.is-filt-hidden) .row:not([data-still]),
+#view .lanes.filt-in-b .lane:not(.is-filt-hidden) .row:not([data-still]){
+  animation-duration:.28s !important;animation-timing-function:cubic-bezier(.2,.8,.2,1) !important;
+  animation-fill-mode:backwards !important;animation-iteration-count:1 !important;
+  content-visibility:visible;will-change:transform,opacity}
+#view .lanes.filt-in .lane:not(.is-filt-hidden) .row:not([data-still]){animation-name:enterUp !important}
+#view .lanes.filt-in-b .lane:not(.is-filt-hidden) .row:not([data-still]){animation-name:enterUp2 !important}
 .accord-btn{width:100%;background:none;border:none;text-align:left;cursor:pointer;padding:0;color:var(--muted);
   transition:transform .42s var(--spring),opacity .2s var(--ease)}
 .accord-btn:active{transform:scale(.98);opacity:.8;transition:transform .1s var(--press)}
@@ -750,11 +753,11 @@ input[type="datetime-local"]:not(:focus):placeholder-shown{color:var(--dim)}
    終わったら何も残さない（backwards）ので、押したときに縮む動きも効く */
 @keyframes enterUp{from{opacity:0;transform:translate3d(0,10px,0)}}
 @keyframes enterUp2{from{opacity:0;transform:translate3d(0,10px,0)}}
-#view.enter .row,#view.enter .pcard,#view.enter .stripitem,#view.enter .hero,#view.enter .chips{
+#view.enter .row:not([data-still]),#view.enter .pcard:not([data-still]),#view.enter .stripitem,#view.enter .hero,#view.enter .chips{
   animation:enterUp .28s cubic-bezier(.2,.8,.2,1) backwards}
-#view.enter .row,#view.enter .pcard{animation-delay:calc(var(--ei,0) * 18ms)}
-/* 動く最初の数枚だけ、動いている間は別の層にしておく。記録タブのカードは大きく、層にすると重いので付けない */
-#view.enter .row:not([data-still]){will-change:transform,opacity}
+#view.enter .pcard:not([data-still]){content-visibility:visible}
+/* 動く最初の数枚と見出しだけ、動いている間は別の層にしてページ全体の塗り直しを防ぐ。記録タブのカードは大きく、層にすると重いので付けない */
+#view.enter .row:not([data-still]),#view.enter .stripitem,#view.enter .hero,#view.enter .chips{will-change:transform,opacity}
 
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.01ms !important;animation-delay:0ms !important;
@@ -788,6 +791,8 @@ body.sheet-open .tabbar{opacity:0;transform:translateX(-50%) translate3d(0,26px,
   .lanes.single .rows{grid-template-columns:1fr;max-width:620px}
   .pwrap{display:grid;grid-template-columns:1fr 1fr;gap:20px;align-items:start}
   .pcol{display:flex;flex-direction:column;gap:14px}
+  /* 2列幅では balance() で各カードの実測高さを比べて振り分けるため、画面外スキップを切る */
+  .pcard{content-visibility:visible}
 }
 @media (min-width:1000px){
   body{touch-action:auto}

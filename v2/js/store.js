@@ -32,6 +32,13 @@ export function clearData() {
   s.timers = new Map();
   s.loaded = false;
   s.lastCache = '';
+  s.viewList = null;
+  s.evByCo = null;
+}
+
+function invalidateViews() {
+  s.viewList = null;
+  s.evByCo = null;
 }
 
 export function onChange(fn) { s.listeners.push(fn); }
@@ -62,7 +69,8 @@ function view(id) {
 export function loaded() { return s.loaded; }
 
 export function companies() {
-  return s.order.map(view).filter(Boolean);
+  if (!s.viewList) s.viewList = s.order.map(view).filter(Boolean);
+  return s.viewList.slice();
 }
 
 export function company(id) { return view(id); }
@@ -70,7 +78,17 @@ export function company(id) { return view(id); }
 export function events() { return s.events.slice(); }
 
 export function eventsOf(companyId) {
-  return s.events.filter((e) => e.companyId === companyId);
+  if (!s.evByCo) {
+    s.evByCo = new Map();
+    for (let i = 0; i < s.events.length; i++) {
+      const ev = s.events[i];
+      let arr = s.evByCo.get(ev.companyId);
+      if (!arr) { arr = []; s.evByCo.set(ev.companyId, arr); }
+      arr.push(ev);
+    }
+  }
+  const list = s.evByCo.get(companyId);
+  return list ? list.slice() : [];
 }
 
 export function hasPending() {
@@ -112,6 +130,7 @@ function adopt(data) {
   s.events = Array.isArray(data.events) ? data.events.slice() : [];
   for (const id of Array.from(s.queues.keys())) if (!s.confirmed.has(id)) s.queues.delete(id);
   s.loaded = true;
+  invalidateViews();
 }
 
 /* 1社分の応答を取り込む。events を渡したら、その会社の予定も入れ替える */
@@ -122,6 +141,7 @@ function adoptCompany(raw, evs) {
   if (!old || String(c.updatedAt) >= String(old.updatedAt)) s.confirmed.set(c.id, c);
   if (!s.order.includes(c.id)) s.order.push(c.id);
   if (Array.isArray(evs)) s.events = s.events.filter((e) => e.companyId !== c.id).concat(evs);
+  invalidateViews();
 }
 
 function forget(id) {
@@ -129,6 +149,7 @@ function forget(id) {
   s.queues.delete(id);
   s.order = s.order.filter((x) => x !== id);
   s.events = s.events.filter((e) => e.companyId !== id);
+  invalidateViews();
 }
 
 /* 端末に残っている分を先に出す。無ければ false */
@@ -191,6 +212,7 @@ export function mutate(id, op, args = {}, opts = {}) {
     item.base = base ? String(base.updatedAt) : '';
     saveOutbox();
   }
+  invalidateViews();
   emit('local');
   pump(id);
   return item;
@@ -207,6 +229,7 @@ export function cancel(id, item) {
   q.splice(i, 1);
   if (i === 0) clearTimeout(s.timers.get(id));
   saveOutbox();
+  invalidateViews();
   emit('local');
   pump(id);
   return true;
@@ -239,6 +262,7 @@ export function replayOutbox() {
   }
   if (!n) return 0;
   saveOutbox();
+  invalidateViews();
   emit('local');
   for (const id of s.queues.keys()) pump(id);
   return n;
@@ -287,6 +311,7 @@ async function send(id, item, keepalive) {
     s.inflight.delete(id);
     note('送り直し', 'もう届いていた');
     saveOutbox();
+    invalidateViews();
     emit('saved');
     pump(id);
     return;
@@ -364,6 +389,7 @@ async function send(id, item, keepalive) {
     const q = s.queues.get(id);
     if (!keep && q && q[0] === item) q.shift();
     s.inflight.delete(id);
+    invalidateViews();
     /* 届いた（または失敗を知らせた）ので、控えから外す。応答を受け取れずにページが閉じたら控えは残り、次に開いたときに確かめる */
     saveOutbox();
     saveCache();
@@ -398,7 +424,10 @@ export async function run(action, args) {
 export async function saveLogo(id, logo, manual) {
   const r = await call('saveLogo', { id, logo, manual: !!manual });
   const cur = s.confirmed.get(id);
-  if (cur && r.company) s.confirmed.set(id, Object.assign({}, cur, { logo: r.company.logo, logoManual: r.company.logoManual }));
+  if (cur && r.company) {
+    s.confirmed.set(id, Object.assign({}, cur, { logo: r.company.logo, logoManual: r.company.logoManual }));
+    invalidateViews();
+  }
   saveCache();
   return r;
 }
@@ -406,5 +435,8 @@ export async function saveLogo(id, logo, manual) {
 /* ロゴの見た目だけ先に変える（自動で見つけたとき） */
 export function setLogoLocal(id, logo, manual) {
   const cur = s.confirmed.get(id);
-  if (cur) s.confirmed.set(id, Object.assign({}, cur, { logo, logoManual: !!manual }));
+  if (cur) {
+    s.confirmed.set(id, Object.assign({}, cur, { logo, logoManual: !!manual }));
+    invalidateViews();
+  }
 }

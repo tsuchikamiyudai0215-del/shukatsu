@@ -25,6 +25,21 @@
 <link rel="stylesheet" href="css/app.css">
 <!-- 状態の変わり方。GAS と同じファイルで、グローバルに Domain を置く -->
 <script src="shared/domain.js"></script>
+<!-- ビルド無しの ES モジュールは辿るたびに通信が直列になるため、起動に必要な部品を最初から並列で取りに行く -->
+<link rel="modulepreload" href="js/main.js">
+<link rel="modulepreload" href="js/html.js">
+<link rel="modulepreload" href="js/state.js">
+<link rel="modulepreload" href="js/store.js">
+<link rel="modulepreload" href="js/api.js">
+<link rel="modulepreload" href="js/storage.js">
+<link rel="modulepreload" href="js/logo.js">
+<link rel="modulepreload" href="js/format.js">
+<link rel="modulepreload" href="js/ui/notice.js">
+<link rel="modulepreload" href="js/ui/sheet.js">
+<link rel="modulepreload" href="js/ui/liquid.js">
+<link rel="modulepreload" href="js/views/list.js">
+<link rel="modulepreload" href="js/views/detail.js">
+<link rel="modulepreload" href="js/views/passport.js">
 <script type="module" src="js/boot.js"></script>
 </head>
 <body>

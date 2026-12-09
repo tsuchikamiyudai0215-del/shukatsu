@@ -45,25 +45,28 @@ function nextEvent(id, evs, now) {
 }
 
 /* 入場の動きの順番。浮き上がるのは画面に見えている最初の数枚だけ（60社分を1枚ずつ動かすと、スマホでは切り替えのたびに重い）。
-   描いたあとに全行を探して書き込むと、そのぶん見た目の計算がやり直しになるので、組み立てるときに入れておく */
+   描いたあとに全行を探して書き込むと、そのぶん見た目の計算がやり直しになるので、組み立てるときに入れておく。
+   CSS 変数ではなく animation-delay を直接書くのは、変数が子要素まで継承して Style の計算が広がるのを防ぐため */
 function animAttrs(idx) {
   if (idx == null) return '';
-  return idx < MOVE_ROWS ? html` style="--ei:${idx}"` : html` data-still`;
+  return idx < MOVE_ROWS ? html` style="animation-delay:${idx * 18}ms"` : html` data-still`;
 }
 
-export function rowHtml(c, evs, now, idx) {
-  const st = Domain.viewStatus(c, new Date(now));
-  const r = c.dueAt ? rem(c.dueAt, now) : null;
+export function rowHtml(c, evs, now, idx, stHint, evMap) {
+  const nowDate = now instanceof Date ? now : new Date(now);
+  const nowMs = now instanceof Date ? now.getTime() : now;
+  const st = stHint || Domain.viewStatus(c, nowDate);
+  const r = c.dueAt ? rem(c.dueAt, nowMs) : null;
   let left = '', right = '', sub = '';
 
   if (st === 'waiting') {
-    const d = since(Domain.waitingSince(c), now);
+    const d = since(Domain.waitingSince(c), nowMs);
     left = html`<b style="font-size:32px;color:${d >= 14 ? 'var(--hot)' : 'var(--wait)'}">${d == null ? '—' : d}</b><s>DAYS 経過</s>`;
     right = c.submittedAt ? fdate(c.submittedAt) + ' 提出' : '';
-    if (Domain.isAutoSent(c, new Date(now))) sub = html`<div class="sub" style="color:var(--wait)">締切経過で自動送り</div>`;
+    if (Domain.isAutoSent(c, nowDate)) sub = html`<div class="sub" style="color:var(--wait)">締切経過で自動送り</div>`;
   } else if (st === 'joined') {
-    const ev = nextEvent(c.id, evs, now);
-    const rr = ev ? rem(ev.startAt, now) : null;
+    const ev = evMap ? (evMap.get(c.id) || null) : nextEvent(c.id, evs, nowMs);
+    const rr = ev ? rem(ev.startAt, nowMs) : null;
     /* 日数の欄は狭いので、2行に折れない短い語にする */
     left = rr ? dayCell(rr.days === 0 ? 'TODAY' : rr.days, 'var(--go)') : tag(ev ? '開催中' : '参加', 'var(--go)');
     right = ev ? evShort(ev) : c.resultAt ? fdate(c.resultAt) + ' 確定' : '';
@@ -133,19 +136,32 @@ export function renderList(onEmptyReset) {
   const view = document.getElementById('view');
   if (!view) return;
   const now = Date.now();
+  const nowDate = new Date(now);
   const all = termCompanies();
-  const mgmt = all.filter((c) => c.kind === 'mgmt');
-  const list = all.filter((c) => c.kind !== 'mgmt');
+  const mgmt = [];
+  const list = [];
+  const byId = new Map();
+  const statusOf = new Map();
+  for (let i = 0; i < all.length; i++) {
+    const c = all[i];
+    byId.set(c.id, c);
+    statusOf.set(c.id, Domain.viewStatus(c, nowDate));
+    if (c.kind === 'mgmt') mgmt.push(c); else list.push(c);
+  }
   const evs = termEvents(all);
-  const byId = new Map(all.map((c) => [c.id, c]));
 
   const groups = { event: [], todo: [], offer: [], fixed: [], wait: [], end: [], skip: [] };
-  list.forEach((c) => groups[LANE_OF[Domain.viewStatus(c, new Date(now))]].push(c));
+  list.forEach((c) => groups[LANE_OF[statusOf.get(c.id)]].push(c));
   const agenda = [];
   groups.todo.forEach((c) => { if (c.dueAt && rem(c.dueAt, now)) agenda.push({ kind: 'due', at: c.dueAt, c }); });
+  const firstActiveEv = new Map();
   evs.forEach((ev) => {
     const c = byId.get(ev.companyId);
-    if (c && evActive(ev, now)) { agenda.push({ kind: 'event', at: ev.startAt, ev, c }); groups.event.push({ ev, c }); }
+    if (c && evActive(ev, now)) {
+      if (!firstActiveEv.has(ev.companyId)) firstActiveEv.set(ev.companyId, ev);
+      agenda.push({ kind: 'event', at: ev.startAt, ev, c });
+      groups.event.push({ ev, c });
+    }
   });
   agenda.sort((a, b) => instant(a.at) - instant(b.at));
   groups.event.sort((a, b) => byStart(a.ev, b.ev));
@@ -161,7 +177,7 @@ export function renderList(onEmptyReset) {
 
   /* 画面に並ぶ順に番号を振る（レーンは G の順に組み立てるので、そのまま上からの順になる） */
   let ri = 0;
-  const rows = (k) => join(k === 'event' ? groups.event.map((a) => eventRowHtml(a.ev, a.c, now, ri++)) : groups[k].map((c) => rowHtml(c, evs, now, ri++)));
+  const rows = (k) => join(k === 'event' ? groups.event.map((a) => eventRowHtml(a.ev, a.c, now, ri++)) : groups[k].map((c) => rowHtml(c, evs, nowDate, ri++, statusOf.get(c.id), firstActiveEv)));
   const total = groups.event.length + groups.todo.length + groups.offer.length + groups.fixed.length + groups.wait.length;
   const hidden = (k) => ui.filt !== 'all' && ui.filt !== k;
 
@@ -189,7 +205,7 @@ export function renderList(onEmptyReset) {
   }
   /* 見出しに出ていない締切や予定も、時刻を過ぎればレーンやタイルが変わる。一番近い時刻を覚えておき、過ぎたら組み直す */
   const soon = [];
-  all.forEach((c) => { if (c.dueAt && Domain.viewStatus(c, new Date(now)) === 'todo') soon.push(instant(c.dueAt)); });
+  all.forEach((c) => { if (c.dueAt && statusOf.get(c.id) === 'todo') soon.push(instant(c.dueAt)); });
   evs.forEach((ev) => soon.push(instant(ev.startAt), evEndAt(ev)));
   /* 日数は日本時間のカレンダーで数えるので、0時をまたいだら組み直す（明日の「1」を「TODAY」にする） */
   const JST = 9 * 3600000;
@@ -272,7 +288,7 @@ let filtFlip = false;
 export function applyFilter() {
   /* クラスだけを直接変えたので、次の renderList で古い HTML 文字列と取り違えないように消しておく */
   lastHtml = '';
-  document.querySelectorAll('.chiprow button').forEach((b) => { b.className = b.dataset.v === ui.filt ? 'on' : ''; });
+  document.querySelectorAll('.chiprow button').forEach((b) => { b.classList.toggle('on', b.dataset.v === ui.filt); });
   const box = document.querySelector('.lanes');
   if (!box) return;
   box.classList.toggle('single', ui.filt !== 'all');
@@ -282,7 +298,8 @@ export function applyFilter() {
   const vis = box.querySelectorAll('.lane:not(.is-filt-hidden) .row');
   vis.forEach((r, i) => {
     const still = i >= MOVE_ROWS;
-    if (!still) r.style.setProperty('--fi', i);
+    const delay = still ? '' : (i * 18) + 'ms';
+    if (r.style.animationDelay !== delay) r.style.animationDelay = delay;
     if (r.hasAttribute('data-still') !== still) r.toggleAttribute('data-still', still);
   });
   clearTimeout(filtTimer);

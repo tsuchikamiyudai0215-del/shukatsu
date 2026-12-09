@@ -25,6 +25,7 @@ export function resetLogos() {
   L.queue = [];
   L.running = 0;
   L.files = storage.getJson('file_logos', {});   // id → 端末で選んだ画像（data URL）
+  L.legacyChecked = false;
   L.onChange = null;
   wmNext = 0;
   wmPause = 0;
@@ -444,17 +445,18 @@ export function fromFile(file, id) {
  * https の URL はシートにも手動として保存する。旧版の保存は消さない。
  */
 export function importLegacyManual(list) {
-  if (!list.length) return;
+  if (!list.length || L.legacyChecked) return;
   if (storage.get('legacy_logos_done', '') === '1') {
     /* 写した画像の会社が、今の一覧に1つも無い。シートを移し直して id が変わったので、写し直す */
     const keys = Object.keys(L.files);
     const ids = new Set(list.map((c) => c.id));
-    if (!keys.length || keys.some((k) => ids.has(k))) return;
+    if (!keys.length || keys.some((k) => ids.has(k))) { L.legacyChecked = true; return; }
     L.files = {};
   }
   let src = null;
   try { src = JSON.parse(storage.getLegacy('sk_manual_logos') || 'null'); } catch (e) { src = null; }
   storage.set('legacy_logos_done', '1');
+  L.legacyChecked = true;
   if (!src || typeof src !== 'object') return;
   Object.keys(src).forEach((name) => {
     const v = String(src[name] || '');

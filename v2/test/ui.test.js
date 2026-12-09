@@ -2002,3 +2002,46 @@ test('失敗したロゴは開いている間だけ覚えて再描画で繰り�
   assert.ok(R.$(`.row[data-id="${id}"] .logo.mono`));
   R.stop();
 });
+
+test('記録タブも変化が無ければ使い回し、間に更新・区分変更・通信記録の変化があれば作り直す', async () => {
+  const R = await boot();
+  const store = await import(pathToFileURL(path.join(__dirname, '../js/store.js')).href);
+  const api = await import(pathToFileURL(path.join(__dirname, '../js/api.js')).href);
+  R.click('#tb-pass');
+  const first = R.$('#view .pwrap');
+  assert.ok(first);
+  R.click('#tb-list');
+  assert.equal(R.$('#view .pwrap'), null);
+  R.click('#tb-pass');
+  assert.equal(R.$('#view .pwrap'), first, '変化が無ければ同じ記録タブを使い回す');
+
+  /* 一覧を見ている間に通信記録が増えたら、記録タブへ戻るときに作り直す */
+  R.click('#tb-list');
+  api.note('テスト', 'ok');
+  R.click('#tb-pass');
+  const afterLog = R.$('#view .pwrap');
+  assert.notEqual(afterLog, first);
+
+  /* 一覧を見ている間に更新が来たら作り直す */
+  R.click('#tb-list');
+  await store.refresh();
+  R.click('#tb-pass');
+  const afterRefresh = R.$('#view .pwrap');
+  assert.notEqual(afterRefresh, afterLog);
+
+  /* 区分を変えたら作り直す */
+  R.click('#tb-list');
+  R.click('#sg1');
+  R.click('#tb-pass');
+  assert.notEqual(R.$('#view .pwrap'), afterRefresh);
+  R.stop();
+});
+
+test('index.html の modulepreload はすべて実在するファイルだけを指す', () => {
+  const htmlText = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
+  const hrefs = [...htmlText.matchAll(/<link\s+rel="modulepreload"\s+href="([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(hrefs.length >= 10);
+  for (const h of hrefs) {
+    assert.ok(fs.existsSync(path.join(__dirname, '..', h)), '無いファイル: ' + h);
+  }
+});

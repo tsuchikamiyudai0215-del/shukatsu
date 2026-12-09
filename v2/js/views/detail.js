@@ -20,6 +20,13 @@ import { rem, since, fdate, ftime, evActive, evOngoing, evWhen, evDays, spanText
 const LABEL = { todo: '対応中', waiting: '結果待ち', offer: '内定', joined: '参加決定', failed: '選考終了', skipped: '見送り' };
 const INDUSTRY_HINTS = ['IT・SIer', 'メーカー', 'インフラ', '通信', '航空・運輸', '金融', '商社', '不動産・建設', 'コンサル',
   '人材・広告', '小売・サービス', '医薬・化学', '公共・その他'];
+let industryChoicesCache = null;
+function industryChoices() {
+  if (!industryChoicesCache) {
+    industryChoicesCache = Domain.INDUSTRY_NAMES.concat(INDUSTRY_HINTS).filter((x, i, a) => a.indexOf(x) === i);
+  }
+  return industryChoicesCache;
+}
 
 let rerenderAll = () => {};
 export function onDetailRerender(fn) { rerenderAll = fn; }
@@ -132,7 +139,8 @@ function dayFields(ev) {
 }
 
 function infoTab(c, now) {
-  const st = Domain.viewStatus(c, new Date(now));
+  const nowDate = new Date(now);
+  const st = Domain.viewStatus(c, nowDate);
   const parts = [];
 
   if (st === 'todo') {
@@ -144,10 +152,10 @@ function infoTab(c, now) {
   if (st === 'waiting') {
     const d = since(Domain.waitingSince(c), now);
     const goal = Domain.goalOf(c.term) === 'joined' ? '参加決定' : '内定';
-    parts.push(section('wait', 'var(--wait)', '結果待ち', html`<div class="ig-body"><div class="cd" style="margin-top:0;color:var(--wait)"><b style="font-size:50px">${d == null ? '—' : d}</b><s>日経過</s></div>${Domain.isAutoSent(c, new Date(now)) && html`<div class="sub" style="color:var(--wait)">締切経過で自動送り</div>`}${expectHtml(c)}<div style="display:flex;gap:10px;margin-top:16px"><button class="big" style="flex:1;margin:0;background:var(--go);color:#00220E" data-act="pass">${Domain.isFinalStep(c) ? goal : '通過'}</button><button class="big" style="flex:1;margin:0;background:rgba(255,255,255,.1);color:var(--text);font-weight:500" data-act="fail">落選</button></div></div>`));
+    parts.push(section('wait', 'var(--wait)', '結果待ち', html`<div class="ig-body"><div class="cd" style="margin-top:0;color:var(--wait)"><b style="font-size:50px">${d == null ? '—' : d}</b><s>日経過</s></div>${Domain.isAutoSent(c, nowDate) && html`<div class="sub" style="color:var(--wait)">締切経過で自動送り</div>`}${expectHtml(c)}<div style="display:flex;gap:10px;margin-top:16px"><button class="big" style="flex:1;margin:0;background:var(--go);color:#00220E" data-act="pass">${Domain.isFinalStep(c) ? goal : '通過'}</button><button class="big" style="flex:1;margin:0;background:rgba(255,255,255,.1);color:var(--text);font-weight:500" data-act="fail">落選</button></div></div>`));
   }
   if (st === 'joined') {
-    const ev = Domain.dayEvent(c, store.eventsOf(c.id), new Date(now));
+    const ev = Domain.dayEvent(c, store.eventsOf(c.id), nowDate);
     const rr = ev ? rem(ev.startAt, now) : null;
     const big = (t) => html`<div class="cd" style="margin-top:0;color:var(--go)"><b style="font-size:34px">${t}</b></div><div class="sub">${evWhen(ev)}</div>`;
     parts.push(section('day', 'var(--go)', '実施日まで', html`<div class="ig-body">${rr
@@ -201,7 +209,7 @@ function industryField(c, names, row) {
 /* 登録し直すときだけ触る欄。普段は畳んでおく（開閉は端末に覚える） */
 function settingsHtml(c) {
   const isCo = c.kind !== 'mgmt';
-  const names = Domain.INDUSTRY_NAMES.concat(INDUSTRY_HINTS).filter((x, i, a) => a.indexOf(x) === i);
+  const names = industryChoices();
   const row = (id, value, act, label, placeholder) => html`<div style="display:flex;gap:8px"><input class="f" style="flex:1 1 0;min-width:0;margin:0" id="${id}" value="${value}" placeholder="${placeholder || ''}"><button class="gh" style="padding:0 14px;color:var(--text)" data-act="${act}">${label}</button></div>`;
   /* 中身は概要と同じ「探す」の形のまとまり。押すものは青い文字の行、消すものは赤い文字の行にする */
   const mypage = section('key', '#8E8E93', 'マイページの登録', html`<div class="ig-body"><input class="f" id="coUrl" placeholder="https://…（マイページのURL）" value="${c.url}" style="margin:0"><input class="f" id="coId" placeholder="ログインID" value="${c.loginId}"></div>${rowBtn('set-info', 'マイページを保存する', 'blue')}<div class="ig-body"><div style="display:flex;gap:8px"><input class="f" style="flex:1 1 0;min-width:0;margin:0" id="coPw" type="password" autocomplete="new-password" placeholder="パスワード（変えるときだけ入力）"><button class="gh" style="padding:0 14px;color:var(--text)" data-act="set-pw">保存</button></div></div><label class="ig-row ichk"><span>マイページを Chrome で開く</span><input type="checkbox" class="sw" id="chromeSw" data-change="chrome"${ui.openInChrome ? html` checked` : ''}></label>`);
@@ -498,12 +506,18 @@ export const detailActions = {
     /* DOM を書き換える前にスクロール位置を戻す。setHtml の直後に scrollTop を触ると強制リフローになるため */
     if (pane && pane.scrollTop) pane.scrollTop = 0;
     /* タブのボタンだけを付け直す（同じ列の「本選考へ ›」の見た目は変えない） */
-    r.querySelectorAll('.tabs [data-act="tab"]').forEach((b) => { b.className = b.dataset.v === ui.tab ? 'on' : ''; });
+    r.querySelectorAll('.tabs [data-act="tab"]').forEach((b) => { b.classList.toggle('on', b.dataset.v === ui.tab); });
     if (pane && c) {
       const paneH = tabContent(c);
       setHtml(pane, paneH);
       const card = r.classList.contains('card') ? r : r.querySelector('.card');
-      if (card) { card._headHtml = headInnerHtml(c).s; card._paneHtml = paneH.s; }
+      if (card) {
+        /* 見出し HTML の中身は選んだタブの class="on" しか変わらないので、見出し全体を組み直さずに控えだけ合わせる */
+        card._headHtml = card._headHtml
+          ? card._headHtml.replace(/(data-act="tab" data-v="([^"]+)" class=")[^"]*"/g, (_, pre, v) => pre + (v === ui.tab ? 'on' : '') + '"')
+          : headInnerHtml(c).s;
+        card._paneHtml = paneH.s;
+      }
       bindReorder(pane.querySelector('.rlist'), { onMove: moveStage, onRemove: removeStageAt });
       /* 中身が横から入る動きを流し直す。swap と swap-b を交互に付ける（app.css） */
       /* 保存で描き直したときに付けた「動かさない」（animation:none）は外す。残っているとタブの動きも止まる */
