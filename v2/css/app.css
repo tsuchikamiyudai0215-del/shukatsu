@@ -120,7 +120,7 @@ button,select,input{font-family:var(--body)}
 
 /* ---------- strip & rows ---------- */
 .strip{display:flex;gap:10px;flex-wrap:wrap;margin:16px 0 4px}
-.stripitem{display:inline-flex;align-items:center;gap:10px;width:100%;max-width:380px;
+.stripitem{display:inline-flex;align-items:center;gap:10px;width:100%;
   text-align:left;cursor:pointer;background:var(--surface);
   border:none;border-radius:var(--r-card);padding:13px 16px;color:var(--text);
   box-shadow:var(--tile-shadow);
