@@ -514,10 +514,10 @@ input[type="date"],input[type="time"]{
   touch-action:pan-x}
 .chiprow::-webkit-scrollbar{display:none}
 /* 右端でスパッと切れると、続きがあるのか分からず切れて見える。右端だけ薄くして「横に続く」ことを見せる。
-   最後のチップまで送ったときに薄い所へかからないよう、列の終わりに同じ幅のすき間を置く */
+   最後のチップまで送ったときに薄い所へかからないよう、列の終わりにフェード幅（28px）より広いすき間を置く */
 .chiprow{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent);
   mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent)}
-.chiprow::after{content:'';flex:0 0 20px}
+.chiprow::after{content:'';flex:0 0 32px}
 .chiprow button{flex:0 0 auto;
   background:linear-gradient(180deg, rgba(255,255,255,0.12) 0%, rgba(255,255,255,0.03) 100%), rgba(22,22,34,0.6);
   border:1px solid rgba(255,255,255,.16);color:var(--muted);border-radius:var(--r-chip);

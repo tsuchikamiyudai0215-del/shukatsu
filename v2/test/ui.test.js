@@ -2197,3 +2197,26 @@ test('絞り込みチップの数字にインライン color を付けず、.on 
   assert.equal(R.$('.chiprow [data-v="event"] b').style.color, '');
   R.stop();
 });
+
+test('右端で見切れた絞り込みチップを押すと、次フレームで前方へスクロールして見切れを直す', async () => {
+  const R = await boot({ after: (T, ids) => {
+    T.api('addEvent', { companyId: ids.a, kind: '面接', startAt: at(2, 14, 0) });
+  } });
+  const row = R.$('.chiprow');
+  const endBtn = R.$('.chiprow [data-v="end"]');
+  const scrolled = [];
+  Object.defineProperty(row, 'clientWidth', { value: 358, configurable: true });
+  Object.defineProperty(row, 'scrollWidth', { value: 640, configurable: true });
+  row.scrollLeft = 0;
+  row.getBoundingClientRect = () => ({ left: 16, right: 374, width: 358 });
+  endBtn.getBoundingClientRect = () => ({ left: 320, right: 410, width: 90 });
+  row.scrollTo = (o) => { scrolled.push(o); row.scrollLeft = o.left; };
+
+  R.click('.chiprow [data-v="end"]');
+  /* 押した瞬間（同期）にはまだスクロールせず、rAF で寄せる（強制レイアウトを避ける） */
+  assert.equal(scrolled.length, 0);
+  await until(() => scrolled.length === 1);
+  assert.equal(scrolled[0].behavior, 'smooth');
+  assert.ok(scrolled[0].left > 0 && scrolled[0].left <= 640 - 358);
+  R.stop();
+});
