@@ -227,7 +227,7 @@ export function renderList(onEmptyReset) {
     return html`<section class="lane${h ? ' is-filt-hidden' : ''}" data-lane="${g.k}"${h ? html` aria-hidden="true" inert` : ''}><div class="lab" style="color:${g.col}">${g.lab}<span class="cnt">${g.n}</span></div><div class="rows">${rows(g.k)}</div></section>`;
   });
 
-  const out = html`${stripHtml(mgmt, now)}${top}<div class="chips"><div class="chiprow"><button data-act="filt" data-v="all" class="${ui.filt === 'all' ? 'on' : ''}">すべて<b>${total}</b></button>${G.map((g) => html`<button data-act="filt" data-v="${g.k}" class="${ui.filt === g.k ? 'on' : ''}">${g.lab}<b style="color:${ui.filt === g.k ? '' : g.col}">${g.n}</b></button>`)}</div></div><div class="lanes${ui.filt === 'all' ? '' : ' single'}">${lanes}</div>`;
+  const out = html`${stripHtml(mgmt, now)}${top}<div class="chips"><div class="chiprow"><button data-act="filt" data-v="all" class="${ui.filt === 'all' ? 'on' : ''}">すべて<b>${total}</b></button>${G.map((g) => html`<button data-act="filt" data-v="${g.k}" class="${ui.filt === g.k ? 'on' : ''}">${g.lab}<b>${g.n}</b></button>`)}</div></div><div class="lanes${ui.filt === 'all' ? '' : ' single'}">${lanes}</div>`;
   /* 前と同じ HTML なら DOM を作り直さない（引っ張って更新などで変化が無いときの全描き直しを省く） */
   if (!(out.s === view._lastHtml && view.querySelector('.lanes'))) {
     keepLogos(view, () => setHtml(view, out));

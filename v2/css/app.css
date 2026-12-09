@@ -526,6 +526,12 @@ input[type="date"],input[type="time"]{
   transition:color .24s var(--ease),transform .5s var(--spring)}
 .chiprow button:active{transform:scale(.88);transition:transform .1s var(--press)}
 .chiprow button b{font-family:var(--disp);font-size:16px;font-weight:600;line-height:1}
+/* 数字の色を style="" で直書きすると、絞り込みで .on だけ付け替えたときに白背景の上で白文字（予定など）が勝って白飛びするため CSS で持つ */
+.chiprow button[data-v="event"] b{color:var(--text)}
+.chiprow button[data-v="todo"] b{color:var(--blue)}
+.chiprow button[data-v="offer"] b,.chiprow button[data-v="fixed"] b{color:var(--go)}
+.chiprow button[data-v="wait"] b{color:var(--wait)}
+.chiprow button[data-v="end"] b,.chiprow button[data-v="skip"] b{color:var(--dim)}
 .chiprow button.on{background:linear-gradient(180deg,#FFFFFF 0%,#EDEDF4 100%);
   color:#000;border-color:transparent;font-weight:600;
   box-shadow:0 2px 12px rgba(255,255,255,.2), inset 0 1px 0 #FFFFFF}

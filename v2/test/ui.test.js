@@ -2184,3 +2184,16 @@ test('stop で液状つまみの登録（dataset.liquid）が外れて後片付�
   assert.equal(seg.dataset.liquid, undefined);
   assert.equal(bar.dataset.liquid, undefined);
 });
+
+test('絞り込みチップの数字にインライン color を付けず、.on 切替だけで白背景の黒文字に勝てる', async () => {
+  const R = await boot({ after: (T, ids) => {
+    T.api('addEvent', { companyId: ids.a, kind: '面接', startAt: at(2, 14, 0) });
+  } });
+  for (const b of R.$$('.chiprow button b')) {
+    assert.equal(b.style.color, '', 'インラインの color があると .on の黒文字に勝って白飛びする');
+  }
+  R.click('.chiprow [data-v="event"]');
+  assert.equal(R.$('.chiprow [data-v="event"]').classList.contains('on'), true);
+  assert.equal(R.$('.chiprow [data-v="event"] b').style.color, '');
+  R.stop();
+});
