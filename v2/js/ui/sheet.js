@@ -8,7 +8,7 @@
 import { setHtml } from '../html.js';
 import { isWide } from '../state.js';
 
-const st = { pushed: false, locked: false, lockY: 0, dismissing: false, closeTimer: 0, actTimer: 0, raf1: 0, raf2: 0, downOnBackdrop: false, onClosed: null };
+const st = { pushed: false, locked: false, lockY: 0, dismissing: false, closeTimer: 0, actTimer: 0, dismissTimer: 0, thenTimer: 0, thenFallback: 0, thenPop: null, raf1: 0, raf2: 0, downOnBackdrop: false, onClosed: null };
 
 function box() { return document.getElementById('sheet'); }
 
@@ -41,9 +41,18 @@ function stopOpen() {
   st.raf1 = st.raf2 = 0;
 }
 
+function clearPendingTimers() {
+  clearTimeout(st.closeTimer);
+  clearTimeout(st.dismissTimer);
+  clearTimeout(st.thenTimer);
+  clearTimeout(st.thenFallback);
+  if (st.thenPop) { window.removeEventListener('popstate', st.thenPop); st.thenPop = null; }
+  st.closeTimer = st.dismissTimer = st.thenTimer = st.thenFallback = 0;
+}
+
 /* シートを出す。h は .sheet ごと組み立てた HTML */
 export function showSheet(h, opts = {}) {
-  clearTimeout(st.closeTimer);
+  clearPendingTimers();
   stopOpen();
   const lock = opts.lockOnWide || !isWide();
   if (lock && !st.locked) st.lockY = window.scrollY;
@@ -62,9 +71,15 @@ export function showSheet(h, opts = {}) {
   st.actTimer = setTimeout(activate, 80);
 }
 
+function setSheetOpenClass(on) {
+  document.body.classList.toggle('sheet-open', on);
+  const bar = document.getElementById('tabbar');
+  if (bar) bar.classList.toggle('sheet-hidden', on);
+}
+
 function opened() {
   if (!st.locked) { st.locked = true; lockScroll(true); }
-  document.body.classList.add('sheet-open');
+  setSheetOpenClass(true);
   if (!st.pushed) { st.pushed = true; window.history.pushState({ sheet: 1 }, ''); }
   bindGesture();
 }
@@ -80,7 +95,7 @@ function closeOverlay() {
   stopOpen();
   const b = box();
   const sh = b.querySelector('.sheet');
-  document.body.classList.remove('sheet-open');
+  setSheetOpenClass(false);
 
   if (st.dismissing || !sh) {
     st.dismissing = false;
@@ -106,19 +121,23 @@ function closeOverlay() {
 export function closeThen(fn) {
   if (!isSheetOpen()) { fn(); return; }
   if (!isWide() && st.pushed) {
+    clearPendingTimers();
     let done = false;
     const after = () => {
       if (done) return;
       done = true;
-      window.removeEventListener('popstate', after);
-      setTimeout(fn, 260);
+      clearTimeout(st.thenFallback);
+      st.thenFallback = 0;
+      if (st.thenPop) { window.removeEventListener('popstate', st.thenPop); st.thenPop = null; }
+      st.thenTimer = setTimeout(() => { st.thenTimer = 0; fn(); }, 260);
     };
+    st.thenPop = after;
     window.addEventListener('popstate', after);
-    setTimeout(after, 700);
+    st.thenFallback = setTimeout(after, 700);
     window.history.back();
     return;
   }
-  clearTimeout(st.closeTimer);
+  clearPendingTimers();
   stopOpen();
   box().innerHTML = '';
   unlock();
@@ -127,12 +146,12 @@ export function closeThen(fn) {
 
 /* 画面の幅が変わったときなどに、アニメーション無しで片付ける */
 export function dropSheet() {
-  clearTimeout(st.closeTimer);
+  clearPendingTimers();
   stopOpen();
   const b = box();
   if (b) b.innerHTML = '';
   unlock();
-  document.body.classList.remove('sheet-open');
+  setSheetOpenClass(false);
 }
 
 function bindGesture() {
@@ -219,9 +238,11 @@ function bindGesture() {
     card.style.opacity = '0';
     sheet.classList.remove('is-active');
     sheet.classList.add('out');
-    document.body.classList.remove('sheet-open');
-      st.dismissing = true;
-    setTimeout(() => {
+    setSheetOpenClass(false);
+    st.dismissing = true;
+    clearTimeout(st.dismissTimer);
+    st.dismissTimer = setTimeout(() => {
+      st.dismissTimer = 0;
       if (!isWide() && st.pushed) window.history.back();
       else closeOverlay();
     }, 240);
@@ -246,7 +267,7 @@ export function initSheet(onClosed) {
   b.addEventListener('pointerdown', onDown, true);
   b.addEventListener('click', onClick);
   return () => {
-    clearTimeout(st.closeTimer);
+    clearPendingTimers();
     stopOpen();
     window.removeEventListener('popstate', onPop);
     b.removeEventListener('pointerdown', onDown, true);

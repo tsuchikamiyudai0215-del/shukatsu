@@ -12,16 +12,26 @@ class SafeHtml {
 }
 
 const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+const ESC_TEST = /[&<>"']/;
+const ESC_ALL = /[&<>"']/g;
 
 export function esc(v) {
-  return String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ESC[c]);
+  if (typeof v === 'number') return '' + v;
+  const s = String(v == null ? '' : v);
+  return ESC_TEST.test(s) ? s.replace(ESC_ALL, (c) => ESC[c]) : s;
 }
 
 function part(v) {
-  if (v instanceof SafeHtml) return v.s;
-  if (Array.isArray(v)) return v.map(part).join('');
   /* ${条件 && html`…`} と書けるよう、false と空は何も出さない */
   if (v == null || v === false) return '';
+  if (v instanceof SafeHtml) return v.s;
+  if (typeof v === 'number') return '' + v;
+  if (typeof v === 'string') return ESC_TEST.test(v) ? v.replace(ESC_ALL, (c) => ESC[c]) : v;
+  if (Array.isArray(v)) {
+    let out = '';
+    for (let i = 0; i < v.length; i++) out += part(v[i]);
+    return out;
+  }
   return esc(v);
 }
 
@@ -33,7 +43,9 @@ export function html(strings, ...vals) {
 
 /* 組み立て済みの HTML を1つにまとめる */
 export function join(list) {
-  return new SafeHtml(list.map(part).join(''));
+  let out = '';
+  for (let i = 0; i < list.length; i++) out += part(list[i]);
+  return new SafeHtml(out);
 }
 
 export function setHtml(el, h) {

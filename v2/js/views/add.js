@@ -11,6 +11,7 @@ import { dtField, dtValue } from './fields.js';
 import { section } from './ig.js';
 
 let sugTimer = 0;
+let focusTimer = 0;
 let sugSeq = 0;
 
 /* 段階の選び肢。その区分の初期のルートを先に並べ、あとに「よくある段階」を続ける。
@@ -28,7 +29,8 @@ export function openAdd() {
   const mypage = section('key', '#8E8E93', 'マイページ（任意）', html`<div class="ig-body"><div class="ilab">マイページURL</div><input class="f" id="nU" style="margin:0"><div class="ilab" style="margin-top:14px">ログインID</div><input class="f" id="nI" style="margin:0"><div class="ilab" style="margin-top:14px">ロゴ用ドメイン</div><input class="f" id="nD" placeholder="例：mitsubishicorp.com" style="margin:0"></div>`);
   const sel = section('flag', 'var(--go)', '選考', html`<div class="ig-body"><div class="ilab">段階</div><select class="f" id="nS" style="margin:0">${stageChoices().map((p) => html`<option${p === first ? html` selected` : ''}>${p}</option>`)}</select><div class="ilab" style="margin-top:14px">締切（任意）</div>${dtField('nDue', '', '23:59')}</div>`);
   showSheet(html`<div class="sheet"><div class="card" id="addCard"><div class="grab"></div><div style="font-size:22px;font-weight:700">選考を追加</div>${company}${mypage}${sel}<button class="big" style="background:var(--blue);color:#fff" data-act="add-company">追加する</button></div></div>`);
-  setTimeout(() => { const el = document.getElementById('nC'); if (el) el.focus(); }, 80);
+  clearTimeout(focusTimer);
+  focusTimer = setTimeout(() => { focusTimer = 0; const el = document.getElementById('nC'); if (el) el.focus(); }, 80);
 }
 
 /* 打っている途中で毎回問い合わせないよう、手が止まってから引く */
@@ -83,6 +85,8 @@ async function addCompany() {
 
 export function resetAdd() {
   clearTimeout(sugTimer);
+  clearTimeout(focusTimer);
+  sugTimer = focusTimer = 0;
   sugSeq = 0;
 }
 

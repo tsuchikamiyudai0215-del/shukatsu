@@ -67,10 +67,12 @@
   }
   .tabbar,.seg,.pill,.chiprow button,.gh{corner-shape:round}
 }
-*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.18) transparent}
-*::-webkit-scrollbar{width:6px;height:6px}
-*::-webkit-scrollbar-track{background:transparent}
-*::-webkit-scrollbar-thumb{background:rgba(255,255,255,.2);border-radius:999px}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+/* スクロールバーの見た目は実際にスクロールする枠だけに付け、全要素への擬似要素照合を避ける */
+html,.tab-pane,#qres,.sug,#addCard{scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.18) transparent}
+html::-webkit-scrollbar,.tab-pane::-webkit-scrollbar,#qres::-webkit-scrollbar,.sug::-webkit-scrollbar,#addCard::-webkit-scrollbar{width:6px;height:6px}
+html::-webkit-scrollbar-track,.tab-pane::-webkit-scrollbar-track,#qres::-webkit-scrollbar-track,.sug::-webkit-scrollbar-track,#addCard::-webkit-scrollbar-track{background:transparent}
+html::-webkit-scrollbar-thumb,.tab-pane::-webkit-scrollbar-thumb,#qres::-webkit-scrollbar-thumb,.sug::-webkit-scrollbar-thumb,#addCard::-webkit-scrollbar-thumb{background:rgba(255,255,255,.2);border-radius:999px}
 
 html{background:var(--ink);-webkit-text-size-adjust:100%;scroll-padding-bottom:120px;
   /* clip は hidden と違ってスクロール枠を作らない。
@@ -141,13 +143,18 @@ button,select,input{font-family:var(--body)}
   background:var(--surface);
   border:none;border-radius:var(--r-tile);
   box-shadow:var(--tile-shadow);
-  margin-bottom:9px;overflow:hidden;cursor:pointer;
-  display:flex;flex-direction:column;justify-content:space-between;
+  margin-bottom:9px;overflow:hidden;overflow:clip;cursor:pointer;
+  padding:15px 17px 14px;display:flex;align-items:center;gap:13px;
   opacity:var(--base-op, 1);
   /* 背景はグラデーションで、ブラウザは途中の色を作れずに切り替わるだけなので、transition に入れない（入れると塗り直しの印だけ増える） */
   transition:transform .5s var(--spring),opacity .2s var(--ease)}
 .row:active{transform:scale(.975);background:var(--surface-hi);
   transition:transform .1s var(--press)}
+/* iPhone だけ、見た目をほとんど変えずに重い塗り方を外す（Android と PC では軽いので今のまま）。
+   タイルは、背景と先に混ぜた同じ色の不透明の面にして半透明の重ね塗りと影をなくす。
+   :where(.ios) で詳細度を上げずに前へ置くことで、下の色つきタイル（参加決定・内定・締切間近）が :not() 連鎖なしで上書きできる */
+:where(.ios) .row,:where(.ios) .stripitem{background:linear-gradient(180deg,#2A2F3D 0%,#191D2A 100%);box-shadow:none}
+:where(.ios) .row:active{background:linear-gradient(180deg,#3F4758 0%,#262C3C 100%)}
 .row.is-fixed{
   background:linear-gradient(180deg, rgba(64,214,120,0.24) 0%, rgba(40,150,90,0.1) 100%), rgba(18,34,26,0.4);
   box-shadow:var(--tile-shadow)}
@@ -157,11 +164,6 @@ button,select,input{font-family:var(--body)}
 /* iPhone では、見えるときだけ描く仕組みが、スクロールのたびに描き始めと描き止めを繰り返して逆に重くなる。Android では効くので残す */
 .ios .row,.ios .pcard{content-visibility:visible}
 .row.is-muted{--base-op:0.42}
-/* iPhone だけ、見た目をほとんど変えずに重い塗り方を外す（Android と PC では軽いので今のまま） */
-/* タイルは、背景と先に混ぜた同じ色の不透明の面にする。60枚分の半透明の重ね塗りと影をなくす */
-/* 参加決定・内定・締切間近の色つきのタイルは数が少ないので、そのままにする */
-.ios .row:not(.is-fixed):not(.is-offer):not(.is-hot),.ios .stripitem{background:linear-gradient(180deg,#2A2F3D 0%,#191D2A 100%);box-shadow:none}
-.ios .row:not(.is-fixed):not(.is-offer):not(.is-hot):active{background:linear-gradient(180deg,#3F4758 0%,#262C3C 100%)}
 /* つまみを指で動かしている間も、すりガラスにしない。ぼかしは一番重い塗り方で、指に付いてくる動きがカクつく */
 .ios .grabbing .pill{backdrop-filter:none;-webkit-backdrop-filter:none;background:rgba(70,82,108,.92) !important;
   box-shadow:0 2px 8px rgba(0,0,0,.35) !important}
@@ -179,7 +181,6 @@ button,select,input{font-family:var(--body)}
 /* 終わった会社はロゴも色を抜いて、視線が止まらないようにする */
 .row.is-muted .logo img{filter:grayscale(1) contrast(.9)}
 
-.row .main{padding:15px 17px 14px;display:flex;align-items:center;gap:13px;flex:1 1 auto}
 /* 会社名を主役にし、日数は右端で支える。ロゴは左の錨 */
 .day{flex:0 0 auto;min-width:52px;text-align:right;margin-left:6px}
 .day b{font-family:var(--disp);font-size:33px;font-weight:600;letter-spacing:-.04em;line-height:1;display:block;
@@ -190,13 +191,11 @@ button,select,input{font-family:var(--body)}
   letter-spacing:.08em;padding:6px 11px;border-radius:var(--r-chip);
   background:rgba(255,255,255,.1);border:1px solid currentColor;line-height:1}
 .body1{min-width:0;flex:1}
-.meta{display:flex;align-items:center;gap:8px;min-width:0}
-.meta em{font-family:var(--mono);font-size:12px;color:rgba(255,255,255,.66);font-style:normal;letter-spacing:.02em}
+.meta{display:flex;align-items:center;gap:8px;min-width:0;margin-top:6px}
 .meta i{margin-left:auto;font-family:var(--mono);font-size:11.5px;color:rgba(255,255,255,.45);font-style:normal;
   min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-left:8px}
 .name{font-size:17.5px;font-weight:650;letter-spacing:-.022em;line-height:1.2;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.meta{margin-top:6px}
 .stage{font-family:var(--mono);font-size:10.5px;letter-spacing:.04em;color:rgba(255,255,255,.72);
   background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.1);
   border-radius:var(--r-chip);padding:3px 9px;flex:0 0 auto;white-space:nowrap}
@@ -204,7 +203,6 @@ button,select,input{font-family:var(--body)}
 /* 行の高さは等幅フォントの値に任せると日本語には足りず、折り返した2行目が上の行に重なるので決めておく */
 .sub{font-family:var(--mono);font-size:11.5px;color:rgba(255,255,255,.62);margin-top:6px;
   letter-spacing:-.005em;line-height:1.55}
-.acts{display:flex;gap:8px;padding:0 17px 14px 74px;flex:0 0 auto}
 .gh{background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.18);color:var(--muted);
   border-radius:var(--r-chip);padding:6px 14px;font-size:12px;cursor:pointer;text-decoration:none;
   display:inline-block;box-shadow:var(--btn-rim);
@@ -213,7 +211,7 @@ button,select,input{font-family:var(--body)}
 /* 再描画のたびに img は作り直される。画像が乗る前に白い下地が見えると
    一瞬光って見えるので、読み込めてから白くする */
 .logo{width:28px;height:28px;border-radius:14px;flex:0 0 auto;display:flex;align-items:center;
-  justify-content:center;overflow:hidden;background:rgba(255,255,255,.06);
+  justify-content:center;overflow:hidden;overflow:clip;background:rgba(255,255,255,.06);
   box-shadow:0 0 0 .5px rgba(0,0,0,.25);transition:background .12s var(--ease)}
 .logo.rdy{background:#fff;box-shadow:0 0 0 .5px rgba(0,0,0,.4)}
 .logo img{width:86%;height:86%;object-fit:contain}
@@ -308,11 +306,6 @@ button,select,input{font-family:var(--body)}
   to{opacity:1;transform:translate3d(0,0,0)}
 }
 .kv{display:flex;justify-content:space-between;padding:12px 0;border-bottom:1px solid var(--line-soft)}
-/* 詳細の項目のまとまり（ログインID・パスワード・結果日、設定の各項目）。板より少し明るい角の丸い箱に入れ、区切りはごく薄い線にする */
-.group{margin-top:14px;border-radius:var(--r-field);background:rgba(255,255,255,.055);overflow:hidden}
-.group .kv{width:100%;padding:14px 16px;border-bottom:none}
-.group .kv + .kv{box-shadow:inset 0 1px 0 rgba(255,255,255,.07)}
-.setsec{margin-top:12px;padding:14px 16px;border-radius:var(--r-field);background:rgba(255,255,255,.055)}
 .kv span:first-child{font-family:var(--mono);font-size:11px;color:var(--muted);letter-spacing:.06em}
 .kv span:last-child{font-size:13px;text-align:right;word-break:break-all;margin-left:16px}
 /* タップでコピーできる行 */
@@ -330,15 +323,12 @@ button.kv.idrow:active{transform:scale(.985);background:rgba(255,255,255,.06);
   transition:border-color .2s var(--ease),background .2s var(--ease),box-shadow .2s var(--ease)}
 .f:focus{border-color:var(--blue);background:rgba(0,0,0,.5);
   box-shadow:0 0 0 3.5px rgba(10,132,255,.32), inset 0 1px 2px rgba(0,0,0,.4)}
-input[type="datetime-local"],input[type="date"],input[type="time"]{
+input[type="date"],input[type="time"]{
   -webkit-appearance:none;appearance:none;
   min-width:0;max-width:100%;width:100%;
   font-family:var(--body);font-size:14px;line-height:1.2;
   text-align:left}
-input[type="datetime-local"]:invalid,
-input[type="datetime-local"]:not(:focus):placeholder-shown{color:var(--dim)}
 .f{max-width:100%;min-width:0}
-.f[style*="flex:1"]{min-width:0}
 .card .f{margin-top:8px;border-radius:var(--r-in-sheet)}
 .card .big{border-radius:var(--r-in-sheet)}
 .big{width:100%;padding:14px 0;border-radius:var(--r-field);border:none;font-size:14px;font-weight:600;
@@ -352,7 +342,7 @@ input[type="datetime-local"]:not(:focus):placeholder-shown{color:var(--dim)}
 .rail u{height:1px;flex:1;display:block}
 .railtxt{display:flex;justify-content:space-between;margin-top:8px}
 .railtxt span{font-size:8.5px;color:var(--dim);flex:1;text-align:center}
-.bar{display:flex;height:8px;border-radius:4px;overflow:hidden;margin-top:6px}
+.bar{display:flex;height:8px;border-radius:4px;overflow:hidden;overflow:clip;margin-top:6px}
 
 /* ---------- dock & segment ---------- */
 .tabbar,.seg{
@@ -403,7 +393,7 @@ input[type="datetime-local"]:not(:focus):placeholder-shown{color:var(--dim)}
 .sgn{font-family:var(--mono);font-size:10px;margin-left:7px;opacity:.7}
 
 .pill{
-  position:absolute;z-index:0;pointer-events:none;border-radius:var(--r-chip);overflow:hidden;
+  position:absolute;z-index:0;pointer-events:none;border-radius:var(--r-chip);overflow:hidden;overflow:clip;
   background:linear-gradient(180deg, rgba(255,255,255,0.96) 0%, rgba(238,242,250,0.9) 100%);
   box-shadow:0 2px 8px rgba(0,0,0,0.2);
   transform:translate3d(0,0,0);
@@ -452,7 +442,7 @@ input[type="datetime-local"]:not(:focus):placeholder-shown{color:var(--dim)}
 .pwrap{display:flex;flex-direction:column;gap:12px}
 .pcol{display:contents}
 .po1{order:1}.po2{order:2}.po3{order:3}.po4{order:4}.po5{order:5}.po6{order:6}.po7{order:7}
-.pcard{border-radius:var(--r-card);padding:20px;position:relative;overflow:hidden;
+.pcard{border-radius:var(--r-card);padding:20px;position:relative;overflow:hidden;overflow:clip;
   contain:layout paint style;content-visibility:auto;contain-intrinsic-size:auto 240px;
   border:1px solid rgba(255,255,255,0.16);box-shadow:var(--glass-edge)}
 .pcard.flat{background:var(--surface)}
@@ -473,7 +463,7 @@ input[type="datetime-local"]:not(:focus):placeholder-shown{color:var(--dim)}
   border-bottom:1px solid var(--line)}
 .netrows > div > span:nth-child(3){overflow-wrap:anywhere}
 .netrows .ng{color:var(--hot)}
-.rateRow{margin-bottom:13px}
+.rateRow{margin-bottom:13px;contain:layout style}
 .rateRow:last-child{margin-bottom:4px}
 .rateHead{display:flex;justify-content:space-between;align-items:baseline;font-size:12.5px}
 .rateNum{font-family:var(--mono);font-size:11px}
@@ -485,7 +475,7 @@ input[type="datetime-local"]:not(:focus):placeholder-shown{color:var(--dim)}
   border-bottom:1px solid var(--line-soft);font-size:13px}
 
 /* 業界 × 段階 */
-.xBlk{padding:12px 0;border-bottom:1px solid var(--line-soft)}
+.xBlk{padding:12px 0;border-bottom:1px solid var(--line-soft);contain:layout style}
 .xBlk:last-child{border-bottom:none;padding-bottom:2px}
 .xHd{display:flex;align-items:center;gap:7px;font-size:13px;font-weight:600;margin-bottom:9px}
 .xGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(78px,1fr));gap:6px}
@@ -501,7 +491,7 @@ input[type="datetime-local"]:not(:focus):placeholder-shown{color:var(--dim)}
 .spdco{margin-top:14px;padding-top:10px;border-top:1px solid var(--line-soft)}
 .spdco summary{cursor:pointer;font-family:var(--mono);font-size:11px;color:var(--muted);letter-spacing:.06em;padding:4px 0}
 .coNote{font-size:10.5px;color:var(--dim);margin-top:4px}
-.coRow{cursor:pointer;padding:10px 0;border-bottom:1px solid var(--line-soft)}
+.coRow{cursor:pointer;padding:10px 0;border-bottom:1px solid var(--line-soft);contain:layout style}
 .coRow:last-child{border-bottom:none;padding-bottom:0}
 .coHd{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:13px;margin-bottom:4px}
 .coName{min-width:0}
@@ -542,7 +532,7 @@ input[type="datetime-local"]:not(:focus):placeholder-shown{color:var(--dim)}
 .chiprow button.on b{color:#000}
 
 .lanes{}
-.lane{margin-bottom:18px}
+.lane{margin-bottom:18px;contain:layout style}
 .lane > .lab{display:flex;align-items:center;gap:9px;margin:22px 0 10px}
 .lane .cnt{font-family:var(--disp);font-size:11px;font-weight:700;letter-spacing:0;
   color:var(--text);background:rgba(255,255,255,.1);border-radius:var(--r-chip);
@@ -551,30 +541,42 @@ input[type="datetime-local"]:not(:focus):placeholder-shown{color:var(--dim)}
   background:currentColor;opacity:.8;flex:0 0 auto}
 .lane > .accord-btn{display:flex;align-items:center;gap:9px;margin:22px 0 10px}
 .lane.is-filt-hidden{display:none !important}
+/* 絞り込みで隠したレーンも display:none でレイアウト計算を捨てず、content-visibility:hidden で保って「すべて」へ戻すときの再計算を省く */
+@supports (content-visibility:hidden){
+  .lane.is-filt-hidden{display:block !important;content-visibility:hidden;height:0;margin:0;overflow:clip;pointer-events:none}
+}
+/* 切り替えた裏側のタブ（一覧／記録）を DOM から外さず残す。
+   DocumentFragment へ抜くと Safari/Chrome ともスタイルとレイアウト計算を全部作り直しになる。
+   content-visibility:hidden に対応した環境（Safari 18+ / Chrome）は計算結果を保ったまま描画だけ止め、
+   非対応環境では display:none に落とす */
+.view-stash{display:none}
+@supports (content-visibility:hidden){
+  .view-stash{display:block;content-visibility:hidden;height:0;overflow:clip;pointer-events:none}
+}
 /* filt-in と filt-in-b は同じ動き。名前の違う動きを交互に付けると、付け直しのたびに最初から流れる（list.js の applyFilter） */
 /* 浮き上がる見出しと先頭の数枚だけを動いている間だけ別の層にして、ページ全体（数千px）の塗り直しを防ぐ */
-#view .lanes.filt-in .lane:not(.is-filt-hidden) > .lab,
-#view .lanes.filt-in .lane:not(.is-filt-hidden) > .accord-btn{
+.view .lanes.filt-in .lane:not(.is-filt-hidden) > .lab,
+.view .lanes.filt-in .lane:not(.is-filt-hidden) > .accord-btn{
   animation:enterUp .28s cubic-bezier(.2,.8,.2,1) backwards;will-change:transform,opacity}
-#view .lanes.filt-in-b .lane:not(.is-filt-hidden) > .lab,
-#view .lanes.filt-in-b .lane:not(.is-filt-hidden) > .accord-btn{
+.view .lanes.filt-in-b .lane:not(.is-filt-hidden) > .lab,
+.view .lanes.filt-in-b .lane:not(.is-filt-hidden) > .accord-btn{
   animation:enterUp2 .28s cubic-bezier(.2,.8,.2,1) backwards;will-change:transform,opacity}
 /* まとめ書き（animation:）に !important を付けると、行に直接書いた animation-delay まで 0 で上書きされて、
    全部の行が同時に出てしまう。遅れは行の側に任せたいので、遅れ以外を1つずつ書く */
-#view .lanes.filt-in .lane:not(.is-filt-hidden) .row:not([data-still]),
-#view .lanes.filt-in-b .lane:not(.is-filt-hidden) .row:not([data-still]){
+.view .lanes.filt-in .lane:not(.is-filt-hidden) .row:not([data-still]),
+.view .lanes.filt-in-b .lane:not(.is-filt-hidden) .row:not([data-still]){
   animation-duration:.28s !important;animation-timing-function:cubic-bezier(.2,.8,.2,1) !important;
   animation-fill-mode:backwards !important;animation-iteration-count:1 !important;
   content-visibility:visible;will-change:transform,opacity}
-#view .lanes.filt-in .lane:not(.is-filt-hidden) .row:not([data-still]){animation-name:enterUp !important}
-#view .lanes.filt-in-b .lane:not(.is-filt-hidden) .row:not([data-still]){animation-name:enterUp2 !important}
+.view .lanes.filt-in .lane:not(.is-filt-hidden) .row:not([data-still]){animation-name:enterUp !important}
+.view .lanes.filt-in-b .lane:not(.is-filt-hidden) .row:not([data-still]){animation-name:enterUp2 !important}
 .accord-btn{width:100%;background:none;border:none;text-align:left;cursor:pointer;padding:0;color:var(--muted);
   transition:transform .42s var(--spring),opacity .2s var(--ease)}
 .accord-btn:active{transform:scale(.98);opacity:.8;transition:transform .1s var(--press)}
 
 /* ---------- spotlight ---------- */
 .sheet.spot{align-items:flex-start;padding-top:14vh}
-.spotbox{width:100%;max-width:520px;margin:0 16px;border-radius:var(--r-card);overflow:hidden;
+.spotbox{width:100%;max-width:520px;margin:0 16px;border-radius:var(--r-card);overflow:hidden;overflow:clip;
   background:var(--panel) padding-box,var(--rim) border-box;
   border:1px solid transparent;box-shadow:var(--glass-drop-lg);
   animation:popIn .42s var(--spring)}
@@ -600,7 +602,6 @@ input[type="datetime-local"]:not(:focus):placeholder-shown{color:var(--dim)}
 .sug .sl{font-size:14px;font-weight:600;display:block}
 .sug .sd{font-size:11px;color:var(--muted);display:block;margin-top:3px;line-height:1.5;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sugNote{font-size:11px;color:var(--dim);margin-top:8px;line-height:1.7}
 
 /* 詳細の下半分。普段は畳んでおく */
 .setwrap{margin-top:30px;padding-top:6px}
@@ -629,7 +630,7 @@ input[type="datetime-local"]:not(:focus):placeholder-shown{color:var(--dim)}
 
 /* ---------- 詳細のまとまり（iPhone の「探す」「設定」と同じ並べ方） ----------
    頭に色の丸いアイコンと太字の見出し、その下に行を並べ、行の間は左右を空けた細い線で区切る */
-.ig{margin-top:14px;background:var(--ios-group);border-radius:24px;padding:16px 0 2px;overflow:hidden}
+.ig{margin-top:14px;background:var(--ios-group);border-radius:24px;padding:16px 0 2px;overflow:hidden;overflow:clip;contain:layout style}
 /* アイコンは見出しの左に並べて1行にする。縦に重ねると見出し1つで 91px あり、まとまりが5〜6個で1画面が埋まった */
 .ig-head{display:flex;align-items:center;gap:12px;padding:0 18px 14px}
 .ig-ic{flex:0 0 auto;width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center}
@@ -684,8 +685,7 @@ input[type="datetime-local"]:not(:focus):placeholder-shown{color:var(--dim)}
 .ig .kv span:first-child{font-family:var(--body);font-size:16px;color:var(--text);letter-spacing:0}
 .ig .kv span:last-child{color:var(--ios-label2)}
 .ig .idval{font-size:14px}
-/* 板の中の入れ物と入力欄も、同じ灰色の段に合わせる */
-.card .group,.card .setsec,#side .group,#side .setsec{background:var(--ios-group);border-radius:20px}
+/* 板の中の入力欄も、同じ灰色の段に合わせる */
 .card .f,#side .f{background:var(--ios-fill);border-color:transparent;box-shadow:none}
 .card .f:focus,#side .f:focus{background:var(--ios-fill);border-color:var(--blue)}
 .card .gh,#side .gh{background:var(--ios-fill);border-color:transparent}
@@ -753,11 +753,11 @@ input[type="datetime-local"]:not(:focus):placeholder-shown{color:var(--dim)}
    終わったら何も残さない（backwards）ので、押したときに縮む動きも効く */
 @keyframes enterUp{from{opacity:0;transform:translate3d(0,10px,0)}}
 @keyframes enterUp2{from{opacity:0;transform:translate3d(0,10px,0)}}
-#view.enter .row:not([data-still]),#view.enter .pcard:not([data-still]),#view.enter .stripitem,#view.enter .hero,#view.enter .chips{
+.view.enter .row:not([data-still]),.view.enter .pcard:not([data-still]),.view.enter .stripitem,.view.enter .hero,.view.enter .chips{
   animation:enterUp .28s cubic-bezier(.2,.8,.2,1) backwards}
-#view.enter .pcard:not([data-still]){content-visibility:visible}
+.view.enter .pcard:not([data-still]){content-visibility:visible}
 /* 動く最初の数枚と見出しだけ、動いている間は別の層にしてページ全体の塗り直しを防ぐ。記録タブのカードは大きく、層にすると重いので付けない */
-#view.enter .row:not([data-still]),#view.enter .stripitem,#view.enter .hero,#view.enter .chips{will-change:transform,opacity}
+.view.enter .row:not([data-still]),.view.enter .stripitem,.view.enter .hero,.view.enter .chips{will-change:transform,opacity}
 
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.01ms !important;animation-delay:0ms !important;
@@ -774,7 +774,7 @@ body.kb-open .card{height:auto;max-height:calc(100dvh - var(--kb,0px) - 40px)}
 body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 /* 詳細などを開いても、後ろの一覧は縮めない（暗幕で暗くするだけ）。影の付いたタイルが並ぶ一覧全体を毎フレーム縮めると、
    スマホでは出てくる動きがカクつき、一覧の左右の端が内側へ動くので、詳細が横から出てくるようにも見えるため */
-body.sheet-open .tabbar{opacity:0;transform:translateX(-50%) translate3d(0,26px,0) scale(.9);
+.tabbar.sheet-hidden{opacity:0;transform:translateX(-50%) translate3d(0,26px,0) scale(.9);
   pointer-events:none;transition:opacity .3s var(--ease),transform .4s var(--spring)}
 
 @media (min-width:820px){
@@ -798,7 +798,7 @@ body.sheet-open .tabbar{opacity:0;transform:translateX(-50%) translate3d(0,26px,
   body{touch-action:auto}
   /* PC では後ろの一覧を暗くしていなかったので、暗幕も前の濃さに戻す */
   .sheet{background:rgba(0,0,0,.5)}
-  body.sheet-open .tabbar{transform:none;opacity:1}
+  .tabbar.sheet-hidden{transform:none;opacity:1;pointer-events:auto}
   body{display:flex;align-items:flex-start;gap:28px;width:100%;max-width:none;margin:0;
     padding:28px calc(32px + env(safe-area-inset-right)) 110px calc(36px + env(safe-area-inset-left));}
   #app{flex:1 1 auto;min-width:0;max-width:none}

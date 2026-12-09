@@ -106,19 +106,20 @@ function mono(c, s) {
 }
 
 /* 画像は描くのを止めずに読み解く（async）。sync にすると、切り替えのたびに最大60枚を読み解き終えるまで描けず、iPhone では重い。
-   一度読めた画像は keepLogos で使い回すので、描き直しで白く飛ぶことはない */
-function imgBox(c, s, u) {
-  return html`<div class="logo${L.ok.has(u) ? ' rdy' : ''}" style="width:${s}px;height:${s}px;border-radius:${s / 2}px" data-id="${c.id}" data-sz="${s}" data-doms="${logoDomains(c).join(',')}"><img decoding="async" referrerpolicy="no-referrer" src="${safeUrl(u)}"></div>`;
+   画面外の行は loading="lazy" にして起動直後の同時読み込み・画像展開を抑える。
+   代替ドメイン一覧（logoDomains）は失敗したときだけ計算し、毎回の描画で全社分の文字列照合を走らせない */
+function imgBox(c, s, u, lazy) {
+  return html`<div class="logo${L.ok.has(u) ? ' rdy' : ''}" style="width:${s}px;height:${s}px;border-radius:${s / 2}px" data-id="${c.id}" data-sz="${s}"><img${lazy ? html` loading="lazy"` : ''} decoding="async" referrerpolicy="no-referrer" src="${safeUrl(u)}"></div>`;
 }
 
-export function logo(c, size) {
+export function logo(c, size, lazy) {
   const s = size || 28;
   const u = logoUrl(c);
-  return u ? imgBox(c, s, u) : mono(c, s);
+  return u ? imgBox(c, s, u, lazy) : mono(c, s);
 }
 
-/* 読み終わったロゴの画像を取っておく数。1つの URL に、一覧と詳細などで同時に出る分があれば足りる */
-const POOL_PER_URL = 3;
+/* 読み終わったロゴの画像を取っておく数。一覧と詳細の2か所ぶんあれば足りる */
+const POOL_PER_URL = 2;
 
 /**
  * root の中を render で描き直すとき、読み終わっているロゴの画像は作り直さずに使い回す。
@@ -126,16 +127,33 @@ const POOL_PER_URL = 3;
  * 記録タブのようにロゴの無い画面を挟んでも使い回せるよう、画面から外れた画像も取っておく
  */
 /* root の中で読み込み終わったロゴ画像を控えておく。一覧を退避したあと作り直すときも白飛びさせない */
+/* すでに読み込み終わっているのに rdy が付いていないロゴだけ印を付ける（キャッシュ即時ヒット対策） */
+export function markReadyLogos(root) {
+  if (!root || !root.firstChild) return;
+  const imgs = root.querySelectorAll('.logo:not(.rdy) img');
+  for (let i = 0; i < imgs.length; i++) {
+    const img = imgs[i];
+    if (img.complete && img.naturalWidth && img.parentNode && img.parentNode.classList) {
+      img.parentNode.classList.add('rdy');
+    }
+  }
+}
+
 export function collectLogos(root) {
-  if (!root) return;
-  root.querySelectorAll('.logo img').forEach((img) => {
-    if (!img.complete || !img.naturalWidth) return;
+  if (!root || !root.firstChild) return;
+  const imgs = root.querySelectorAll('.logo img');
+  for (let i = 0; i < imgs.length; i++) {
+    const img = imgs[i];
+    if (!img.complete || !img.naturalWidth) continue;
     if (img.parentNode && img.parentNode.classList) img.parentNode.classList.add('rdy');
     const k = img.getAttribute('src');
-    const list = L.pool.get(k) || [];
-    if (!list.includes(img)) list.push(img);
-    L.pool.set(k, list.slice(-POOL_PER_URL));
-  });
+    let list = L.pool.get(k);
+    if (!list) { list = []; L.pool.set(k, list); }
+    if (!list.includes(img)) {
+      list.push(img);
+      if (list.length > POOL_PER_URL) list.shift();
+    }
+  }
 }
 
 export function keepLogos(root, render) {
@@ -169,7 +187,7 @@ export function logoFailed(img) {
   /* 手動で指定した画像が壊れているときは、勝手に別の画像にしない */
   if (isManual(c)) return toMono();
 
-  const doms = (b.dataset.doms || '').split(',').filter(Boolean);
+  const doms = logoDomains(c);
   const chain = doms.map(ddgIcon).concat(doms.map(gIcon));
   let step = parseInt(b.dataset.step || '0', 10);
   const failed = img.getAttribute('src');

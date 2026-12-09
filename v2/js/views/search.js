@@ -8,10 +8,18 @@ import { showSheet } from '../ui/sheet.js';
 
 const LABEL = { todo: '対応中', waiting: '結果待ち', offer: '内定', joined: '参加決定', failed: '終了', skipped: '見送り' };
 
+let focusTimer = 0;
+
 export function openSearch() {
   showSheet(html`<div class="sheet spot"><div class="spotbox"><input id="q" placeholder="会社名を入力" autocomplete="off" data-input="search" data-enter="search-first"><div id="qres"></div></div></div>`);
   searchRun('');
-  setTimeout(() => { const q = document.getElementById('q'); if (q) q.focus(); }, 80);
+  clearTimeout(focusTimer);
+  focusTimer = setTimeout(() => { focusTimer = 0; const q = document.getElementById('q'); if (q) q.focus(); }, 80);
+}
+
+export function resetSearch() {
+  clearTimeout(focusTimer);
+  focusTimer = 0;
 }
 
 export function searchRun(v) {

@@ -23,9 +23,9 @@
 <!-- CSS がネットから届くまでの間も暗い色で出す（書かないと、開いた直後にブラウザの初めの色の白が一瞬出る） -->
 <style>html,body{background:#04040A}</style>
 <link rel="stylesheet" href="css/app.css">
-<!-- 状態の変わり方。GAS と同じファイルで、グローバルに Domain を置く -->
-<script src="shared/domain.js"></script>
-<!-- ビルド無しの ES モジュールは辿るたびに通信が直列になるため、起動に必要な部品を最初から並列で取りに行く -->
+<!-- 状態の変わり方。GAS と同じファイルで、グローバルに Domain を置く。defer にすると画面の読み込みを止めず、module より先に動く -->
+<script defer src="shared/domain.js"></script>
+<!-- ビルド無しの ES モジュールは辿るたびに通信が直列になるため、起動時に読む全部の部品を最初から並列で取りに行く -->
 <link rel="modulepreload" href="js/main.js">
 <link rel="modulepreload" href="js/html.js">
 <link rel="modulepreload" href="js/state.js">
@@ -37,9 +37,15 @@
 <link rel="modulepreload" href="js/ui/notice.js">
 <link rel="modulepreload" href="js/ui/sheet.js">
 <link rel="modulepreload" href="js/ui/liquid.js">
+<link rel="modulepreload" href="js/ui/reorder.js">
 <link rel="modulepreload" href="js/views/list.js">
 <link rel="modulepreload" href="js/views/detail.js">
 <link rel="modulepreload" href="js/views/passport.js">
+<link rel="modulepreload" href="js/views/add.js">
+<link rel="modulepreload" href="js/views/fields.js">
+<link rel="modulepreload" href="js/views/ig.js">
+<link rel="modulepreload" href="js/views/search.js">
+<link rel="modulepreload" href="js/views/setup.js">
 <script type="module" src="js/boot.js"></script>
 </head>
 <body>
@@ -70,7 +76,7 @@
 <div id="toast"></div>
 <div id="busy">SAVING…</div>
 
-<script src="js/fallback.js"></script>
+<script defer src="js/fallback.js"></script>
 
 </body>
 </html>

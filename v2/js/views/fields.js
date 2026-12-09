@@ -10,6 +10,14 @@ const MINUTES = ['00', '30', '59'];
 const OWN = '__own';
 const p2 = (n) => ('0' + n).slice(-2);
 const HOURS = Array.from({ length: 24 }, (_, i) => p2(i));
+/* 24時間分の option は固定なので、選ばれている時刻ごとに1回だけ組み立てて使い回す */
+const HOUR_OPTS = Object.create(null);
+function hourOptions(hh) {
+  if (!HOUR_OPTS[hh]) {
+    HOUR_OPTS[hh] = html`${HOURS.map((v) => html`<option value="${v}"${v === hh ? html` selected` : ''}>${v}</option>`)}`;
+  }
+  return HOUR_OPTS[hh];
+}
 
 /* def は未入力のときに選んでおく時刻。締切は 23:59、予定は 10:00 が現実的 */
 export function dtField(id, iso, def, noTime) {
@@ -22,7 +30,7 @@ export function dtField(id, iso, def, noTime) {
   const mins = MINUTES.slice();
   if (mm && !mins.includes(mm)) { mins.push(mm); mins.sort(); }
   /* 時と分は1つの箱にまとめて「23 : 59」と見せる。別々の箱だと、分の箱が選択肢の「自分で入力…」の幅まで広がって間延びする */
-  return html`<div class="dtf${noTime ? ' no-time' : ''}" id="${id}Wrap"><input class="f dtf-d" type="date" id="${id}D" value="${d}"><div class="f dtf-tm"><select class="dtf-t" id="${id}H" aria-label="時">${HOURS.map((v) => html`<option value="${v}"${v === hh ? html` selected` : ''}>${v}</option>`)}</select><span class="dtf-c">:</span><select class="dtf-t" id="${id}M" data-change="minute-pick" aria-label="分">${mins.map((v) => html`<option value="${v}"${v === mm ? html` selected` : ''}>${v}</option>`)}<option value="${OWN}">自分で入力…</option></select><input class="dtf-t dtf-own" id="${id}O" type="number" inputmode="numeric" min="0" max="59" placeholder="分" aria-label="分" style="display:none"></div></div>`;
+  return html`<div class="dtf${noTime ? ' no-time' : ''}" id="${id}Wrap"><input class="f dtf-d" type="date" id="${id}D" value="${d}"><div class="f dtf-tm"><select class="dtf-t" id="${id}H" aria-label="時">${hourOptions(hh)}</select><span class="dtf-c">:</span><select class="dtf-t" id="${id}M" data-change="minute-pick" aria-label="分">${mins.map((v) => html`<option value="${v}"${v === mm ? html` selected` : ''}>${v}</option>`)}<option value="${OWN}">自分で入力…</option></select><input class="dtf-t dtf-own" id="${id}O" type="number" inputmode="numeric" min="0" max="59" placeholder="分" aria-label="分" style="display:none"></div></div>`;
 }
 
 /* 分のプルダウンで「自分で入力…」を選んだら、プルダウンの場所を数字の欄に替える */
@@ -68,22 +76,23 @@ export function snapFields(root) {
 
 export function restoreFields(root, m) {
   if (!root || !m) return;
-  const byId = (id) => root.querySelector('#' + window.CSS.escape(id));
-  Object.keys(m.vals).forEach((id) => {
-    const el = byId(id);
-    if (!el) return;
-    if (el.type === 'checkbox') el.checked = m.vals[id]; else el.value = m.vals[id];
-  });
-  /* 「自分で入力…」を選んだままの分は、描き直しても数字の欄を出したままにする */
-  root.querySelectorAll('select.dtf-t').forEach((s) => pickMinute(s, false));
-  if (m.focus) {
-    const f = byId(m.focus);
-    if (f) {
-      try {
-        f.focus({ preventScroll: true });
-        if (m.sel && f.setSelectionRange) f.setSelectionRange(m.sel[0], m.sel[1]);
-      } catch (e) { /* 選択範囲を持てない欄もある */ }
+  let focusEl = null;
+  const fields = root.querySelectorAll('input,select,textarea');
+  for (let i = 0; i < fields.length; i++) {
+    const el = fields[i];
+    const id = el.id;
+    if (id && Object.prototype.hasOwnProperty.call(m.vals, id)) {
+      if (el.type === 'checkbox') el.checked = m.vals[id]; else el.value = m.vals[id];
+      if (id === m.focus) focusEl = el;
     }
+    /* 「自分で入力…」を選んだままの分は、描き直しても数字の欄を出したままにする */
+    if (el.tagName === 'SELECT' && el.classList.contains('dtf-t')) pickMinute(el, false);
+  }
+  if (focusEl) {
+    try {
+      focusEl.focus({ preventScroll: true });
+      if (m.sel && focusEl.setSelectionRange) focusEl.setSelectionRange(m.sel[0], m.sel[1]);
+    } catch (e) { /* 選択範囲を持てない欄もある */ }
   }
 }
 

@@ -5,7 +5,7 @@
 import { html, join, setHtml } from '../html.js';
 import { ui, saveUi } from '../state.js';
 import * as store from '../store.js';
-import { logo, keepLogos } from '../logo.js';
+import { logo, keepLogos, collectLogos } from '../logo.js';
 import { rem, since, fdate, ftime, instant, evActive, evOngoing, evEndAt, evTile, evShort, byStart } from '../format.js';
 
 /* レーンの並び。k は絞り込みのキー（端末に保存するので、旧版と同じ名前のまま） */
@@ -52,18 +52,31 @@ function animAttrs(idx) {
   return idx < MOVE_ROWS ? html` style="animation-delay:${idx * 18}ms"` : html` data-still`;
 }
 
-export function rowHtml(c, evs, now, idx, stHint, evMap) {
+const shortNameCache = new Map();
+function shortNameCached(name) {
+  const k = String(name == null ? '' : name);
+  if (shortNameCache.has(k)) return shortNameCache.get(k);
+  const v = Domain.shortName(k);
+  if (shortNameCache.size > 512) shortNameCache.clear();
+  shortNameCache.set(k, v);
+  return v;
+}
+
+const cmpAsc = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+const cmpDesc = (a, b) => (b < a ? -1 : b > a ? 1 : 0);
+
+export function rowHtml(c, evs, now, idx, stHint, evMap, remHint) {
   const nowDate = now instanceof Date ? now : new Date(now);
   const nowMs = now instanceof Date ? now.getTime() : now;
   const st = stHint || Domain.viewStatus(c, nowDate);
-  const r = c.dueAt ? rem(c.dueAt, nowMs) : null;
+  const r = remHint !== undefined ? remHint : (c.dueAt ? rem(c.dueAt, nowMs) : null);
   let left = '', right = '', sub = '';
 
   if (st === 'waiting') {
     const d = since(Domain.waitingSince(c), nowMs);
     left = html`<b style="font-size:32px;color:${d >= 14 ? 'var(--hot)' : 'var(--wait)'}">${d == null ? '—' : d}</b><s>DAYS 経過</s>`;
     right = c.submittedAt ? fdate(c.submittedAt) + ' 提出' : '';
-    if (Domain.isAutoSent(c, nowDate)) sub = html`<div class="sub" style="color:var(--wait)">締切経過で自動送り</div>`;
+    if (c.status !== 'waiting') sub = html`<div class="sub" style="color:var(--wait)">締切経過で自動送り</div>`;
   } else if (st === 'joined') {
     const ev = evMap ? (evMap.get(c.id) || null) : nextEvent(c.id, evs, nowMs);
     const rr = ev ? rem(ev.startAt, nowMs) : null;
@@ -92,15 +105,16 @@ export function rowHtml(c, evs, now, idx, stHint, evMap) {
   if (st === 'offer') cls.push('is-offer');
   if (st === 'todo' && r && r.days <= 2) cls.push('is-hot');
   if (st === 'failed' || st === 'skipped') cls.push('is-muted');
-  /* タイルの中にはボタンを置かない。指には小さく、高さもそろわなくなる。操作は詳細にまとめる */
-  return html`<div class="${cls.join(' ')}" data-act="open" data-id="${c.id}"${animAttrs(idx)}><div class="main">${logo(c, 44)}<div class="body1"><div class="name" title="${c.name}">${Domain.shortName(c.name)}</div><div class="meta"><span class="stage">${Domain.position(c)}</span>${c.kind === 'mgmt' && html`<span class="stage mgmt">管理用</span>`}<i>${right}</i></div>${sub}</div><div class="day">${left}</div></div></div>`;
+  /* タイルの中にはボタンを置かない。指には小さく、高さもそろわなくなる。操作は詳細にまとめる。
+     中身を .main で包まず .row 自体を横並びにして、行ごとの要素数と入れ子のレイアウトを減らす */
+  return html`<div class="${cls.join(' ')}" data-act="open" data-id="${c.id}"${animAttrs(idx)}>${logo(c, 44, idx != null && idx >= MOVE_ROWS)}<div class="body1"><div class="name" title="${c.name}">${shortNameCached(c.name)}</div><div class="meta"><span class="stage">${Domain.position(c)}</span>${c.kind === 'mgmt' && html`<span class="stage mgmt">管理用</span>`}<i>${right}</i></div>${sub}</div><div class="day">${left}</div></div>`;
 }
 
 function eventRowHtml(ev, c, now, idx) {
   const r = rem(ev.startAt, now);
   const left = r ? dayCell(r.days === 0 ? 'TODAY' : r.days, r.days <= 2 ? 'var(--hot)' : 'var(--text)')
     : evActive(ev, now) ? tag('開催中', 'var(--go)') : tag('終了', 'var(--dim)');
-  return html`<div class="row" data-act="open" data-id="${c.id}"${animAttrs(idx)}><div class="main">${logo(c, 44)}<div class="body1"><div class="name" title="${c.name}">${Domain.shortName(c.name)}</div><div class="meta"><span class="stage" style="color:var(--text)">${ev.kind}</span><i>${evTile(ev)}</i></div>${ev.place && html`<div class="sub" style="font-family:var(--body)">${ev.place}</div>`}</div><div class="day">${left}</div></div></div>`;
+  return html`<div class="row" data-act="open" data-id="${c.id}"${animAttrs(idx)}>${logo(c, 44, idx != null && idx >= MOVE_ROWS)}<div class="body1"><div class="name" title="${c.name}">${shortNameCached(c.name)}</div><div class="meta"><span class="stage" style="color:var(--text)">${ev.kind}</span><i>${evTile(ev)}</i></div>${ev.place && html`<div class="sub" style="font-family:var(--body)">${ev.place}</div>`}</div><div class="day">${left}</div></div>`;
 }
 
 function stripHtml(mgmt, now) {
@@ -120,16 +134,25 @@ function heroHtml(hero, now) {
   const showTime = !(hero.kind === 'due' && !c.dueHasTime) && !(hero.kind === 'event' && hero.ev.allDay);
   /* 開催中の予定は、終わるまで「開催中」と出す */
   const until = hero.kind === 'event' ? evEndAt(hero.ev) : '';
-  return html`<div class="hero" data-act="open" data-id="${c.id}"><div class="lab" style="margin:0">${head}</div><div style="display:flex;align-items:center;gap:10px;margin-top:10px">${logo(c, 46)}<h1>${c.name}</h1></div><div style="font-family:var(--mono);font-size:11px;color:var(--muted);margin-top:6px;letter-spacing:.06em">${stage} ${fdate(hero.at)}${showTime ? ' ' + ftime(hero.at) : ''}</div><div class="cd" id="heroCd" data-at="${hero.at}" data-until="${until}"></div></div>`;
+  return html`<div class="hero" data-act="open" data-id="${c.id}"><div class="lab" style="margin:0">${head}</div><div style="display:flex;align-items:center;gap:10px;margin-top:10px">${logo(c, 46)}<h1>${c.name}</h1></div><div style="font-family:var(--mono);font-size:11px;color:var(--muted);margin-top:6px;letter-spacing:.06em">${stage} ${fdate(hero.at)}${showTime ? ' ' + ftime(hero.at) : ''}</div><div class="cd" id="heroCd" data-hero="1" data-at="${hero.at}" data-until="${until}"></div></div>`;
 }
 
-/* 最後に #view へ入れた一覧の HTML 文字列。次も同じ文字列なら DOM を作り直さない */
-let lastView = null;
-let lastHtml = '';
-
-export function resetListCache() {
-  lastView = null;
-  lastHtml = '';
+/* 一覧枠ごとの描画控え（HTML 文字列・折りたたみレーン・直前の先頭行）を消す */
+let expireTimer = 0;
+export function resetListCache(targetView) {
+  const clear = (v) => {
+    if (!v) return;
+    v._lastHtml = '';
+    v._collapsible = null;
+    v._animRows = null;
+  };
+  if (targetView) { clear(targetView); return; }
+  clearTimeout(filtTimer);
+  clearTimeout(expireTimer);
+  filtTimer = expireTimer = 0;
+  if (typeof document === 'undefined') return;
+  document.querySelectorAll('.view[data-pane^="list:"]').forEach(clear);
+  clear(document.getElementById('view'));
 }
 
 export function renderList(onEmptyReset) {
@@ -153,7 +176,12 @@ export function renderList(onEmptyReset) {
   const groups = { event: [], todo: [], offer: [], fixed: [], wait: [], end: [], skip: [] };
   list.forEach((c) => groups[LANE_OF[statusOf.get(c.id)]].push(c));
   const agenda = [];
-  groups.todo.forEach((c) => { if (c.dueAt && rem(c.dueAt, now)) agenda.push({ kind: 'due', at: c.dueAt, c }); });
+  const todoRem = new Map();
+  groups.todo.forEach((c) => {
+    const r = c.dueAt ? rem(c.dueAt, now) : null;
+    todoRem.set(c.id, r);
+    if (r) agenda.push({ kind: 'due', at: c.dueAt, c });
+  });
   const firstActiveEv = new Map();
   evs.forEach((ev) => {
     const c = byId.get(ev.companyId);
@@ -167,9 +195,9 @@ export function renderList(onEmptyReset) {
   groups.event.sort((a, b) => byStart(a.ev, b.ev));
   const far = 9e15;
   groups.todo.sort((a, b) => (instant(a.dueAt) || far) - (instant(b.dueAt) || far));
-  groups.wait.sort((a, b) => Domain.waitingSince(a).localeCompare(Domain.waitingSince(b)));
-  groups.offer.sort((a, b) => String(b.resultAt).localeCompare(String(a.resultAt)));
-  groups.end.sort((a, b) => String(b.resultAt).localeCompare(String(a.resultAt)));
+  groups.wait.sort((a, b) => cmpAsc(Domain.waitingSince(a), Domain.waitingSince(b)));
+  groups.offer.sort((a, b) => cmpDesc(String(a.resultAt || ''), String(b.resultAt || '')));
+  groups.end.sort((a, b) => cmpDesc(String(a.resultAt || ''), String(b.resultAt || '')));
 
   const G = LANES.map((g) => Object.assign({ n: groups[g.k].length }, g)).filter((g) => g.n > 0);
   /* 保存していた絞り込みの行き先が空なら「すべて」に戻す（真っ白な一覧を出さない） */
@@ -177,7 +205,9 @@ export function renderList(onEmptyReset) {
 
   /* 画面に並ぶ順に番号を振る（レーンは G の順に組み立てるので、そのまま上からの順になる） */
   let ri = 0;
-  const rows = (k) => join(k === 'event' ? groups.event.map((a) => eventRowHtml(a.ev, a.c, now, ri++)) : groups[k].map((c) => rowHtml(c, evs, nowDate, ri++, statusOf.get(c.id), firstActiveEv)));
+  const rows = (k) => join(k === 'event'
+    ? groups.event.map((a) => eventRowHtml(a.ev, a.c, now, ri++))
+    : groups[k].map((c) => rowHtml(c, evs, nowDate, ri++, statusOf.get(c.id), firstActiveEv, k === 'todo' ? todoRem.get(c.id) : null)));
   const total = groups.event.length + groups.todo.length + groups.offer.length + groups.fixed.length + groups.wait.length;
   const hidden = (k) => ui.filt !== 'all' && ui.filt !== k;
 
@@ -188,21 +218,31 @@ export function renderList(onEmptyReset) {
   } else top = html`<div style="color:var(--dim);font-size:14px;padding:20px 0">予定も締切もありません。</div>`;
 
   const lanes = G.map((g) => {
+    const h = hidden(g.k);
     if (g.k === 'end' || g.k === 'skip') {
       /* 絞り込んでいる間だけ開く。開いたことを覚えると、「すべて」に戻ったときに並ぶ社数が押した回数で変わる */
       const open = ui.filt === g.k || (g.k === 'end' ? ui.endOpen : ui.skipOpen);
-      return html`<section class="lane${hidden(g.k) ? ' is-filt-hidden' : ''}" data-lane="${g.k}"><button class="lab accord-btn" data-act="toggle-lane" data-v="${g.k}">${g.lab} ${g.n}件 ${open ? '▾' : '▸'}</button>${open && html`<div class="rows">${rows(g.k)}</div>`}</section>`;
+      return html`<section class="lane${h ? ' is-filt-hidden' : ''}" data-lane="${g.k}"${h ? html` aria-hidden="true" inert` : ''}><button class="lab accord-btn" data-act="toggle-lane" data-v="${g.k}">${g.lab} ${g.n}件 ${open ? '▾' : '▸'}</button>${open && html`<div class="rows">${rows(g.k)}</div>`}</section>`;
     }
-    return html`<section class="lane${hidden(g.k) ? ' is-filt-hidden' : ''}" data-lane="${g.k}"><div class="lab" style="color:${g.col}">${g.lab}<span class="cnt">${g.n}</span></div><div class="rows">${rows(g.k)}</div></section>`;
+    return html`<section class="lane${h ? ' is-filt-hidden' : ''}" data-lane="${g.k}"${h ? html` aria-hidden="true" inert` : ''}><div class="lab" style="color:${g.col}">${g.lab}<span class="cnt">${g.n}</span></div><div class="rows">${rows(g.k)}</div></section>`;
   });
 
   const out = html`${stripHtml(mgmt, now)}${top}<div class="chips"><div class="chiprow"><button data-act="filt" data-v="all" class="${ui.filt === 'all' ? 'on' : ''}">すべて<b>${total}</b></button>${G.map((g) => html`<button data-act="filt" data-v="${g.k}" class="${ui.filt === g.k ? 'on' : ''}">${g.lab}<b style="color:${ui.filt === g.k ? '' : g.col}">${g.n}</b></button>`)}</div></div><div class="lanes${ui.filt === 'all' ? '' : ' single'}">${lanes}</div>`;
   /* 前と同じ HTML なら DOM を作り直さない（引っ張って更新などで変化が無いときの全描き直しを省く） */
-  if (!(view === lastView && out.s === lastHtml && view.querySelector('.lanes'))) {
+  if (!(out.s === view._lastHtml && view.querySelector('.lanes'))) {
     keepLogos(view, () => setHtml(view, out));
-    lastView = view;
-    lastHtml = out.s;
+    view._lastHtml = out.s;
+    view._animRows = null;
   }
+  /* 終了・見送りの折りたたみ展開で一覧全体を作り直さないよう、その2レーン分の並びだけ枠ごとに控える */
+  view._collapsible = {
+    end: groups.end,
+    skip: groups.skip,
+    evs,
+    nowDate,
+    statusOf,
+    firstActiveEv
+  };
   /* 見出しに出ていない締切や予定も、時刻を過ぎればレーンやタイルが変わる。一番近い時刻を覚えておき、過ぎたら組み直す */
   const soon = [];
   all.forEach((c) => { if (c.dueAt && statusOf.get(c.id) === 'todo') soon.push(instant(c.dueAt)); });
@@ -223,11 +263,11 @@ export function renderList(onEmptyReset) {
  */
 export function tickHero(rerender) {
   const now = Date.now();
-  const el = document.getElementById('heroCd');
+  const view = document.getElementById('view');
+  const el = view ? view.querySelector('#heroCd') : document.getElementById('heroCd');
   if (el) tickCountdown(el, now, rerender);
   /* 見出しが「期限切れ」を見せている間は、そちらの組み直しを待つ */
   if (el && el.dataset.rendered === 'expired') return;
-  const view = document.getElementById('view');
   const next = view ? parseInt(view.dataset.next || '0', 10) : 0;
   if (next && next <= now && rerender) rerender();
 }
@@ -253,7 +293,8 @@ function tickCountdown(el, now, rerender) {
       el.dataset.rendered = 'expired';
       el.dataset.shape = 'expired';
       setHtml(el, html`<b style="font-size:42px;color:var(--dim)">期限切れ</b>`);
-      if (rerender) setTimeout(rerender, 1200);
+      clearTimeout(expireTimer);
+      if (rerender) expireTimer = setTimeout(() => { expireTimer = 0; rerender(); }, 1200);
     }
     return;
   }
@@ -267,16 +308,23 @@ function tickCountdown(el, now, rerender) {
   /* 組み立て直すのは、日の欄が出たり消えたりするときだけ。ふだんは変わった数字だけを書き換える。
      毎秒まるごと作り直すと、そのたびに要素を捨てて作り直すので、スクロールや指の操作が1秒ごとに引っかかる */
   const shape = r.d > 0 ? 'd' : 'h';
-  if (el.dataset.shape !== shape) {
+  if (el.dataset.shape !== shape || !el._u) {
     el.dataset.shape = shape;
     setHtml(el, html`${r.d > 0 && html`<b data-u="d">${r.d}</b><s>d</s>`}<b data-u="h">${p(r.h)}</b><s>h</s><b data-u="m">${p(r.m)}</b><s>m</s><b data-u="s">${p(r.s)}</b><s>s</s>`);
+    el._u = {
+      d: el.querySelector('b[data-u="d"]'),
+      h: el.querySelector('b[data-u="h"]'),
+      m: el.querySelector('b[data-u="m"]'),
+      s: el.querySelector('b[data-u="s"]')
+    };
     return;
   }
-  const vals = { d: String(r.d), h: p(r.h), m: p(r.m), s: p(r.s) };
-  el.querySelectorAll('b[data-u]').forEach((b) => {
-    const v = vals[b.dataset.u];
-    if (b.textContent !== v) b.textContent = v;
-  });
+  const u = el._u;
+  const sd = String(r.d), sh = p(r.h), sm = p(r.m), ss = p(r.s);
+  if (u.d && u.d.textContent !== sd) u.d.textContent = sd;
+  if (u.h && u.h.textContent !== sh) u.h.textContent = sh;
+  if (u.m && u.m.textContent !== sm) u.m.textContent = sm;
+  if (u.s && u.s.textContent !== ss) u.s.textContent = ss;
 }
 
 /* 絞り込みの入場の動きを流し直す印。同じクラスを付け直しても動きは最初からにならないので、
@@ -284,24 +332,82 @@ function tickCountdown(el, now, rerender) {
 let filtTimer = 0;
 let filtFlip = false;
 
+/* 終了・見送りレーンの開閉だけを差し替える。一覧全体を作り直さないので絞り込みが速い */
+export function syncCollapsibleLane(k) {
+  const view = document.getElementById('view');
+  const col = view && view._collapsible;
+  if ((k !== 'end' && k !== 'skip') || !col) return false;
+  const lane = view.querySelector(`.lane[data-lane="${k}"]`);
+  if (!lane) return false;
+  const btn = lane.querySelector('.accord-btn');
+  const list = col[k];
+  const meta = LANES.find((g) => g.k === k);
+  if (!btn || !list || !meta) return false;
+  const open = ui.filt === k || (k === 'end' ? ui.endOpen : ui.skipOpen);
+  btn.textContent = `${meta.lab} ${list.length}件 ${open ? '▾' : '▸'}`;
+  const existing = lane.querySelector('.rows');
+  if (open && !existing) {
+    const wrap = document.createElement('div');
+    wrap.className = 'rows';
+    const { evs, nowDate, statusOf, firstActiveEv } = col;
+    const rowsHtml = join(list.map((c, i) => rowHtml(c, evs, nowDate, i, statusOf.get(c.id), firstActiveEv)));
+    keepLogos(wrap, () => setHtml(wrap, rowsHtml));
+    lane.appendChild(wrap);
+  } else if (!open && existing) {
+    collectLogos(existing);
+    existing.remove();
+  }
+  view._lastHtml = '';
+  view._animRows = null;
+  return true;
+}
+
 /* 絞り込みを切り替える。描き直さずに、レーンの表示だけを変える */
 export function applyFilter() {
+  const view = document.getElementById('view');
+  if (!view) return;
   /* クラスだけを直接変えたので、次の renderList で古い HTML 文字列と取り違えないように消しておく */
-  lastHtml = '';
-  document.querySelectorAll('.chiprow button').forEach((b) => { b.classList.toggle('on', b.dataset.v === ui.filt); });
-  const box = document.querySelector('.lanes');
+  view._lastHtml = '';
+  const chips = view.querySelectorAll('.chiprow button');
+  for (let i = 0; i < chips.length; i++) chips[i].classList.toggle('on', chips[i].dataset.v === ui.filt);
+  const box = view.querySelector('.lanes');
   if (!box) return;
   box.classList.toggle('single', ui.filt !== 'all');
-  box.querySelectorAll('.lane').forEach((l) => {
-    l.classList.toggle('is-filt-hidden', ui.filt !== 'all' && l.dataset.lane !== ui.filt);
-  });
-  const vis = box.querySelectorAll('.lane:not(.is-filt-hidden) .row');
-  vis.forEach((r, i) => {
-    const still = i >= MOVE_ROWS;
-    const delay = still ? '' : (i * 18) + 'ms';
+  const prevAnim = view._animRows || Array.from(box.querySelectorAll('.row:not([data-still])'));
+  const nextAnim = [];
+  const laneEls = box.children;
+  for (let i = 0; i < laneEls.length; i++) {
+    const l = laneEls[i];
+    if (!l.classList || !l.classList.contains('lane')) continue;
+    const hide = ui.filt !== 'all' && l.dataset.lane !== ui.filt;
+    l.classList.toggle('is-filt-hidden', hide);
+    l.inert = hide;
+    if (hide) l.setAttribute('aria-hidden', 'true');
+    else l.removeAttribute('aria-hidden');
+    if (hide || nextAnim.length >= MOVE_ROWS) continue;
+    const rowsBox = l.querySelector('.rows');
+    if (!rowsBox) continue;
+    const rs = rowsBox.children;
+    for (let j = 0; j < rs.length && nextAnim.length < MOVE_ROWS; j++) {
+      if (rs[j].classList && rs[j].classList.contains('row')) nextAnim.push(rs[j]);
+    }
+  }
+  /* 画面に見えている先頭 MOVE_ROWS 行だけを動かす。前回の先頭行から外れた行だけ data-still に戻す */
+  const nextSet = new Set(nextAnim);
+  for (let i = 0; i < prevAnim.length; i++) {
+    const r = prevAnim[i];
+    if (!nextSet.has(r)) {
+      if (r.style.animationDelay) r.style.animationDelay = '';
+      if (!r.hasAttribute('data-still')) r.setAttribute('data-still', '');
+    }
+  }
+  for (let i = 0; i < nextAnim.length; i++) {
+    const r = nextAnim[i];
+    const delay = (i * 18) + 'ms';
     if (r.style.animationDelay !== delay) r.style.animationDelay = delay;
-    if (r.hasAttribute('data-still') !== still) r.toggleAttribute('data-still', still);
-  });
+    if (r.hasAttribute('data-still')) r.removeAttribute('data-still');
+  }
+  view._animRows = nextAnim;
   clearTimeout(filtTimer);
   filtFlip = !filtFlip;
   box.classList.remove('filt-in', 'filt-in-b');

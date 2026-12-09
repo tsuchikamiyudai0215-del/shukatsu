@@ -2037,11 +2037,150 @@ test('記録タブも変化が無ければ使い回し、間に更新・区分�
   R.stop();
 });
 
-test('index.html の modulepreload はすべて実在するファイルだけを指す', () => {
+test('index.html の modulepreload はすべて実在するファイルだけを指し、ブロッキング script に defer が付いている', () => {
   const htmlText = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
   const hrefs = [...htmlText.matchAll(/<link\s+rel="modulepreload"\s+href="([^"]+)"/g)].map((m) => m[1]);
-  assert.ok(hrefs.length >= 10);
+  assert.ok(hrefs.length >= 16);
   for (const h of hrefs) {
     assert.ok(fs.existsSync(path.join(__dirname, '..', h)), '無いファイル: ' + h);
   }
+  assert.match(htmlText, /<script\s+defer\s+src="shared\/domain\.js"><\/script>/);
+  assert.match(htmlText, /<script\s+defer\s+src="js\/fallback\.js"><\/script>/);
+});
+
+test('終了・見送りレーンの絞り込みとアコーディオン開閉は、該当レーンだけ差し替えて他のレーンの行を作り直さない', async () => {
+  const R = await boot();
+  const todoRow = R.$('#view .lane[data-lane="todo"] .row');
+  assert.ok(todoRow);
+
+  /* 終了で絞り込むと終了レーンだけ展開され、隠れた対応中レーンは inert になるが DOM 自体は残る */
+  R.click('.chiprow [data-v="end"]');
+  assert.ok(R.$$('#view .lane[data-lane="end"] .row').length >= 1);
+  const todoLane = R.$('#view .lane[data-lane="todo"]');
+  assert.equal(todoLane.classList.contains('is-filt-hidden'), true);
+  assert.equal(todoLane.inert, true);
+  assert.equal(todoLane.getAttribute('aria-hidden'), 'true');
+  assert.equal(R.$('#view .lane[data-lane="todo"] .row'), todoRow);
+
+  /* すべてへ戻すと終了レーンが閉じ、対応中レーンの行は同じ要素のまま、ずれ（animation-delay）も付く */
+  R.click('.chiprow [data-v="all"]');
+  assert.equal(R.$$('#view .lane[data-lane="end"] .row').length, 0);
+  assert.equal(todoLane.classList.contains('is-filt-hidden'), false);
+  assert.equal(todoLane.inert, false);
+  assert.equal(R.$('#view .lane[data-lane="todo"] .row'), todoRow);
+  assert.equal(todoRow.style.animationDelay, '0ms');
+
+  /* アコーディオンで開け閉めしても対応中レーンの行を作り直さない */
+  R.click('#view [data-act="toggle-lane"][data-v="end"]');
+  assert.ok(R.$$('#view .lane[data-lane="end"] .row').length >= 1);
+  assert.equal(R.$('#view .lane[data-lane="todo"] .row'), todoRow);
+  R.click('#view [data-act="toggle-lane"][data-v="end"]');
+  assert.equal(R.$$('#view .lane[data-lane="end"] .row').length, 0);
+  assert.equal(R.$('#view .lane[data-lane="todo"] .row'), todoRow);
+  R.stop();
+});
+
+test('インターンと本選考の一覧は別枠で使い回し、データ更新時だけ裏の枠を破棄する（#view と #heroCd は常に1つ）', async () => {
+  const R = await boot();
+  const store = await import(pathToFileURL(path.join(__dirname, '../js/store.js')).href);
+  const internFirst = R.$('#view .row');
+  assert.ok(internFirst);
+
+  /* 本選考へ切り替え */
+  R.click('#sg1');
+  const mainFirst = R.$('#view .row');
+  assert.ok(mainFirst);
+  assert.equal(R.$$('#view').length, 1);
+  assert.ok(R.$$('#heroCd').length <= 1);
+
+  /* インターンへ戻ると変化が無ければ使い回す */
+  R.click('#sg0');
+  assert.equal(R.$('#view .row'), internFirst);
+  assert.equal(R.$$('#view').length, 1);
+  assert.ok(R.$$('#heroCd').length <= 1);
+
+  /* 再び本選考へ切り替えても使い回す */
+  R.click('#sg1');
+  assert.equal(R.$('#view .row'), mainFirst);
+
+  /* 本選考を見ている間に更新が来たら、インターンへ戻るときに作り直す */
+  await store.refresh();
+  R.click('#sg0');
+  assert.notEqual(R.$('#view .row'), internFirst);
+  R.stop();
+});
+
+test('スマホで詳細シートを開いたまま画面復帰しても、期限切れでなければ閉じたあとに一覧を作り直さない', async () => {
+  const R = await boot({ width: 390 });
+  const row0 = R.$('#view .row');
+  const tabbar = R.$('#tabbar');
+  R.click(`.row[data-id="${R.ids.a}"]`);
+  assert.equal(tabbar.classList.contains('sheet-hidden'), true);
+
+  /* 期限切れでない状態で画面復帰（dataset.next を未来の目印にして再描画されないことを確かめる） */
+  const futureMark = String(Date.now() + 99999999);
+  R.$('#view').dataset.next = futureMark;
+  Object.defineProperty(R.d, 'hidden', { value: false, configurable: true });
+  R.d.dispatchEvent(new R.w.Event('visibilitychange'));
+  R.click('#sheet [data-act="close-detail"]');
+  await until(() => !R.$('#sheet .sheet'));
+  assert.equal(tabbar.classList.contains('sheet-hidden'), false);
+  assert.equal(R.$('#view .row'), row0, '期限切れでなければ一覧の行を使い回す');
+  assert.equal(R.$('#view').dataset.next, futureMark, '期限切れでなければ renderList が走らない');
+
+  /* 期限切れ（dataset.next 過ぎ）の状態で画面復帰したら、閉じたあとに作り直して dataset.next も更新される */
+  R.click(`.row[data-id="${R.ids.a}"]`);
+  const expiredMark = String(Date.now() - 1000);
+  R.$('#view').dataset.next = expiredMark;
+  R.d.dispatchEvent(new R.w.Event('visibilitychange'));
+  R.click('#sheet [data-act="close-detail"]');
+  await until(() => !R.$('#sheet .sheet'));
+  assert.notEqual(R.$('#view').dataset.next, expiredMark, '期限切れが来ていれば閉じたあとに一覧を再計算する');
+  R.stop();
+});
+
+test('端末の控えと同じ内容なら refresh で localStorage を書き直さず、hasMainCompany も追加に追従する', async () => {
+  const R1 = await boot();
+  const cached = R1.w.localStorage.getItem('sk2_cache');
+  assert.ok(cached);
+  const T = R1.T;
+  const ids = R1.ids;
+  R1.stop();
+
+  const R = await boot({ T, ids, ls: { sk2_cache: cached } });
+  const store = await import(pathToFileURL(path.join(__dirname, '../js/store.js')).href);
+  let cacheWrites = 0;
+  const proto = R.w.Storage.prototype;
+  const origSet = proto.setItem;
+  proto.setItem = function (k, v) {
+    if (k === 'sk2_cache') cacheWrites++;
+    return origSet.call(this, k, v);
+  };
+  try {
+    /* 同じ内容の refresh では書き直さない */
+    await store.refresh();
+    assert.equal(cacheWrites, 0);
+
+    /* 本選考の同名判定が追加に追従し、データ変化時は控えも書き直す */
+    assert.equal(store.hasMainCompany('エイチ本選考'), true);
+    assert.equal(store.hasMainCompany('新規本選考社'), false);
+    T.api('addCompany', { name: '新規本選考社', term: '本選考', stage: 'ES' });
+    await store.refresh();
+    assert.equal(cacheWrites, 1);
+    assert.equal(store.hasMainCompany('新規本選考社'), true);
+  } finally {
+    proto.setItem = origSet;
+  }
+  R.stop();
+});
+
+test('stop で液状つまみの登録（dataset.liquid）が外れて後片付けされる', async () => {
+  const R = await boot();
+  const seg = R.$('#seg');
+  const bar = R.$('#tabbar');
+  assert.equal(seg.dataset.liquid, '1');
+  assert.equal(bar.dataset.liquid, '1');
+  R.stop();
+  assert.equal(seg.dataset.liquid, undefined);
+  assert.equal(bar.dataset.liquid, undefined);
 });

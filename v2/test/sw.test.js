@@ -1,5 +1,5 @@
 /*
- * sw.js のテスト。reference-tests/sw_test.js を土台に、新版の方針に合わせたもの。
+ * sw.js のテスト。保存版を先に返しつつ、裏の更新で新旧が混ざらないこと・オフライン・版上げを確かめる。
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -18,8 +18,8 @@ function env(net) {
   const stores = {};
   const keyOf = (k) => (typeof k === 'string' ? new URL(k, BASE).href : k.url);
   class Cache {
-    constructor() { this.m = new Map(); }
-    async put(k, r) { this.m.delete(keyOf(k)); this.m.set(keyOf(k), r); }
+    constructor() { this.m = new Map(); this.puts = 0; }
+    async put(k, r) { this.puts++; this.m.delete(keyOf(k)); this.m.set(keyOf(k), r); }
     async match(k) { return this.m.get(keyOf(k)); }
     async add(k) { const r = await E.net(keyOf(k), {}); if (!r.ok) throw Error('add failed ' + keyOf(k)); await this.put(k, r); }
     async addAll(a) { for (const k of a) await this.add(k); }
@@ -52,9 +52,10 @@ function env(net) {
     cache: (n) => caches.open(n)
   };
   E.ctx = {
-    self, caches, Request: Req, URL, Set, Promise, console,
+    self, caches, Request: Req, URL, Set, Promise, console, Date, Object, Error,
     /* ネットを待つ上限は、テストでは短くする */
     setTimeout: (f, ms) => setTimeout(f, Math.min(ms, 30)),
+    clearTimeout,
     fetch: (u, o) => E.net(typeof u === 'string' ? u : u.url, o || {}),
     Response: { error: () => ({ type: 'error' }), redirect: (u, s) => ({ type: 'redirect', u, s }) }
   };
@@ -63,8 +64,19 @@ function env(net) {
   return E;
 }
 
-const R = (o) => ({ ok: (o.status || 200) >= 200 && (o.status || 200) < 300, status: o.status || 200, type: o.type || 'basic',
-  redirected: !!o.redirected, url: o.url || '', clone() { return this; }, tag: o.tag });
+const R = (o = {}) => {
+  const hdrs = o.headers || {};
+  return {
+    ok: (o.status || 200) >= 200 && (o.status || 200) < 300,
+    status: o.status || 200,
+    type: o.type || 'basic',
+    redirected: !!o.redirected,
+    url: o.url || '',
+    headers: { get: (k) => hdrs[k.toLowerCase()] ?? hdrs[k] ?? null },
+    clone() { return this; },
+    tag: o.tag
+  };
+};
 
 test('保存するコードの一覧が、実際のファイルとそろっている（足したファイルの書き忘れを防ぐ）', () => {
   const listed = [...SRC.matchAll(/'\.\/((?:js|css|shared)\/[^']+)'/g)].map((m) => m[1]).sort();
@@ -92,68 +104,62 @@ test('入れ替え：コードが1つでも取れなければ入れ替えない'
   assert.equal(skipped, false);
 });
 
-test('コード：ネットを先に見る（no-cache）。500 で保存版を上書きしない。圏外なら保存版', async () => {
-  let calls = [];
-  const E = env(async (u, o) => { calls.push(o); return R({ tag: 'new' }); });
+test('コード：保存版があれば通信せず即座に返す（クエリ違いも共通・圏外でも同じ）', async () => {
+  const E = env(async () => R({ tag: 'v1', headers: { etag: '"e1"' } }));
   await E.fire('install', {});
+  let netCalls = 0;
+  E.net = async () => { netCalls++; return R({ tag: 'v2' }); };
   let { r } = await E.fire('fetch', { request: E.req(BASE + 'js/store.js?v=1') });
-  assert.equal(r.tag, 'new');
-  assert.ok(calls.some((o) => o.cache === 'no-cache'));
-  E.net = async () => R({ status: 500, tag: 'err' });
-  await E.fire('fetch', { request: E.req(BASE + 'js/store.js') });
-  assert.notEqual((await (await E.cache(CODE)).match(BASE + 'js/store.js')).tag, 'err');
+  assert.equal(r.tag, 'v1');
+  assert.equal(netCalls, 0);
+  /* 圏外でも即座に保存版が返る */
   E.net = async () => { throw TypeError('offline'); };
-  ({ r } = await E.fire('fetch', { request: E.req(BASE + 'js/store.js') }));
-  assert.equal(r.tag, 'new');
+  ({ r } = await E.fire('fetch', { request: E.req(BASE + '?q=2', { mode: 'navigate' }) }));
+  assert.equal(r.tag, 'v1');
+  /* 保存版に無い URL はネットを見に行き、取れなければ error */
   ({ r } = await E.fire('fetch', { request: E.req(BASE + 'js/none.js') }));
   assert.equal(r.type, 'error');
 });
 
-test('コード：ネットの返事が止まったら、待ち切れずに保存版で開く。その画面の部品も保存版でそろえる', async () => {
-  const E = env(async () => R({ tag: 'old' }));
+test('コード：裏の更新（revalidate）は全部そろって成功したときだけ反映し、1つでも失敗したら新旧を混ぜない', async () => {
+  const E = env(async () => R({ tag: 'old', headers: { etag: '"e1"' } }));
   await E.fire('install', {});
-  /* 返事が待ち時間より遅い（GitHub Pages の入れ替え中など）。テストでは待ち時間を30msに縮めてある */
-  E.net = () => new Promise((res) => setTimeout(() => res(R({ tag: 'late' })), 300));
-  let { r } = await E.fire('fetch', { request: E.req(BASE, { mode: 'navigate' }), resultingClientId: 'c1' });
-  assert.equal(r.tag, 'old');
-  /* ネットが戻っても、保存版で開いた画面の部品は保存版（新しい部品と混ぜない） */
-  E.net = async () => R({ tag: 'new' });
-  ({ r } = await E.fire('fetch', { request: E.req(BASE + 'js/main.js'), clientId: 'c1' }));
-  assert.equal(r.tag, 'old');
-  /* 別の画面はネットを先に見る */
-  ({ r } = await E.fire('fetch', { request: E.req(BASE + 'js/main.js'), clientId: 'c2' }));
-  assert.equal(r.tag, 'new');
+  const codeCache = await E.cache(CODE);
+
+  /* 途中（store.js）で 404 が混ざったら、1ファイルも書き換えない */
+  E.net = async (u) => (u.endsWith('store.js') ? R({ status: 404 }) : R({ tag: 'half', headers: { etag: '"e2"' } }));
+  await E.fire('message', { data: 'revalidate' });
+  assert.equal((await codeCache.match('./index.html')).tag, 'old');
+  assert.equal((await codeCache.match('./js/main.js')).tag, 'old');
+
+  /* ETag が同じファイルは無駄に put し直さない。変わったファイルだけ更新する */
+  E.ctx.Date = { now: () => Date.now() + 10000 };
+  const putsBefore = codeCache.puts;
+  E.net = async (u) => (u.endsWith('/main.js')
+    ? R({ tag: 'new-main', headers: { etag: '"e2"' } })
+    : R({ tag: 'same', headers: { etag: '"e1"' } }));
+  await E.fire('message', { data: 'revalidate' });
+  assert.equal((await codeCache.match('./js/main.js')).tag, 'new-main');
+  assert.equal((await codeCache.match('./index.html')).tag, 'old');
+  assert.equal(codeCache.puts - putsBefore, 1);
 });
 
-test('コード：入れ替えの最中の 404 などは、保存版を出す。ネットが先に答えたら保存版で開いたとは覚えない', async () => {
-  const E = env(async () => R({ tag: 'old' }));
-  await E.fire('install', {});
-  E.net = async () => R({ status: 404, tag: '404' });
-  let { r } = await E.fire('fetch', { request: E.req(BASE + 'js/store.js') });
-  assert.equal(r.tag, 'old');
-  E.net = async () => R({ tag: 'new' });
-  ({ r } = await E.fire('fetch', { request: E.req(BASE, { mode: 'navigate' }), resultingClientId: 'c3' }));
-  assert.equal(r.tag, 'new');
-  await new Promise((res) => setTimeout(res, 60));               // 待ち時間の合図が遅れて動いても
-  E.net = async () => R({ tag: 'newer' });
-  ({ r } = await E.fire('fetch', { request: E.req(BASE + 'js/main.js'), clientId: 'c3' }));
-  assert.equal(r.tag, 'newer');
-});
-
-test('画面：圏外で開いたページは index.html で代用する。転送は転送として返す', async () => {
-  const E = env(async () => R({ tag: 'new' }));
+test('画面：保存版に無いパスはネットから取り、圏外なら index.html で代用する。転送は転送として返す', async () => {
+  const E = env(async () => R({ tag: 'saved' }));
   await E.fire('install', {});
   E.net = async () => { throw TypeError('offline'); };
-  let { r } = await E.fire('fetch', { request: E.req(BASE + '?q=2', { mode: 'navigate' }) });
-  assert.equal(r.tag, 'new');
-  ({ r } = await E.fire('fetch', { request: E.req(ORIGIN + '/shukatsu/v2/other', { mode: 'navigate' }) }));
-  assert.equal(r.tag, 'new');
+  let { r } = await E.fire('fetch', { request: E.req(ORIGIN + '/shukatsu/v2/other', { mode: 'navigate' }) });
+  assert.equal(r.tag, 'saved');
   E.net = async () => R({ redirected: true, url: BASE });
   ({ r } = await E.fire('fetch', { request: E.req(ORIGIN + '/shukatsu/v2', { mode: 'navigate' }) }));
   assert.deepEqual([r.type, r.u], ['redirect', BASE]);
+  /* 保存版が無いパスでネットが止まったら待ち上限で index.html に落とす */
+  E.net = () => new Promise((res) => setTimeout(() => res(R({ tag: 'late' })), 300));
+  ({ r } = await E.fire('fetch', { request: E.req(ORIGIN + '/shukatsu/v2/slow', { mode: 'navigate' }) }));
+  assert.equal(r.tag, 'saved');
 });
 
-test('ロゴ：CORS で取れたら保存し、404 は保存しない。CORS 不可なら次から直接', async () => {
+test('ロゴ：CORS で取れたら保存し、保存済みなら通信せずすぐ返す。404 は保存しない。CORS 不可なら次から直接', async () => {
   const logo = 'https://icons.duckduckgo.com/ip3/a.co.jp.ico';
   const modes = [];
   const E = env(async (u, o) => { modes.push(o.mode || 'req'); return R({ type: 'cors', tag: 'L1' }); });
@@ -161,9 +167,17 @@ test('ロゴ：CORS で取れたら保存し、404 は保存しない。CORS 不
   assert.equal(r.tag, 'L1');
   assert.equal(modes[0], 'cors');
   assert.ok(await (await E.cache(LOGO)).match(logo));
-  E.net = async () => { throw TypeError('offline'); };
+  /* 保存済みならネットへ一切通信しない */
+  let hitNet = 0;
+  E.net = async () => { hitNet++; return R({ type: 'cors', tag: 'L2' }); };
   ({ r } = await E.fire('fetch', { request: E.req(logo, { destination: 'image' }) }));
   assert.equal(r.tag, 'L1');
+  assert.equal(hitNet, 0);
+  /* clearLogoCache で消したあとは再びネットから取る */
+  await E.fire('message', { data: 'clearLogoCache' });
+  ({ r } = await E.fire('fetch', { request: E.req(logo, { destination: 'image' }) }));
+  assert.equal(r.tag, 'L2');
+  assert.equal(hitNet, 1);
   const miss = 'https://icons.duckduckgo.com/ip3/none.ico';
   E.net = async () => R({ status: 404, type: 'cors' });
   await E.fire('fetch', { request: E.req(miss, { destination: 'image' }) });
@@ -191,13 +205,19 @@ test('Apps Script・Wikidata・POST は素通し', async () => {
   assert.equal((await E.fire('fetch', { request: Object.assign(E.req(BASE), { method: 'POST' }) })).handled, false);
 });
 
-test('入れ替わったら、新版の古い保存分だけを消し、旧版の保存分には触らない', async () => {
+test('入れ替わったら、新版の古い保存分（v5 など）だけを消し、旧版の保存分には触らない', async () => {
   const E = env(async () => R({}));
-  for (const n of ['shukatsu2-code-v0', 'shukatsu-shell-v4', 'shukatsu-logo-v4', CODE]) await E.cache(n);
+  for (const n of ['shukatsu2-code-v5', 'shukatsu2-asset-v5', 'shukatsu2-logo-v5', 'shukatsu-shell-v4', 'shukatsu-logo-v4', CODE, ASSET, LOGO]) {
+    await E.cache(n);
+  }
   await E.fire('activate', {});
   const keys = Object.keys(E.stores);
-  assert.equal(keys.includes('shukatsu2-code-v0'), false);
+  assert.equal(keys.includes('shukatsu2-code-v5'), false);
+  assert.equal(keys.includes('shukatsu2-asset-v5'), false);
+  assert.equal(keys.includes('shukatsu2-logo-v5'), false);
   assert.ok(keys.includes('shukatsu-shell-v4'));
   assert.ok(keys.includes('shukatsu-logo-v4'));
   assert.ok(keys.includes(CODE));
+  assert.ok(keys.includes(ASSET));
+  assert.ok(keys.includes(LOGO));
 });

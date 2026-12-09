@@ -4,13 +4,13 @@
  */
 
 export function attachLiquid(host, ids, onPick, isActive) {
-  if (!host || host.dataset.liquid) return;
+  if (!host || host.dataset.liquid) return () => {};
   host.dataset.liquid = '1';
   const pill = host.querySelector('.pill');
-  if (!pill) return;
+  if (!pill) return () => {};
 
   let press = 0, lifted = false, startX = 0, lastX = 0, lastT = 0, vx = 0;
-  let startVisualX = 0, rafId = 0, settleTimer = 0, moved = false, geo = null, swallow = false;
+  let startVisualX = 0, rafId = 0, settleTimer = 0, swallowTimer = 0, moved = false, geo = null, swallow = false;
 
   const btns = () => ids.map((id) => document.getElementById(id)).filter(Boolean);
   const activeIndex = () => {
@@ -73,21 +73,25 @@ export function attachLiquid(host, ids, onPick, isActive) {
     settleTimer = setTimeout(() => host.classList.remove('settling'), 600);
     if (!isActive(best)) onPick(best);
     /* 指を滑らせて選んだあとの click は、別のボタンを押したことにしない */
-    if (moved) { swallow = true; setTimeout(() => { swallow = false; }, 350); }
+    if (moved) {
+      swallow = true;
+      clearTimeout(swallowTimer);
+      swallowTimer = setTimeout(() => { swallow = false; swallowTimer = 0; }, 350);
+    }
   }
 
-  host.addEventListener('contextmenu', (e) => e.preventDefault());
-  host.addEventListener('selectstart', (e) => e.preventDefault());
-  host.addEventListener('click', (e) => {
+  const onCtx = (e) => e.preventDefault();
+  const onSel = (e) => e.preventDefault();
+  const onClick = (e) => {
     if (swallow) { e.preventDefault(); e.stopPropagation(); swallow = false; }
-  }, true);
-  host.addEventListener('pointerdown', (e) => {
+  };
+  const onDown = (e) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     startX = lastX = e.clientX; lastT = Date.now(); vx = 0; moved = false;
     clearTimeout(press);
     press = setTimeout(lift, 150);
-  });
-  host.addEventListener('pointermove', (e) => {
+  };
+  const onMove = (e) => {
     /* 持ち上がる前は、長押しをやめるかどうかだけ見る。速さの計算は持ち上がってからでよい */
     if (!lifted) {
       if (Math.abs(e.clientX - startX) > 9) clearTimeout(press);
@@ -99,8 +103,31 @@ export function attachLiquid(host, ids, onPick, isActive) {
     if (Math.abs(e.clientX - startX) > 8) moved = true;
     e.preventDefault();
     if (!rafId) rafId = requestAnimationFrame(renderMove);
-  });
+  };
+  const onLeave = () => { if (lifted) drop(); else clearTimeout(press); };
+
+  host.addEventListener('contextmenu', onCtx);
+  host.addEventListener('selectstart', onSel);
+  host.addEventListener('click', onClick, true);
+  host.addEventListener('pointerdown', onDown);
+  host.addEventListener('pointermove', onMove);
   host.addEventListener('pointerup', drop);
   host.addEventListener('pointercancel', drop);
-  host.addEventListener('pointerleave', () => { if (lifted) drop(); else clearTimeout(press); });
+  host.addEventListener('pointerleave', onLeave);
+
+  return () => {
+    clearTimeout(press);
+    clearTimeout(settleTimer);
+    clearTimeout(swallowTimer);
+    if (rafId) cancelAnimationFrame(rafId);
+    host.removeEventListener('contextmenu', onCtx);
+    host.removeEventListener('selectstart', onSel);
+    host.removeEventListener('click', onClick, true);
+    host.removeEventListener('pointerdown', onDown);
+    host.removeEventListener('pointermove', onMove);
+    host.removeEventListener('pointerup', drop);
+    host.removeEventListener('pointercancel', drop);
+    host.removeEventListener('pointerleave', onLeave);
+    delete host.dataset.liquid;
+  };
 }

@@ -3,26 +3,37 @@
  */
 import { html, setHtml } from '../html.js';
 import { ui, TERMS, isTwoCol } from '../state.js';
+import * as store from '../store.js';
 import { termCompanies } from './list.js';
 import { collectLogos } from '../logo.js';
 import { netlog } from '../api.js';
 
 const rateColor = (pc) => (pc === null ? 'var(--dim)' : pc >= 50 ? 'var(--go)' : 'var(--hot)');
 
-/* 最後に #view へ入れた記録タブの HTML。次も同じなら DOM を作り直さない */
+/* 最後に #view へ入れた記録タブの HTML と集計結果。データが変わっていなければ集計をやり直さない */
 let lastPassView = null;
 let lastPassHtml = '';
+let lastStatsKey = '';
+let lastStats = null;
 
 export function resetPassportCache() {
   lastPassView = null;
   lastPassHtml = '';
+  lastStatsKey = '';
+  lastStats = null;
 }
 
 export function renderPassport() {
   const view = document.getElementById('view');
   if (!view) return;
-  const list = termCompanies();
-  const t = Domain.tally(list, new Date());
+  const day = Math.floor((Date.now() + 9 * 3600000) / 86400000);
+  const statsKey = store.rev() + '|' + ui.term + '|' + day;
+  if (statsKey !== lastStatsKey || !lastStats) {
+    const list = termCompanies();
+    lastStatsKey = statsKey;
+    lastStats = { t: Domain.tally(list, new Date()), sp: Domain.resultSpeed(list) };
+  }
+  const { t, sp } = lastStats;
   const intern = Domain.goalOf(ui.term) === 'joined';
   const max = Math.max(1, ...t.stages.map((s) => s.pass + s.fail + s.wait));
   const A = [], B = [];
@@ -58,7 +69,6 @@ export function renderPassport() {
   }
 
   /* 締切（無ければ提出）から結果までの日数。結果の履歴から数える */
-  const sp = Domain.resultSpeed(list);
   const dayRow = (name, x) => html`<div class="brkRow"><span>${name}<span class="cnt" style="margin-left:6px">${x.n}件</span></span><span style="font-family:var(--disp);font-size:19px;font-weight:600">${x.median}<span style="font-size:11px;color:var(--muted);margin-left:2px">日</span></span></div>`;
   /* 会社ごとは数が多いので、ふだんは閉じておく。裏の取り直しで描き直しても開いたままにする */
   const coWas = view.querySelector('.spdco');

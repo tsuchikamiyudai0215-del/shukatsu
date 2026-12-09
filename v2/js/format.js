@@ -36,14 +36,29 @@ function wall(s) {
 
 const p2 = (n) => ('0' + n).slice(-2);
 
+/* 同じ日付の表示文字列も1回の描画で何度も作るので、日付部分（YYYY-MM-DD）ごとに控えて new Date の連発を避ける */
+const dateCache = new Map();
+
 export function fdate(s) {
-  const d = wall(s);
-  return d ? (d.getUTCMonth() + 1) + '/' + d.getUTCDate() + '(' + WD[d.getUTCDay()] + ')' : '';
+  if (!s) return '';
+  const k = String(s).trim().slice(0, 10);
+  if (!k) return '';
+  if (dateCache.has(k)) return dateCache.get(k);
+  const w = parseWallCached(k);
+  const out = w == null ? '' : (() => {
+    const d = new Date(w);
+    return (d.getUTCMonth() + 1) + '/' + d.getUTCDate() + '(' + WD[d.getUTCDay()] + ')';
+  })();
+  if (dateCache.size > 512) dateCache.clear();
+  dateCache.set(k, out);
+  return out;
 }
 
 export function ftime(s) {
-  const d = wall(s);
-  return d && String(s).length >= 16 ? p2(d.getUTCHours()) + ':' + p2(d.getUTCMinutes()) : '';
+  if (!s) return '';
+  const t = String(s).trim();
+  if (t.length < 16) return '';
+  return parseWallCached(t) != null ? t.slice(11, 16) : '';
 }
 
 /* 日本時間の今日の0時（瞬間の数） */
@@ -130,8 +145,10 @@ export function spanText(e) {
   return n > 1 ? n + '日間' + (e.daily ? ' 連日' : '') : e.allDay ? '終日' : '';
 }
 
+/* ISO 形式の ASCII 文字列なので、localeCompare（Safari で特に重い）ではなく単純な文字順で比べる */
 export function byStart(a, b) {
-  return String(a.startAt).localeCompare(String(b.startAt));
+  const x = String(a.startAt || ''), y = String(b.startAt || '');
+  return x < y ? -1 : x > y ? 1 : 0;
 }
 
 /* Googleカレンダーの追加画面を開く URL */

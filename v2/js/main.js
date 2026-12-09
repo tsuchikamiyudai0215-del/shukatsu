@@ -8,47 +8,73 @@
 import { html, setHtml } from './html.js';
 import { ui, resetUi, saveUi, TERMS, swapTerms, isWide, unbindMedia } from './state.js';
 import * as store from './store.js';
-import { hasConfig, clearConfig, note, netlog, abortStale } from './api.js';
-import { resetLogos, hydrate, logoLoaded, logoFailed, onLogoChange, importLegacyManual, collectLogos } from './logo.js';
+import { hasConfig, clearConfig, note, netlogRaw, abortStale } from './api.js';
+import { resetLogos, hydrate, logoLoaded, logoFailed, onLogoChange, importLegacyManual, collectLogos, markReadyLogos } from './logo.js';
 import { toast, staleShow, staleHide, busy, clearNoticeTimers } from './ui/notice.js';
 import { initSheet, closeSheet, closeThen, dropSheet, isSheetOpen } from './ui/sheet.js';
 import { attachLiquid } from './ui/liquid.js';
-import { renderList, tickHero, applyFilter, resetListCache } from './views/list.js';
+import { renderList, tickHero, applyFilter, syncCollapsibleLane, resetListCache } from './views/list.js';
 import { renderPassport, resetPassportCache } from './views/passport.js';
 import { renderDetail, openDetail, closeDetail, sideEmpty, detailShown, detailActions, detailChanges, onDetailRerender, onToggle } from './views/detail.js';
 import { openAdd, suggest, addActions, resetAdd } from './views/add.js';
-import { openSearch, searchRun } from './views/search.js';
+import { openSearch, searchRun, resetSearch } from './views/search.js';
 import { renderSetup, renderConnecting, readSetup } from './views/setup.js';
 import { isEditing } from './views/fields.js';
 
 let cleanups = [];
 let booted = false;
 let detailDirty = false;
-/* スマホでシートを開いている間や記録タブを見ている間に、一覧の描き直しを見送ったか。戻ったときに作り直す */
+/* 一覧（2区分ぶん）と記録タブは別々の枠（pane）に置き、切り替えるときは DOM から抜かずに隠す。
+   DocumentFragment へ抜くと戻るときに全行のスタイルとレイアウトを作り直す羽目になるため。
+   データが変わったら裏の枠を空にして作り直す */
 let listDirty = false;
-/* 記録タブへ移るときに一覧の要素を退避しておく。変わっていなければ戻るときにそのまま使い回す */
-let listStash = null;
-/* 一覧へ戻るときに記録タブの要素も退避しておく。データや通信記録が変わっていなければ使い回す */
+let listMeta = Object.create(null);   // term → { next, filt, endOpen, skipOpen }
 let passDirty = false;
-let passStash = null;
+let passMeta = null;
 let enterTimer = 0;
+let splashTimer = 0;
+let resumeTimer = 0;
+let focusTimer = 0;
 let lastFetch = 0;
+let lastHydrateRev = -1;
 
 function jstDay() {
   return Math.floor((Date.now() + 9 * 3600000) / 86400000);
 }
 
-function netlogSig() {
-  const log = netlog();
-  const last = log.length ? log[log.length - 1] : null;
-  return log.length + ':' + (last ? last.t + '|' + last.what + '|' + last.result : '');
+function activePaneKey() {
+  return ui.page === 'pass' ? 'pass' : 'list:' + ui.term;
+}
+
+function paneEl(key) {
+  return document.querySelector(`.view[data-pane="${key}"]`);
+}
+
+function clearPane(key) {
+  const el = paneEl(key);
+  if (!el) return;
+  if (key.startsWith('list:')) {
+    collectLogos(el);
+    resetListCache(el);
+    delete listMeta[key.slice(5)];
+  }
+  if (el.firstChild) el.innerHTML = '';
+}
+
+function clearInactivePanes() {
+  const cur = activePaneKey();
+  document.querySelectorAll('.view[data-pane]').forEach((el) => {
+    const k = el.dataset.pane;
+    if (k !== cur) clearPane(k);
+  });
 }
 
 function dropStashes() {
+  clearInactivePanes();
   listDirty = true;
-  listStash = null;
+  listMeta = Object.create(null);
   passDirty = true;
-  passStash = null;
+  passMeta = null;
 }
 
 function listen(target, type, fn, opts) {
@@ -64,16 +90,43 @@ function hideSplash() {
   if (booted) return;
   booted = true;
   const el = document.getElementById('splash');
-  if (el) { el.classList.add('gone'); setTimeout(() => el.remove(), 340); }
+  if (el) { el.classList.add('gone'); clearTimeout(splashTimer); splashTimer = setTimeout(() => { splashTimer = 0; el.remove(); }, 340); }
 }
 
 function ensureShell() {
   if (document.getElementById('view')) return;
-  setHtml(document.getElementById('app'), html`<div id="segHost"><div class="seg" id="seg"><span class="pill"></span>${TERMS.map((t, i) => html`<button id="sg${i}" data-act="term" data-v="${i}"><span>${t}</span><span class="sgn"></span></button>`)}</div></div><div id="view"></div>`);
+  const cur = activePaneKey();
+  const keys = ['list:インターン', 'list:本選考', 'pass'];
+  setHtml(document.getElementById('app'), html`<div id="segHost"><div class="seg" id="seg"><span class="pill"></span>${TERMS.map((t, i) => html`<button id="sg${i}" data-act="term" data-v="${i}"><span>${t}</span><span class="sgn"></span></button>`)}</div></div>${keys.map((k) => html`<div class="view${k === cur ? '' : ' view-stash'}" data-pane="${k}"${k === cur ? html` id="view"` : html` aria-hidden="true"`}></div>`)}`);
+  document.querySelectorAll('.view.view-stash').forEach((el) => { el.inert = true; });
   const dock = document.getElementById('tabbar');
   if (dock) dock.style.display = '';
-  attachLiquid(document.getElementById('seg'), ['sg0', 'sg1'], (i) => setTerm(i), (i) => ui.term === TERMS[i]);
-  attachLiquid(dock, ['tb-list', 'tb-pass'], (i) => setPage(i === 0 ? 'list' : 'pass'), (i) => (i === 0) === (ui.page === 'list'));
+  cleanups.push(attachLiquid(document.getElementById('seg'), ['sg0', 'sg1'], (i) => setTerm(i), (i) => ui.term === TERMS[i]));
+  cleanups.push(attachLiquid(dock, ['tb-list', 'tb-pass'], (i) => setPage(i === 0 ? 'list' : 'pass'), (i) => (i === 0) === (ui.page === 'list')));
+}
+
+/* 表示するタブ・区分の枠へ id="view" と id="heroCd" を移し、裏側の枠は DOM に残したまま隠す */
+function activatePane(key) {
+  let show = null;
+  document.querySelectorAll('.view[data-pane]').forEach((el) => {
+    const hero = el.querySelector('.cd[data-hero]');
+    if (el.dataset.pane === key) {
+      show = el;
+      el.classList.remove('view-stash');
+      el.removeAttribute('aria-hidden');
+      el.inert = false;
+      if (el.id !== 'view') el.id = 'view';
+      if (hero && hero.id !== 'heroCd') hero.id = 'heroCd';
+    } else {
+      el.classList.remove('enter');
+      if (el.id === 'view') el.removeAttribute('id');
+      if (hero && hero.id === 'heroCd') hero.removeAttribute('id');
+      el.classList.add('view-stash');
+      el.setAttribute('aria-hidden', 'true');
+      el.inert = true;
+    }
+  });
+  return show;
 }
 
 function syncPills(companies) {
@@ -130,55 +183,63 @@ function renderAll(pageChanged) {
   if (!pageChanged) { clearTimeout(enterTimer); const v = document.getElementById('view'); if (v) v.classList.remove('enter'); }
   /* スマホで詳細などを開いている間は、後ろの見えない一覧を描き直さない。保存のたびに60社分を描き直すと、手前の操作が引っかかる。
      見送ったことを覚えておき、閉じたときに1回だけ描き直す（closedSheet） */
-  const view = document.getElementById('view');
-  const hidden = !pageChanged && !isWide() && isSheetOpen() && view;
+  const curView = document.getElementById('view');
+  const hidden = !pageChanged && !isWide() && isSheetOpen() && curView;
   if (hidden) dropStashes();
   else if (ui.page === 'pass') {
-    /* 記録タブへ移るとき、今見ている一覧が最新なら要素ごと退避しておく。
-       記録タブを見ている間に保存や更新が来たら退避を捨て、戻るときに作り直す */
-    if (pageChanged && !listDirty && view && view.querySelector('.lanes')) {
-      collectLogos(view);
-      const lanes = view.querySelector('.lanes');
+    if (pageChanged && curView && curView.dataset.pane && curView.dataset.pane.startsWith('list:') && !listDirty && curView.querySelector('.lanes')) {
+      markReadyLogos(curView);
+      const lanes = curView.querySelector('.lanes');
       if (lanes) lanes.classList.remove('filt-in', 'filt-in-b');
-      const frag = document.createDocumentFragment();
-      while (view.firstChild) frag.appendChild(view.firstChild);
-      listStash = { frag, term: ui.term, next: view.dataset.next || '' };
+      listMeta[curView.dataset.pane.slice(5)] = {
+        next: curView.dataset.next || '', filt: ui.filt, endOpen: ui.endOpen, skipOpen: ui.skipOpen
+      };
     } else if (!pageChanged) {
+      clearInactivePanes();
       listDirty = true;
-      listStash = null;
+      listMeta = Object.create(null);
       passDirty = true;
-      passStash = null;
+      passMeta = null;
     }
-    const canReusePass = pageChanged && !passDirty && passStash && passStash.term === ui.term
-      && passStash.day === jstDay() && passStash.logSig === netlogSig() && view;
+    const pp = activatePane('pass');
+    const canReusePass = pageChanged && !passDirty && passMeta && passMeta.term === ui.term
+      && passMeta.day === jstDay() && passMeta.logSig === netlogRaw() && pp && pp.querySelector('.pwrap');
     passDirty = false;
-    if (canReusePass) {
-      view.replaceChildren(passStash.frag);
-      passStash = null;
-    } else {
-      passStash = null;
+    if (!canReusePass) {
+      passMeta = null;
       renderPassport();
     }
   } else {
-    if (pageChanged && !passDirty && view && view.querySelector('.pwrap')) {
-      const frag = document.createDocumentFragment();
-      while (view.firstChild) frag.appendChild(view.firstChild);
-      passStash = { frag, term: ui.term, day: jstDay(), logSig: netlogSig() };
+    if (pageChanged && curView && curView.dataset.pane) {
+      const from = curView.dataset.pane;
+      if (from === 'pass' && !passDirty && curView.querySelector('.pwrap')) {
+        passMeta = { term: ui.term, day: jstDay(), logSig: netlogRaw() };
+      } else if (from.startsWith('list:') && from !== 'list:' + ui.term && !listDirty && curView.querySelector('.lanes')) {
+        markReadyLogos(curView);
+        const lanes = curView.querySelector('.lanes');
+        if (lanes) lanes.classList.remove('filt-in', 'filt-in-b');
+        listMeta[from.slice(5)] = {
+          next: curView.dataset.next || '', filt: ui.filt, endOpen: ui.endOpen, skipOpen: ui.skipOpen
+        };
+      }
     } else if (!pageChanged) {
+      clearInactivePanes();
+      listMeta = Object.create(null);
       passDirty = true;
-      passStash = null;
+      passMeta = null;
     }
-    const nextAt = listStash && listStash.next ? parseInt(listStash.next, 10) : 0;
+    const lp = activatePane('list:' + ui.term);
+    const meta = listMeta[ui.term];
+    const nextAt = meta && meta.next ? parseInt(meta.next, 10) : 0;
     const expired = !!(nextAt && nextAt <= Date.now());
-    const canReuse = !listDirty && listStash && listStash.term === ui.term && !expired && view;
+    const sameView = meta && meta.filt === ui.filt && meta.endOpen === ui.endOpen && meta.skipOpen === ui.skipOpen;
+    const canReuse = pageChanged && !listDirty && sameView && !expired && lp && lp.querySelector('.lanes');
     listDirty = false;
     if (canReuse) {
-      view.replaceChildren(listStash.frag);
-      view.dataset.next = listStash.next;
-      listStash = null;
       tickHero(() => { if (!isEditing()) renderAll(); });
     } else {
-      listStash = null;
+      if (expired) resetListCache(lp);
+      delete listMeta[ui.term];
       renderList(() => { if (!isEditing()) renderAll(); });
     }
   }
@@ -189,7 +250,10 @@ function renderAll(pageChanged) {
       if (isEditing() && editingInDetail()) detailDirty = true; else renderDetail();
     }
   } else if (isWide()) sideEmpty();
-  hydrate(all);
+  if (lastHydrateRev !== store.rev()) {
+    lastHydrateRev = store.rev();
+    hydrate(all);
+  }
 }
 
 function editingInDetail() {
@@ -200,8 +264,12 @@ function editingInDetail() {
 }
 
 function setTerm(i) {
+  if (ui.term === TERMS[i]) return;
   ui.term = TERMS[i];
-  dropStashes();
+  /* 記録タブは区分ごとに集計が違うので捨て、一覧の枠は2区分ぶんを保って切り替える */
+  clearPane('pass');
+  passDirty = true;
+  passMeta = null;
   saveUi();
   window.scrollTo(0, 0);
   renderAll(true);
@@ -264,9 +332,11 @@ async function boot() {
   const cached = store.loadCache();
   note('起動', cached ? '控え ' + store.companies().length + '社' : '控えなし');
   if (cached) {
+    /* 控えの描画を待たずに裏の取得を先に出し、描画と通信を並べて進める */
+    const syncing = refresh(false);
     hideSplash();
     renderAll(true);
-    await refresh(false);
+    await syncing;
     return;
   }
   /* 控えが無いと、返事が来るまで読み込みの画面のまま。遅いときは、待っていることと「再読み込み」を出す */
@@ -329,16 +399,19 @@ const actions = Object.assign({
     const prev = ui.filt;
     ui.filt = ui.filt === k && k !== 'all' ? 'all' : k;
     saveUi();
-    /* 終了・見送りの欄は絞り込みで開け閉めが変わるので、出入りするときは組み直す */
+    /* 終了・見送りの欄は絞り込みで開け閉めが変わるので、該当するレーンだけを差し替える */
     const shut = (f) => (f === 'end' && !ui.endOpen) || (f === 'skip' && !ui.skipOpen);
-    if (shut(ui.filt) || shut(prev)) { renderAll(); applyFilter(); return; }
+    let ok = true;
+    if (shut(prev)) ok = syncCollapsibleLane(prev) && ok;
+    if (shut(ui.filt)) ok = syncCollapsibleLane(ui.filt) && ok;
+    if (!ok) renderAll();
     applyFilter();
   },
   'toggle-lane': (el) => {
     /* 絞り込み中はその欄しか無いので、閉じさせない */
     if (ui.filt === el.dataset.v) return;
     if (el.dataset.v === 'end') ui.endOpen = !ui.endOpen; else ui.skipOpen = !ui.skipOpen;
-    renderAll();
+    if (!syncCollapsibleLane(el.dataset.v)) renderAll();
     applyFilter();
   },
   pick: (el) => {
@@ -428,7 +501,14 @@ function onStoreError(e) {
 
 function pullToRefresh() {
   let y0 = 0, x0 = 0, pulling = false, dist = 0, locked = false, shown = false, lastScroll = 0, raf = 0, resetTimer = 0;
-  const el = () => document.getElementById('ptr');
+  let ptrEl = null, ringEl = null;
+  const el = () => {
+    if (!ptrEl || !ptrEl.isConnected) {
+      ptrEl = document.getElementById('ptr');
+      ringEl = ptrEl ? ptrEl.querySelector('.ptrRing') : null;
+    }
+    return ptrEl;
+  };
   /* 指の動きは1コマに何回も届く。そのたびに書くと無駄なので、次の描画の前に1回だけ、そのときの距離で書く */
   const draw = () => {
     raf = 0;
@@ -438,8 +518,7 @@ function pullToRefresh() {
     const t = Math.min(1, dist / 90);
     p.style.opacity = t.toFixed(2);
     p.style.transform = 'translate3d(-50%,' + Math.min(56, dist * 0.6) + 'px,0) scale(' + (0.7 + t * 0.3).toFixed(2) + ')';
-    const ring = p.querySelector('.ptrRing');
-    if (ring) ring.style.transform = 'rotate(' + dist * 3 + 'deg)';
+    if (ringEl) ringEl.style.transform = 'rotate(' + dist * 3 + 'deg)';
   };
   const reset = () => {
     if (raf) { cancelAnimationFrame(raf); raf = 0; }
@@ -456,7 +535,7 @@ function pullToRefresh() {
   listen(window, 'scroll', () => { lastScroll = Date.now(); }, { passive: true });
   listen(document, 'touchstart', (e) => {
     pulling = false; locked = false;
-    if (isSheetOpen() || window.scrollY > 0 || Date.now() - lastScroll < 350 || e.touches.length !== 1) return;
+    if (e.touches.length !== 1 || isSheetOpen() || Date.now() - lastScroll < 350 || window.scrollY > 0) return;
     if (e.target.closest && e.target.closest('.chiprow,.tabbar,.seg,.tab-pane,#side')) return;
     y0 = e.touches[0].clientY; x0 = e.touches[0].clientX;
     pulling = true; dist = 0;
@@ -507,11 +586,13 @@ function keyboardWatch() {
     document.documentElement.style.setProperty('--kb', gap + 'px');
     document.body.classList.toggle('kb-open', gap > 120);
   };
+  let kbTimer = 0;
   listen(vv, 'resize', apply);
   listen(vv, 'scroll', apply);
   /* 欄から出たら、キーボードの分を戻す（キーボードが閉じる動きのあとに測り直す） */
   listen(document, 'focusin', apply);
-  listen(document, 'focusout', () => setTimeout(apply, 0));
+  listen(document, 'focusout', () => { clearTimeout(kbTimer); kbTimer = setTimeout(() => { kbTimer = 0; apply(); }, 0); });
+  cleanups.push(() => clearTimeout(kbTimer));
   apply();
 }
 
@@ -533,17 +614,23 @@ export function start() {
   booted = false;
   detailDirty = false;
   listDirty = false;
-  listStash = null;
+  listMeta = Object.create(null);
   passDirty = false;
-  passStash = null;
+  passMeta = null;
+  lastHydrateRev = -1;
   resetListCache();
   resetPassportCache();
   clearTimeout(enterTimer);
+  clearTimeout(splashTimer);
+  clearTimeout(resumeTimer);
+  clearTimeout(focusTimer);
+  enterTimer = splashTimer = resumeTimer = focusTimer = 0;
   refreshing = null;
   resetUi();
   store.resetStore();
   resetLogos();
   resetAdd();
+  resetSearch();
   /* iPhone（Chrome も中身は WebKit）だけ、見た目の軽くし方を変える。iPad は Mac のふりをするので、指で触れる数で見分ける */
   const nav = window.navigator;
   const ios = /iPhone|iPad|iPod/.test(nav.userAgent) || (nav.platform === 'MacIntel' && nav.maxTouchPoints > 1);
@@ -566,25 +653,43 @@ export function start() {
   listen(document, 'load', (e) => { if (e.target.tagName === 'IMG' && e.target.closest('.logo')) logoLoaded(e.target); }, true);
   listen(document, 'error', (e) => { if (e.target.tagName === 'IMG' && e.target.closest('.logo')) logoFailed(e.target); }, true);
   /* 入力が終わったら、待たせていた詳細の描き直しをする */
-  listen(document, 'focusout', () => setTimeout(() => {
-    if (detailDirty && !isEditing()) { detailDirty = false; if (ui.openId) renderDetail(true); }
-  }, 0));
+  listen(document, 'focusout', () => {
+    clearTimeout(focusTimer);
+    focusTimer = setTimeout(() => {
+      focusTimer = 0;
+      if (detailDirty && !isEditing()) { detailDirty = false; if (ui.openId) renderDetail(true); }
+    }, 0);
+  });
   /* 画面を離れるときは、待たせている保存を送り切る */
   listen(document, 'visibilitychange', () => {
-    if (document.hidden) { store.flush(true); return; }
+    if (document.hidden) {
+      clearTimeout(resumeTimer);
+      resumeTimer = 0;
+      store.flush(true);
+      return;
+    }
     /* 裏にいる間に止まっていた通信は、時計も止まっていて打ち切られていない。ここで打ち切ってやり直させる */
     abortStale();
     if (!isEditing() && hasConfig() && document.getElementById('view')) {
-      renderAll();
+      /* スマホで詳細シートを開いたままマイページ等から戻ったときは、後ろの一覧を無条件に捨てない（期限切れだけ後で作り直す） */
+      if (!isSheetOpen() || isWide()) {
+        renderAll();
+      } else {
+        const v = document.getElementById('view');
+        const nextAt = v && v.dataset.next ? parseInt(v.dataset.next, 10) : 0;
+        if (nextAt && nextAt <= Date.now()) listDirty = true;
+      }
       /* 戻った直後は、スマホの通信がまだつながっていないことが多い。少し置いてから取りに行く。
          使うのは本人だけで、ほかの端末で変えることは少ないので、前に取ってから3分たっていなければ取り直さない（通信を減らす） */
-      if (Date.now() - lastFetch > RESUME_FETCH_MS) setTimeout(() => { if (!document.hidden) refresh(true); }, RESUME_WAIT_MS);
+      if (Date.now() - lastFetch > RESUME_FETCH_MS) {
+        clearTimeout(resumeTimer);
+        resumeTimer = setTimeout(() => { resumeTimer = 0; if (!document.hidden) refresh(true); }, RESUME_WAIT_MS);
+      }
     }
   });
   listen(window, 'pagehide', () => store.flush(true));
   let wasWide = isWide();
   listen(window, 'resize', () => {
-    syncPills();
     if (isWide() === wasWide) return;
     wasWide = isWide();
     dropStashes();
@@ -595,10 +700,10 @@ export function start() {
   pullToRefresh();
   keyboardWatch();
 
-  /* スマホで詳細などを開いている間は、見えない一覧を数え直さない。1秒ごとに後ろが描き変わると、手前の操作がカクつく。
-     閉じれば次の1秒で追いつき、その間に過ぎた締切もそこで組み直す */
+  /* スマホで詳細などを開いている間と、画面が裏に回っている間は、見えない一覧を数え直さない。
+     戻れば次の1秒で追いつき、その間に過ぎた締切もそこで組み直す */
   const timer = setInterval(() => {
-    if (ui.page !== 'list' || (isSheetOpen() && !isWide())) return;
+    if (document.hidden || ui.page !== 'list' || (isSheetOpen() && !isWide())) return;
     tickHero(() => { if (!isEditing()) renderAll(); });
   }, 1000);
   cleanups.push(() => clearInterval(timer));
@@ -608,19 +713,19 @@ export function start() {
     ready,
     stop() {
       clearTimeout(enterTimer);
+      clearTimeout(splashTimer);
+      clearTimeout(resumeTimer);
+      clearTimeout(focusTimer);
+      enterTimer = splashTimer = resumeTimer = focusTimer = 0;
       unbindMedia();
       cleanups.forEach((fn) => { try { fn(); } catch (e) { /* 何もしない */ } });
       cleanups = [];
+      resetListCache();
+      resetPassportCache();
       store.resetStore();
       resetAdd();
+      resetSearch();
       clearNoticeTimers();
     }
   };
-}
-
-/* 画面の幅によるつまみの位置合わせ（読み込み直後はボタンの幅が確定していないことがある） */
-export function settlePills() {
-  syncPills();
-  setTimeout(syncPills, 80);
-  setTimeout(syncPills, 300);
 }

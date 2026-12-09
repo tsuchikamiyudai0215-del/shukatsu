@@ -32,13 +32,20 @@ export function clearData() {
   s.timers = new Map();
   s.loaded = false;
   s.lastCache = '';
+  s.cacheDirty = false;
+  s.rev = (s.rev || 0) + 1;
   s.viewList = null;
+  s.viewMap = null;
   s.evByCo = null;
+  s.mainNames = null;
 }
 
 function invalidateViews() {
+  s.rev = (s.rev || 0) + 1;
   s.viewList = null;
+  s.viewMap = null;
   s.evByCo = null;
+  s.mainNames = null;
 }
 
 export function onChange(fn) { s.listeners.push(fn); }
@@ -53,12 +60,18 @@ function queueOf(id) {
 }
 
 function view(id) {
+  if (s.viewMap && s.viewMap.has(id)) return s.viewMap.get(id);
   let c = s.confirmed.get(id);
   if (!c) return null;
-  for (const q of s.queues.get(id) || []) {
-    /* 確定した写しが変わって、前は通った操作が通らなくなったら、その操作は見た目に乗せない */
-    try { c = Domain.apply(c, Object.assign({}, q.args, { type: q.op }), q.at); } catch (e) { /* 何もしない */ }
+  const q = s.queues.get(id);
+  if (q && q.length) {
+    for (let i = 0; i < q.length; i++) {
+      /* 確定した写しが変わって、前は通った操作が通らなくなったら、その操作は見た目に乗せない */
+      try { c = Domain.apply(c, Object.assign({}, q[i].args, { type: q[i].op }), q[i].at); } catch (e) { /* 何もしない */ }
+    }
   }
+  if (!s.viewMap) s.viewMap = new Map();
+  s.viewMap.set(id, c);
   return c;
 }
 
@@ -67,6 +80,19 @@ function view(id) {
 // ============================================================
 
 export function loaded() { return s.loaded; }
+export function rev() { return s.rev || 0; }
+
+/* 本選考に同名の会社があるかを O(1) で引く（詳細見出しの「本選考へ ›」判定で全社走査を避ける） */
+export function hasMainCompany(name) {
+  if (!s.mainNames) {
+    s.mainNames = new Set();
+    const list = s.viewList || (s.viewList = s.order.map(view).filter(Boolean));
+    for (let i = 0; i < list.length; i++) {
+      if (Domain.termOf(list[i].term) === '本選考') s.mainNames.add(String(list[i].name || '').trim());
+    }
+  }
+  return s.mainNames.has(String(name || '').trim());
+}
 
 export function companies() {
   if (!s.viewList) s.viewList = s.order.map(view).filter(Boolean);
@@ -101,6 +127,8 @@ export function hasPending() {
 // ============================================================
 
 function saveCache() {
+  if (!s.cacheDirty) return;
+  s.cacheDirty = false;
   const body = JSON.stringify({ companies: s.order.map((id) => s.confirmed.get(id)), events: s.events });
   /* 中身が前とまったく同じなら、端末の保存領域への書き直しを省く */
   if (body === s.lastCache) return;
@@ -130,6 +158,7 @@ function adopt(data) {
   s.events = Array.isArray(data.events) ? data.events.slice() : [];
   for (const id of Array.from(s.queues.keys())) if (!s.confirmed.has(id)) s.queues.delete(id);
   s.loaded = true;
+  s.cacheDirty = true;
   invalidateViews();
 }
 
@@ -141,6 +170,7 @@ function adoptCompany(raw, evs) {
   if (!old || String(c.updatedAt) >= String(old.updatedAt)) s.confirmed.set(c.id, c);
   if (!s.order.includes(c.id)) s.order.push(c.id);
   if (Array.isArray(evs)) s.events = s.events.filter((e) => e.companyId !== c.id).concat(evs);
+  s.cacheDirty = true;
   invalidateViews();
 }
 
@@ -149,14 +179,21 @@ function forget(id) {
   s.queues.delete(id);
   s.order = s.order.filter((x) => x !== id);
   s.events = s.events.filter((e) => e.companyId !== id);
+  s.cacheDirty = true;
   invalidateViews();
 }
 
 /* 端末に残っている分を先に出す。無ければ false */
 export function loadCache() {
-  const c = storage.getJson('cache', null);
+  const raw = storage.get('cache', null);
+  if (!raw) return false;
+  let c = null;
+  try { c = JSON.parse(raw); } catch (e) { c = null; }
   if (!c || !Array.isArray(c.companies)) return false;
   adopt(c);
+  /* 読んだ直後の文字列を控えておき、直後の裏取得で中身が同じなら localStorage への書き直しを省く */
+  s.lastCache = raw.replace(/,"at":\d+\}$/, '}');
+  s.cacheDirty = false;
   emit('cache');
   return true;
 }
@@ -426,6 +463,7 @@ export async function saveLogo(id, logo, manual) {
   const cur = s.confirmed.get(id);
   if (cur && r.company) {
     s.confirmed.set(id, Object.assign({}, cur, { logo: r.company.logo, logoManual: r.company.logoManual }));
+    s.cacheDirty = true;
     invalidateViews();
   }
   saveCache();

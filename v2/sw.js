@@ -1,15 +1,15 @@
 /* 就活ボード（新版）のオフライン対応
  *
  * 方針
- *   画面のコード（HTML・JS・CSS・domain.js）: まず取りに行き、だめなら保存版
- *     → 更新がすぐ届き、圏外でも開ける。
- *       ファイルが分かれているので、古い保存版を先に返すと、新しい HTML と古い JS が混ざることがある。
- *       そのため部品より先に、必ずネットを見に行く。
- *       ただし待つのは NET_WAIT_MS まで。GitHub Pages は入れ替えの最中などに返事が止まることがあり、
- *       上限が無いと、失敗にもならずに真っ黒な画面のままになる。エラーの応答（404 など）のときも保存版を使う。
- *       保存版で開いた画面は、部品も保存版でそろえる（新しい部品と混ざって動かなくなるのを防ぐ）
- *   アイコンなどの部品 : 保存版を先に返し、裏で取り直して次回に備える
- *   会社ロゴの画像     : 保存版を先に返し、裏で取り直す。溜めすぎたら古いものから捨てる
+ *   画面のコード（HTML・JS・CSS・domain.js）: 保存版を先に返し、起動が落ち着いてから裏でまとめて新しくする
+ *     → 2回目以降は通信待ちなしで即座に開け、圏外でも同じ速さで開く。
+ *       ファイルが分かれているので、1つずつバラバラに書き換えると古い HTML と新しい JS が混ざることがある。
+ *       そのため裏の更新（revalidate）は全ファイルを先にネットから取り切り、全部そろって成功したときだけ
+ *       変わった分をまとめて保存版へ反映する（1つでも失敗したら何も書き換えない）。
+ *       保存版が無い初回や削除直後はネットから取り（上限 NET_WAIT_MS）、取れなければ index.html の保存版で代用する。
+ *   アイコンなどの部品 : 保存版を先に返す。無ければネットから取って保存する
+ *   会社ロゴの画像     : 保存版を先に返す。無ければネットから取って保存し、溜めすぎたら古いものから捨てる
+ *                        （毎回90社分を裏で取り直すと起動と電池を食うため、保存済みなら通信しない。更新は設定の「自動で取り直す」か版上げで行う）
  *   Apps Script・Wikidata への通信 : 一切触らない（古いデータを返さない）
  *
  * 旧版と同じ場所（同じオリジン）に置くので、保存領域は共有になる。
@@ -17,11 +17,11 @@
  *
  * 保存するファイルや方針を変えたら VERSION を上げること。古い保存分が捨てられる。
  */
-const VERSION = 'v5';
-/* 画面のコードをネットから待つ上限 */
+const VERSION = 'v6';
+/* 保存版が無いときにネットを待つ上限 */
 const NET_WAIT_MS = 4000;
-/* 保存版で開いた画面（クライアント）。この画面の部品も保存版で返す。SW が眠ると忘れるが、そのときはネットを見に行くだけ */
-const fromCache = new Set();
+/* 裏の更新を重ねて走らせないための最小間隔 */
+const REVALIDATE_GAP_MS = 5000;
 const PREFIX = 'shukatsu2-';
 const CODE = PREFIX + 'code-' + VERSION;
 const ASSET = PREFIX + 'asset-' + VERSION;
@@ -69,8 +69,21 @@ const LOGO_MAX = 300;
 const TRIM_EVERY = 20;
 let putCount = 0;
 
+/* 開いた保存領域を使い回し、毎回の caches.open の手間を省く */
+const cacheHandles = Object.create(null);
+function openCache(name) {
+  if (!cacheHandles[name]) {
+    cacheHandles[name] = caches.open(name).catch(function (e) {
+      delete cacheHandles[name];
+      throw e;
+    });
+  }
+  return cacheHandles[name];
+}
+
 /* CORS で取れなかったホスト。SW が眠るまでの間だけ覚えて、無駄な再挑戦を省く */
 const noCorsHosts = new Set();
+const NO_CORS_MAX = 200;
 
 function isLogoRequest(url, req) {
   if (LOGO_HOSTS.indexOf(url.hostname) >= 0) {
@@ -82,7 +95,7 @@ function isLogoRequest(url, req) {
 }
 
 function trimCache(name, max) {
-  return caches.open(name).then(function (c) {
+  return openCache(name).then(function (c) {
     return c.keys().then(function (keys) {
       if (keys.length <= max) return;
       return Promise.all(keys.slice(0, keys.length - max).map(function (k) { return c.delete(k); }));
@@ -92,7 +105,7 @@ function trimCache(name, max) {
 
 /* 保存の失敗（容量不足など）で、処理されないエラーを出さない */
 function putSafe(name, key, res, trimMax) {
-  return caches.open(name)
+  return openCache(name)
     .then(function (c) { return c.put(key, res); })
     .then(function () {
       if (trimMax && (++putCount % TRIM_EVERY === 0)) return trimCache(name, trimMax);
@@ -106,6 +119,7 @@ function fetchLogo(req, url) {
   if (!noCorsHosts.has(url.hostname)) {
     return fetch(req.url, { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer' })
       .catch(function () {
+        if (noCorsHosts.size >= NO_CORS_MAX) noCorsHosts.clear();
         noCorsHosts.add(url.hostname);
         return fetch(req);
       });
@@ -116,11 +130,55 @@ function fetchLogo(req, url) {
 /* 入れ替えのときは HTTP キャッシュを通さずに取り直す */
 function fresh(u) { return new Request(u, { cache: 'reload' }); }
 
+/* 保存版と同じ内容かを ETag / Last-Modified で見比べる。両方無ければ変わったとみなす */
+function sameVersion(oldRes, newRes) {
+  if (!oldRes || !newRes || !oldRes.headers || !newRes.headers) return false;
+  const oe = oldRes.headers.get('etag'), ne = newRes.headers.get('etag');
+  if (oe && ne) return oe === ne;
+  const om = oldRes.headers.get('last-modified'), nm = newRes.headers.get('last-modified');
+  if (om && nm) return om === nm;
+  return false;
+}
+
+/* 全ファイルを先にネットから取り切り、全部そろって成功したときだけ変わった分をまとめて保存する。
+   途中で1つでも失敗したら何も書き換えないので、新旧のファイルが混ざることはない */
+let revalidating = null;
+let lastRevalidate = 0;
+function revalidateCode() {
+  const now = Date.now();
+  if (revalidating) return revalidating;
+  if (now - lastRevalidate < REVALIDATE_GAP_MS) return Promise.resolve(false);
+  lastRevalidate = now;
+  revalidating = Promise.all(CODE_URLS.map(function (u) {
+    const abs = new URL(u, self.location.href);
+    const key = abs.origin + abs.pathname;
+    return fetch(abs.href, { cache: 'no-cache', credentials: 'same-origin' }).then(function (res) {
+      if (!res || !res.ok || res.redirected) throw new Error('bad ' + u);
+      return { key: key, res: res };
+    });
+  })).then(function (items) {
+    return openCache(CODE).then(function (c) {
+      return Promise.all(items.map(function (it) {
+        return c.match(it.key).then(function (old) {
+          if (sameVersion(old, it.res)) return;
+          return c.put(it.key, it.res);
+        });
+      }));
+    }).then(function () { return true; });
+  }).catch(function () {
+    return false;
+  }).then(function (ok) {
+    revalidating = null;
+    return ok;
+  });
+  return revalidating;
+}
+
 self.addEventListener('install', function (e) {
   e.waitUntil(Promise.all([
-    caches.open(CODE).then(function (c) { return c.addAll(CODE_URLS.map(fresh)); }),
+    openCache(CODE).then(function (c) { return c.addAll(CODE_URLS.map(fresh)); }),
     /* 部品は1つ欠けても入れ替えを止めない。欠けた物は使うときに取りに行く */
-    caches.open(ASSET).then(function (c) {
+    openCache(ASSET).then(function (c) {
       return Promise.all(ASSET_URLS.map(function (u) { return c.add(fresh(u)).catch(function () {}); }));
     })
   ]).then(function () { return self.skipWaiting(); }));
@@ -130,7 +188,10 @@ self.addEventListener('activate', function (e) {
   e.waitUntil(
     caches.keys().then(function (keys) {
       return Promise.all(keys.map(function (k) {
-        if (k.indexOf(PREFIX) === 0 && k !== CODE && k !== ASSET && k !== LOGO) return caches.delete(k);
+        if (k.indexOf(PREFIX) === 0 && k !== CODE && k !== ASSET && k !== LOGO) {
+          delete cacheHandles[k];
+          return caches.delete(k);
+        }
       }));
     }).then(function () { return self.clients.claim(); })
   );
@@ -138,7 +199,11 @@ self.addEventListener('activate', function (e) {
 
 self.addEventListener('message', function (e) {
   if (e.data === 'skipWaiting') self.skipWaiting();
-  if (e.data === 'clearLogoCache') e.waitUntil(caches.delete(LOGO));
+  if (e.data === 'clearLogoCache') {
+    delete cacheHandles[LOGO];
+    e.waitUntil(caches.delete(LOGO));
+  }
+  if (e.data === 'revalidate') e.waitUntil(revalidateCode());
 });
 
 function isCode(url, req) {
@@ -147,24 +212,50 @@ function isCode(url, req) {
   return p.endsWith('/') || /\.(html|js|css)$/.test(p);
 }
 
+/* 保存版が無いときのネット取得。待ち時間の上限を設け、決着したらタイマーをすぐ消す */
+function fetchWithFallback(req, key, nav, fallback) {
+  let timer = 0;
+  let settled = false;
+  const clear = function () { if (timer) { clearTimeout(timer); timer = 0; } };
+  const viaNet = fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' }).then(function (res) {
+    /* /v2 → /v2/ のような転送を中身ごと返すと、Safari が表示を拒む。転送は転送として返す */
+    if (res.redirected && nav) return Response.redirect(res.url, 302);
+    if (res.ok) {
+      putSafe(CODE, key, res.clone());
+      return res;
+    }
+    return fallback().then(function (hit) { return hit || res; });
+  }, function () {
+    return fallback().then(function (hit) { return hit || Response.error(); });
+  }).then(function (r) {
+    settled = true;
+    clear();
+    return r;
+  });
+  const late = new Promise(function (resolve) {
+    timer = setTimeout(function () {
+      timer = 0;
+      if (settled) { resolve(viaNet); return; }
+      resolve(fallback().then(function (hit) { return hit || viaNet; }));
+    }, NET_WAIT_MS);
+  });
+  return Promise.race([viaNet, late]);
+}
+
 self.addEventListener('fetch', function (e) {
   const req = e.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
 
-  /* --- 会社ロゴ。保存版を先に返し、裏で取り直す --- */
+  /* --- 会社ロゴ。保存済みなら通信せずすぐ返す --- */
   if (url.origin !== self.location.origin && isLogoRequest(url, req)) {
     e.respondWith(
-      caches.open(LOGO).then(function (c) { return c.match(req); }).then(function (hit) {
-        const net = fetchLogo(req, url).then(function (res) {
+      openCache(LOGO).then(function (c) { return c.match(req); }).then(function (hit) {
+        if (hit) return hit;
+        return fetchLogo(req, url).then(function (res) {
           if (res && (res.ok || res.type === 'opaque')) e.waitUntil(putSafe(LOGO, req, res.clone(), LOGO_MAX));
           return res;
-        });
-        if (hit) {
-          e.waitUntil(net.catch(function () {}));
-          return hit;
-        }
-        return net.catch(function () { return Response.error(); });
+        }).catch(function () { return Response.error(); });
       })
     );
     return;
@@ -177,61 +268,29 @@ self.addEventListener('fetch', function (e) {
     /* ?以降が違うだけで別々に溜まらないよう、パスで保存する */
     const key = url.origin + url.pathname;
     const nav = req.mode === 'navigate';
-    const saved = function () {
-      return caches.open(CODE).then(function (c) {
-        return c.match(key).then(function (hit) {
-          if (hit || !nav) return hit;
-          return c.match('./index.html').then(function (h) { return h || c.match('./'); });
-        });
+    const fallbackNav = function () {
+      if (!nav) return Promise.resolve(null);
+      return openCache(CODE).then(function (c) {
+        return c.match('./index.html').then(function (h) { return h || c.match('./'); });
       }).catch(function () { return null; });
     };
-    /* 保存版で開いた画面の部品は、混ざらないよう保存版を先に返す */
-    if (!nav && fromCache.has(e.clientId)) {
-      e.respondWith(saved().then(function (hit) { return hit || fetch(req); }));
-      return;
-    }
-    /* 保存版で返したことを覚える（画面を開くときは、これから開く画面の id で） */
-    const usedCache = function (hit) {
-      if (hit && nav && e.resultingClientId) fromCache.add(e.resultingClientId);
-      return hit;
-    };
-    /* no-cache：ブラウザの HTTP キャッシュ（GitHub Pages は10分）を飛ばして、変わっていないかをサーバーに確かめる */
-    const net = fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' }).then(function (res) {
-      if (res.ok) e.waitUntil(putSafe(CODE, key, res.clone()));
-      return res;
-    });
-    /* 待ち切れずに保存版を返したあとも、届いた分は保存して次に備える */
-    e.waitUntil(net.catch(function () {}));
-    let answered = false;
-    const viaNet = net.then(function (res) {
-      /* /v2 → /v2/ のような転送を中身ごと返すと、Safari が表示を拒む。転送は転送として返す */
-      if (res.redirected && nav) return Response.redirect(res.url, 302);
-      if (res.ok) return res;
-      /* 入れ替えの最中の 404 などは、保存版があればそちらを出す */
-      return saved().then(usedCache).then(function (hit) { return hit || res; });
-    }, function () {
-      return saved().then(usedCache).then(function (hit) { return hit || Response.error(); });
-    }).then(function (r) { answered = true; return r; });
-    /* 先にネットが答えていたら、何もしない（保存版で開いたと覚え違えないように） */
-    const late = new Promise(function (r) { setTimeout(r, NET_WAIT_MS); }).then(function () {
-      if (answered) return viaNet;
-      return saved().then(function (hit) { return hit ? usedCache(hit) : viaNet; });
-    });
-    e.respondWith(Promise.race([viaNet, late]));
+    e.respondWith(
+      openCache(CODE).then(function (c) { return c.match(key); }).catch(function () { return null; }).then(function (hit) {
+        if (hit) return hit;
+        return fetchWithFallback(req, key, nav, fallbackNav);
+      })
+    );
     return;
   }
 
+  /* アイコンなどの部品も保存済みならすぐ返す */
   e.respondWith(
-    caches.match(req).then(function (hit) {
-      const net = fetch(req).then(function (res) {
+    openCache(ASSET).then(function (c) { return c.match(req); }).then(function (hit) {
+      if (hit) return hit;
+      return fetch(req).then(function (res) {
         if (res && res.ok) e.waitUntil(putSafe(ASSET, req, res.clone()));
         return res;
-      });
-      if (hit) {
-        e.waitUntil(net.catch(function () {}));
-        return hit;
-      }
-      return net.catch(function () { return Response.error(); });
+      }).catch(function () { return Response.error(); });
     })
   );
 });

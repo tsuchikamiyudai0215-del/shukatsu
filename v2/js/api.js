@@ -64,6 +64,11 @@ export function netlog() {
   return storage.getJson('netlog', []);
 }
 
+/* タブ切替で記録の変化だけを見るときは、JSON.parse を省いて生の保存文字列をそのまま比べる */
+export function netlogRaw() {
+  return storage.get('netlog', '');
+}
+
 function transient(msg) {
   const e = new Error(msg);
   e.transient = true;
@@ -78,8 +83,9 @@ async function once(action, args, opts, cancel) {
   if (!validEndpoint(ep)) throw new Error('接続先の URL が正しくありません。接続設定を確かめてください。');
   const ctl = !opts.keepalive && typeof AbortController === 'function' ? new AbortController() : null;
   const timer = ctl ? setTimeout(() => ctl.abort(), TIMEOUT_MS) : 0;
-  /* 並べて出したもう1本が先に返ってきたら、こちらは取り下げる */
-  if (ctl && cancel) cancel.addEventListener('abort', () => ctl.abort());
+  /* 並べて出したもう1本が先に返ってきたら、こちらは取り下げる。終わった後に見張りが残らないよう finally で外す */
+  const onCancel = ctl && cancel ? () => ctl.abort() : null;
+  if (onCancel) cancel.addEventListener('abort', onCancel, { once: true });
   const mine = ctl ? { ctl, t0: Date.now() } : null;
   if (mine) active.add(mine);
   let res, text;
@@ -100,6 +106,7 @@ async function once(action, args, opts, cancel) {
     throw transient('通信できませんでした。');
   } finally {
     clearTimeout(timer);
+    if (onCancel) cancel.removeEventListener('abort', onCancel);
     if (mine) active.delete(mine);
   }
   let j;

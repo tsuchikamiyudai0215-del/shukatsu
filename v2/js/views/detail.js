@@ -34,12 +34,17 @@ export function onDetailRerender(fn) { rerenderAll = fn; }
 function current() { return ui.openId ? store.company(ui.openId) : null; }
 function eventsOf(id) { return store.eventsOf(id).sort(byStart); }
 
-/* ホーム画面のアイコンから全画面で開いているか */
+/* ホーム画面のアイコンから全画面で開いているか。window が変わらない限り結果は同じなので1回だけ調べる */
+let standaloneWin = null;
+let standaloneVal = false;
 function standalone() {
+  if (standaloneWin === window) return standaloneVal;
+  standaloneWin = window;
   try {
-    return window.navigator.standalone === true
+    standaloneVal = window.navigator.standalone === true
       || !!(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
-  } catch (e) { return false; }
+  } catch (e) { standaloneVal = false; }
+  return standaloneVal;
 }
 
 /* もう Chrome のタブの中にいるか。そのときは Chrome 行きの URL にしても、自分宛てなので何も起きない */
@@ -94,10 +99,16 @@ function railHtml(c) {
 const btn = (style, act, text, extra) => html`<button class="big" style="${style}" data-act="${act}"${extra || ''}>${text}</button>`;
 
 
-/* 結果待ちの目安。この会社の今までの結果から。無ければ全社の平均（飛び抜けて長いものは抜く）。
-   日数は締切から数えるので、来そうな日も締切に足した日を出す */
+/* 結果待ちの目安。全社の履歴を毎回走査するのは重いので、store の版と会社の日時が変わらない間は控える */
+let expectKey = '';
+let expectVal = null;
 function expectHtml(c) {
-  const ex = Domain.expectedDays(store.companies(), c);
+  const k = store.rev() + '|' + c.id + '|' + (c.dueAt || '') + '|' + (c.submittedAt || '');
+  if (k !== expectKey) {
+    expectKey = k;
+    expectVal = Domain.expectedDays(store.companies(), c);
+  }
+  const ex = expectVal;
   if (!ex) return '';
   return html`<div class="sub" style="margin-top:4px">${(ex.at ? fdate(ex.at) + 'ごろ。' : '') + (ex.scope === 'company'
     ? 'この会社は締切からふだん' + ex.days + '日（' + ex.n + '件から）'
@@ -269,7 +280,7 @@ function tabContent(c) {
 /* 本選考への引き継ぎは、区分ごとに1回押すだけなので、概要のボタンの列には並べず、上のタブの右端に小さく置く */
 function carryHtml(c) {
   if (Domain.termOf(c.term) === '本選考' || c.kind === 'mgmt') return '';
-  return Domain.duplicateOf(store.companies(), c.name, '本選考')
+  return store.hasMainCompany(c.name)
     ? html`<span class="carry done">本選考あり</span>`
     : html`<button class="carry" data-act="carry" aria-label="本選考に引き継ぐ">本選考へ ›</button>`;
 }
