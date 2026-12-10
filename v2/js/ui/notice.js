@@ -4,12 +4,14 @@
 import { html, setHtml } from '../html.js';
 
 let toastTimer = 0;
+let toastCleanTimer = 0;
 let staleTimer = 0;
 let staleReset = 0;
 
 export function toast(msg, ok) {
   const el = document.getElementById('toast');
   if (!el) return;
+  clearTimeout(toastCleanTimer);
   el.textContent = msg;
   el.classList.remove('undo');
   el.style.borderColor = ok ? 'rgba(48,209,88,.6)' : 'rgba(255,69,58,.6)';
@@ -25,17 +27,26 @@ export function toast(msg, ok) {
 export function toastUndo(msg, onUndo, ms) {
   const el = document.getElementById('toast');
   if (!el) return;
+  clearTimeout(toastCleanTimer);
   setHtml(el, html`<span>${msg}</span><button type="button">取り消す</button>`);
   el.querySelector('button').addEventListener('click', (e) => {
     e.stopPropagation();
     clearTimeout(toastTimer);
+    clearTimeout(toastCleanTimer);
     el.classList.remove('on', 'undo');
     onUndo();
   }, { once: true });
   el.classList.add('undo', 'on');
   el.style.borderColor = '';
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('on', 'undo'), ms);
+  toastTimer = setTimeout(() => {
+    el.classList.remove('on', 'undo');
+    /* 消える動きが終わったらボタンを外し、onUndo が握っている会社データの参照を残さない */
+    toastCleanTimer = setTimeout(() => {
+      toastCleanTimer = 0;
+      if (!el.classList.contains('on')) el.textContent = '';
+    }, 340);
+  }, ms);
 }
 
 /* msg があれば赤枠で出して、しばらくしたら消す。無ければ「更新中…」を出したままにする */
@@ -69,6 +80,7 @@ export function busy(on) {
 
 export function clearNoticeTimers() {
   clearTimeout(toastTimer);
+  clearTimeout(toastCleanTimer);
   clearTimeout(staleTimer);
   clearTimeout(staleReset);
 }

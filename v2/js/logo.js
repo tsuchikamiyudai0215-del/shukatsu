@@ -54,10 +54,9 @@ const ATS = ['rikunabi', 'mynavi', 'recruit.co.jp', 'en-japan', 'doda', 'wantedl
   'herp', 'talentio', 'sonar', 'i-web', 'axol', 'e-syutsugan', 'entryweb', 'career-tasu', 'onecareer', 'offerbox',
   'unistyle', 'gyakukyujin', 'shukatsu', 'job-', 'saiyo', 'workscircle', 'goodfind', 'type.jp', 'athuman', 'jinzai',
   'recme', 'ats-', 'successfactors', 'taleo', 'workday', 'greenhouse', 'lever.co', 'smartrecruiters'];
+const ATS_RE = new RegExp(ATS.map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'i');
 function looksLikeAts(host) {
-  if (!host) return true;
-  const h = String(host).toLowerCase();
-  return ATS.some((x) => h.includes(x));
+  return !host || ATS_RE.test(String(host));
 }
 
 function pushDomain(list, host) {
@@ -118,8 +117,9 @@ export function logo(c, size, lazy) {
   return u ? imgBox(c, s, u, lazy) : mono(c, s);
 }
 
-/* 読み終わったロゴの画像を取っておく数。一覧と詳細の2か所ぶんあれば足りる */
-const POOL_PER_URL = 2;
+/* 読み終わったロゴの画像を取っておく数。2区分の一覧枠と詳細の3か所ぶんあれば足り、種類が増えすぎたら古いURLから手放す */
+const POOL_PER_URL = 3;
+const POOL_MAX_URLS = 240;
 
 /**
  * root の中を render で描き直すとき、読み終わっているロゴの画像は作り直さずに使い回す。
@@ -148,7 +148,14 @@ export function collectLogos(root) {
     if (img.parentNode && img.parentNode.classList) img.parentNode.classList.add('rdy');
     const k = img.getAttribute('src');
     let list = L.pool.get(k);
-    if (!list) { list = []; L.pool.set(k, list); }
+    if (!list) {
+      if (L.pool.size >= POOL_MAX_URLS) {
+        const oldest = L.pool.keys().next().value;
+        if (oldest !== undefined) L.pool.delete(oldest);
+      }
+      list = [];
+      L.pool.set(k, list);
+    }
     if (!list.includes(img)) {
       list.push(img);
       if (list.length > POOL_PER_URL) list.shift();

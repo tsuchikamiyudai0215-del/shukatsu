@@ -6,7 +6,7 @@
  * start() で始め、戻り値の関数で止める（テストで何度も起動し直すため）。
  */
 import { html, setHtml } from './html.js';
-import { ui, resetUi, saveUi, TERMS, swapTerms, isWide, unbindMedia } from './state.js';
+import { ui, resetUi, saveUi, TERMS, swapTerms, isWide, unbindMedia, setSetOpen } from './state.js';
 import * as store from './store.js';
 import { hasConfig, clearConfig, note, netlogRaw, abortStale } from './api.js';
 import { resetLogos, hydrate, logoLoaded, logoFailed, onLogoChange, importLegacyManual, collectLogos, markReadyLogos } from './logo.js';
@@ -15,11 +15,63 @@ import { initSheet, closeSheet, closeThen, dropSheet, isSheetOpen } from './ui/s
 import { attachLiquid } from './ui/liquid.js';
 import { renderList, tickHero, applyFilter, syncCollapsibleLane, resetListCache } from './views/list.js';
 import { renderPassport, resetPassportCache } from './views/passport.js';
-import { renderDetail, openDetail, closeDetail, sideEmpty, detailShown, detailActions, detailChanges, onDetailRerender, onToggle } from './views/detail.js';
-import { openAdd, suggest, addActions, resetAdd } from './views/add.js';
-import { openSearch, searchRun, resetSearch } from './views/search.js';
-import { renderSetup, renderConnecting, readSetup } from './views/setup.js';
 import { isEditing } from './views/fields.js';
+
+/* 詳細・追加・検索・接続設定は、最初の一覧を描く瞬間には使わない。
+   一覧を画面に出した直後に裏で読み込んでおき、起動時の通信とスクリプト解釈を軽くする */
+let detailMod = null, detailLoading = null;
+let addMod = null, addLoading = null;
+let searchMod = null, searchLoading = null;
+let setupMod = null, setupLoading = null;
+
+function loadDetail() {
+  if (detailMod) return Promise.resolve(detailMod);
+  if (!detailLoading) {
+    detailLoading = import('./views/detail.js').then((m) => {
+      detailMod = m;
+      m.onDetailRerender((changed) => renderAll(!!changed));
+      Object.assign(actions, m.detailActions);
+      return m;
+    });
+  }
+  return detailLoading;
+}
+
+function loadAdd() {
+  if (addMod) return Promise.resolve(addMod);
+  if (!addLoading) {
+    addLoading = import('./views/add.js').then((m) => {
+      addMod = m;
+      Object.assign(actions, m.addActions);
+      return m;
+    });
+  }
+  return addLoading;
+}
+
+function loadSearch() {
+  if (searchMod) return Promise.resolve(searchMod);
+  if (!searchLoading) searchLoading = import('./views/search.js').then((m) => { searchMod = m; return m; });
+  return searchLoading;
+}
+
+function loadSetup() {
+  if (setupMod) return Promise.resolve(setupMod);
+  if (!setupLoading) setupLoading = import('./views/setup.js').then((m) => { setupMod = m; return m; });
+  return setupLoading;
+}
+
+function warmViewsAfterPaint() {
+  return new Promise((resolve) => {
+    const go = () => Promise.all([loadDetail(), loadAdd(), loadSearch(), loadSetup()]).then(() => resolve(), () => resolve());
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => setTimeout(go, 0));
+    else setTimeout(go, 0);
+  });
+}
+
+function onToggle(e) {
+  if (e.target && e.target.id === 'setwrap') setSetOpen(e.target.open);
+}
 
 let cleanups = [];
 let booted = false;
@@ -31,12 +83,35 @@ let listDirty = false;
 let listMeta = Object.create(null);   // term → { next, filt, endOpen, skipOpen }
 let passDirty = false;
 let passMeta = null;
+let stashesDirty = false;
+let paneMap = null;
+let activeEl = null;
+let shellRefs = null;
+let pillCountKey = '';
+let pillCounts = [0, 0];
 let enterTimer = 0;
 let splashTimer = 0;
 let resumeTimer = 0;
 let focusTimer = 0;
+let stashTimer = 0;
+let tickTimer = 0;
 let lastFetch = 0;
 let lastHydrateRev = -1;
+
+/* 秒読みのタイマーは、一覧が表に見えている間だけ動かし、記録タブ・裏画面・スマホのシート表示中は止めて CPU の起床をなくす */
+function stopTickTimer() {
+  if (tickTimer) { clearInterval(tickTimer); tickTimer = 0; }
+}
+
+function syncTickTimer() {
+  const want = !document.hidden && ui.page === 'list' && hasConfig() && !(isSheetOpen() && !isWide());
+  if (!want) { stopTickTimer(); return; }
+  if (tickTimer) return;
+  tickTimer = setInterval(() => {
+    if (document.hidden || ui.page !== 'list' || (isSheetOpen() && !isWide())) { stopTickTimer(); return; }
+    tickHero(() => { if (!isEditing()) renderAll(); });
+  }, 1000);
+}
 
 function jstDay() {
   return Math.floor((Date.now() + 9 * 3600000) / 86400000);
@@ -47,7 +122,7 @@ function activePaneKey() {
 }
 
 function paneEl(key) {
-  return document.querySelector(`.view[data-pane="${key}"]`);
+  return (paneMap && paneMap[key]) || document.querySelector(`.view[data-pane="${key}"]`);
 }
 
 function clearPane(key) {
@@ -62,15 +137,33 @@ function clearPane(key) {
 }
 
 function clearInactivePanes() {
+  clearTimeout(stashTimer);
+  stashTimer = 0;
+  stashesDirty = false;
   const cur = activePaneKey();
+  if (paneMap) {
+    for (const k in paneMap) if (k !== cur) clearPane(k);
+    return;
+  }
   document.querySelectorAll('.view[data-pane]').forEach((el) => {
     const k = el.dataset.pane;
     if (k !== cur) clearPane(k);
   });
 }
 
-function dropStashes() {
-  clearInactivePanes();
+function dropStashes(deferClear) {
+  if (deferClear) {
+    /* ボタンを押したそのフレームからは外しつつ、シートを閉じるフレームに重ならないよう直後の空き時間で先に片付ける */
+    stashesDirty = true;
+    if (!stashTimer) {
+      stashTimer = setTimeout(() => {
+        stashTimer = 0;
+        if (stashesDirty) clearInactivePanes();
+      }, 0);
+    }
+  } else {
+    clearInactivePanes();
+  }
   listDirty = true;
   listMeta = Object.create(null);
   passDirty = true;
@@ -94,69 +187,98 @@ function hideSplash() {
 }
 
 function ensureShell() {
+  if (activeEl && activeEl.isConnected) return;
   if (document.getElementById('view')) return;
   const cur = activePaneKey();
   const keys = ['list:インターン', 'list:本選考', 'pass'];
   setHtml(document.getElementById('app'), html`<div id="segHost"><div class="seg" id="seg"><span class="pill"></span>${TERMS.map((t, i) => html`<button id="sg${i}" data-act="term" data-v="${i}"><span>${t}</span><span class="sgn"></span></button>`)}</div></div>${keys.map((k) => html`<div class="view${k === cur ? '' : ' view-stash'}" data-pane="${k}"${k === cur ? html` id="view"` : html` aria-hidden="true"`}></div>`)}`);
-  document.querySelectorAll('.view.view-stash').forEach((el) => { el.inert = true; });
+  paneMap = Object.create(null);
+  activeEl = null;
+  document.querySelectorAll('.view[data-pane]').forEach((el) => {
+    paneMap[el.dataset.pane] = el;
+    if (el.classList.contains('view-stash')) el.inert = true;
+    else activeEl = el;
+  });
   const dock = document.getElementById('tabbar');
   if (dock) dock.style.display = '';
-  cleanups.push(attachLiquid(document.getElementById('seg'), ['sg0', 'sg1'], (i) => setTerm(i), (i) => ui.term === TERMS[i]));
+  const seg = document.getElementById('seg');
+  const sg0 = document.getElementById('sg0'), sg1 = document.getElementById('sg1');
+  shellRefs = {
+    dock,
+    tbList: document.getElementById('tb-list'),
+    tbPass: document.getElementById('tb-pass'),
+    seg,
+    sgBtns: [sg0, sg1],
+    sgLabels: [sg0 && sg0.querySelector('span'), sg1 && sg1.querySelector('span')],
+    sgCounts: [sg0 && sg0.querySelector('.sgn'), sg1 && sg1.querySelector('.sgn')]
+  };
+  cleanups.push(attachLiquid(seg, ['sg0', 'sg1'], (i) => setTerm(i), (i) => ui.term === TERMS[i]));
   cleanups.push(attachLiquid(dock, ['tb-list', 'tb-pass'], (i) => setPage(i === 0 ? 'list' : 'pass'), (i) => (i === 0) === (ui.page === 'list')));
 }
 
-/* 表示するタブ・区分の枠へ id="view" と id="heroCd" を移し、裏側の枠は DOM に残したまま隠す */
+/* 表示するタブ・区分の枠へ id="view" と id="heroCd" を移し、裏側の枠は DOM に残したまま隠す。
+   すでに出ている枠と隠す枠の2つだけを触り、関係ない3つ目の裏枠は走査しない */
 function activatePane(key) {
-  let show = null;
-  document.querySelectorAll('.view[data-pane]').forEach((el) => {
-    const hero = el.querySelector('.cd[data-hero]');
-    if (el.dataset.pane === key) {
-      show = el;
-      el.classList.remove('view-stash');
-      el.removeAttribute('aria-hidden');
-      el.inert = false;
-      if (el.id !== 'view') el.id = 'view';
-      if (hero && hero.id !== 'heroCd') hero.id = 'heroCd';
-    } else {
-      el.classList.remove('enter');
-      if (el.id === 'view') el.removeAttribute('id');
-      if (hero && hero.id === 'heroCd') hero.removeAttribute('id');
-      el.classList.add('view-stash');
-      el.setAttribute('aria-hidden', 'true');
-      el.inert = true;
-    }
-  });
-  return show;
+  const target = paneEl(key);
+  if (!target) return null;
+  if (activeEl && activeEl !== target && activeEl.isConnected) {
+    const prevHero = activeEl.querySelector('#heroCd, .cd[data-hero]');
+    activeEl.classList.remove('enter');
+    if (activeEl.id === 'view') activeEl.removeAttribute('id');
+    if (prevHero && prevHero.id === 'heroCd') prevHero.removeAttribute('id');
+    activeEl.classList.add('view-stash');
+    activeEl.setAttribute('aria-hidden', 'true');
+    activeEl.inert = true;
+  }
+  activeEl = target;
+  if (target.classList.contains('view-stash')) {
+    target.classList.remove('view-stash');
+    target.removeAttribute('aria-hidden');
+    target.inert = false;
+  }
+  if (target.id !== 'view') target.id = 'view';
+  const hero = target.querySelector('.cd[data-hero]');
+  if (hero && hero.id !== 'heroCd') hero.id = 'heroCd';
+  return target;
 }
 
 function syncPills(companies) {
-  const dock = document.getElementById('tabbar');
+  const R = shellRefs;
+  const dock = (R && R.dock && R.dock.isConnected) ? R.dock : document.getElementById('tabbar');
   if (dock) {
-    dock.classList.toggle('p1', ui.page !== 'list');
-    const a = document.getElementById('tb-list'), b = document.getElementById('tb-pass');
-    if (a) a.classList.toggle('on', ui.page === 'list');
-    if (b) b.classList.toggle('on', ui.page === 'pass');
+    const isList = ui.page === 'list';
+    dock.classList.toggle('p1', !isList);
+    const a = (R && R.tbList && R.tbList.isConnected) ? R.tbList : document.getElementById('tb-list');
+    const b = (R && R.tbPass && R.tbPass.isConnected) ? R.tbPass : document.getElementById('tb-pass');
+    if (a) a.classList.toggle('on', isList);
+    if (b) b.classList.toggle('on', !isList);
   }
-  const seg = document.getElementById('seg');
+  const seg = (R && R.seg && R.seg.isConnected) ? R.seg : document.getElementById('seg');
   if (!seg) return;
-  const all = companies || store.companies();
-  const counts = [0, 0];
-  for (let i = 0; i < all.length; i++) {
-    const tm = Domain.termOf(all[i].term);
-    if (tm === TERMS[0]) counts[0]++;
-    else if (tm === TERMS[1]) counts[1]++;
+  const cKey = store.rev() + '|' + TERMS[0];
+  if (cKey !== pillCountKey) {
+    const all = companies || store.companies();
+    let c0 = 0, c1 = 0;
+    for (let i = 0; i < all.length; i++) {
+      const tm = Domain.termOf(all[i].term);
+      if (tm === TERMS[0]) c0++;
+      else if (tm === TERMS[1]) c1++;
+    }
+    pillCountKey = cKey;
+    pillCounts = [c0, c1];
   }
-  TERMS.forEach((t, i) => {
-    const b = document.getElementById('sg' + i);
-    if (!b) return;
+  for (let i = 0; i < TERMS.length; i++) {
+    const t = TERMS[i];
+    const b = (R && R.sgBtns[i] && R.sgBtns[i].isConnected) ? R.sgBtns[i] : document.getElementById('sg' + i);
+    if (!b) continue;
     b.classList.toggle('on', ui.term === t);
     /* 並びを入れ替えたときも、ボタンを作り直さずに名前だけ差し替える（同じ値なら触らない） */
-    const sp = b.querySelector('span');
+    const sp = (R && R.sgLabels[i] && R.sgLabels[i].isConnected) ? R.sgLabels[i] : b.querySelector('span');
     if (sp && sp.textContent !== t) sp.textContent = t;
-    const sn = b.querySelector('.sgn');
-    const cStr = String(counts[i]);
+    const sn = (R && R.sgCounts[i] && R.sgCounts[i].isConnected) ? R.sgCounts[i] : b.querySelector('.sgn');
+    const cStr = String(pillCounts[i]);
     if (sn && sn.textContent !== cStr) sn.textContent = cStr;
-  });
+  }
   seg.classList.toggle('i1', ui.term === TERMS[1]);
 }
 
@@ -172,27 +294,52 @@ function enter() {
 }
 
 /* 画面全体を描き直す。入力中は詳細だけ描き直しを待たせ、入力が終わってから描く */
+function showSideEmpty() {
+  if (detailMod) detailMod.sideEmpty();
+  else loadDetail().then((m) => { if (!ui.openId && isWide()) m.sideEmpty(); });
+}
+
+function resetShellRefs() {
+  paneMap = null;
+  activeEl = null;
+  shellRefs = null;
+}
+
 function renderAll(pageChanged) {
-  if (!hasConfig()) { renderSetup(); return; }
+  if (!hasConfig()) { stopTickTimer(); resetShellRefs(); loadSetup().then((m) => m.renderSetup()); return; }
+  const curView = (activeEl && activeEl.isConnected) ? activeEl : document.getElementById('view');
+  /* スマホで詳細などを開いている間は、後ろの見えない一覧・裏枠・全社集計をその場で動かさない。
+     保存のたびに全社分を計算して裏枠の DOM を壊すと手前の操作が引っかかるため、閉じたときに1回だけ追いつく */
+  const hidden = !pageChanged && !isWide() && isSheetOpen() && curView;
+  if (hidden) {
+    clearTimeout(enterTimer);
+    curView.classList.remove('enter');
+    dropStashes(true);
+    if (ui.openId) {
+      if (!store.company(ui.openId)) { ui.openId = null; closeSheet(); }
+      else if (detailMod && detailMod.detailShown()) {
+        if (isEditing() && editingInDetail()) detailDirty = true;
+        else detailMod.renderDetail();
+      }
+    }
+    return;
+  }
   const all = store.companies();
   /* 自動のロゴ探しより先に、旧版で手で入れたロゴを写しておく（写すのは最初の1回だけ） */
   importLegacyManual(all);
   ensureShell();
+  if (stashesDirty) clearInactivePanes();
   syncPills(all);
   /* 切り替えの直後（0.6秒ほど）に保存などで描き直すと、入場の動きがもう一度流れる。切り替え以外では先に外す */
   if (!pageChanged) { clearTimeout(enterTimer); const v = document.getElementById('view'); if (v) v.classList.remove('enter'); }
-  /* スマホで詳細などを開いている間は、後ろの見えない一覧を描き直さない。保存のたびに60社分を描き直すと、手前の操作が引っかかる。
-     見送ったことを覚えておき、閉じたときに1回だけ描き直す（closedSheet） */
-  const curView = document.getElementById('view');
-  const hidden = !pageChanged && !isWide() && isSheetOpen() && curView;
-  if (hidden) dropStashes();
-  else if (ui.page === 'pass') {
-    if (pageChanged && curView && curView.dataset.pane && curView.dataset.pane.startsWith('list:') && !listDirty && curView.querySelector('.lanes')) {
-      markReadyLogos(curView);
-      const lanes = curView.querySelector('.lanes');
+  const viewNow = (activeEl && activeEl.isConnected) ? activeEl : document.getElementById('view');
+  if (ui.page === 'pass') {
+    if (pageChanged && viewNow && viewNow.dataset.pane && viewNow.dataset.pane.startsWith('list:') && !listDirty && viewNow.querySelector('.lanes')) {
+      markReadyLogos(viewNow);
+      const lanes = viewNow.querySelector('.lanes');
       if (lanes) lanes.classList.remove('filt-in', 'filt-in-b');
-      listMeta[curView.dataset.pane.slice(5)] = {
-        next: curView.dataset.next || '', filt: ui.filt, endOpen: ui.endOpen, skipOpen: ui.skipOpen
+      listMeta[viewNow.dataset.pane.slice(5)] = {
+        next: viewNow.dataset.next || '', filt: ui.filt, endOpen: ui.endOpen, skipOpen: ui.skipOpen
       };
     } else if (!pageChanged) {
       clearInactivePanes();
@@ -210,16 +357,16 @@ function renderAll(pageChanged) {
       renderPassport();
     }
   } else {
-    if (pageChanged && curView && curView.dataset.pane) {
-      const from = curView.dataset.pane;
-      if (from === 'pass' && !passDirty && curView.querySelector('.pwrap')) {
+    if (pageChanged && viewNow && viewNow.dataset.pane) {
+      const from = viewNow.dataset.pane;
+      if (from === 'pass' && !passDirty && viewNow.querySelector('.pwrap')) {
         passMeta = { term: ui.term, day: jstDay(), logSig: netlogRaw() };
-      } else if (from.startsWith('list:') && from !== 'list:' + ui.term && !listDirty && curView.querySelector('.lanes')) {
-        markReadyLogos(curView);
-        const lanes = curView.querySelector('.lanes');
+      } else if (from.startsWith('list:') && from !== 'list:' + ui.term && !listDirty && viewNow.querySelector('.lanes')) {
+        markReadyLogos(viewNow);
+        const lanes = viewNow.querySelector('.lanes');
         if (lanes) lanes.classList.remove('filt-in', 'filt-in-b');
         listMeta[from.slice(5)] = {
-          next: curView.dataset.next || '', filt: ui.filt, endOpen: ui.endOpen, skipOpen: ui.skipOpen
+          next: viewNow.dataset.next || '', filt: ui.filt, endOpen: ui.endOpen, skipOpen: ui.skipOpen
         };
       }
     } else if (!pageChanged) {
@@ -245,15 +392,18 @@ function renderAll(pageChanged) {
   }
   if (pageChanged) enter();
   if (ui.openId) {
-    if (!store.company(ui.openId)) { ui.openId = null; if (isWide()) sideEmpty(); else if (isSheetOpen()) closeSheet(); }
-    else if (detailShown() || isWide()) {
-      if (isEditing() && editingInDetail()) detailDirty = true; else renderDetail();
+    if (!store.company(ui.openId)) { ui.openId = null; if (isWide()) showSideEmpty(); else if (isSheetOpen()) closeSheet(); }
+    else if ((detailMod && detailMod.detailShown()) || isWide()) {
+      if (isEditing() && editingInDetail()) detailDirty = true;
+      else if (detailMod) detailMod.renderDetail();
+      else loadDetail().then((m) => { if (ui.openId) m.renderDetail(); });
     }
-  } else if (isWide()) sideEmpty();
+  } else if (isWide()) showSideEmpty();
   if (lastHydrateRev !== store.rev()) {
     lastHydrateRev = store.rev();
     hydrate(all);
   }
+  syncTickTimer();
 }
 
 function editingInDetail() {
@@ -265,20 +415,22 @@ function editingInDetail() {
 
 function setTerm(i) {
   if (ui.term === TERMS[i]) return;
+  /* DOM を書き換えたあとに scrollTo を呼ぶと、その場で強制レイアウトが起きて2回計算になるため先に済ませる */
+  if (window.scrollY) window.scrollTo(0, 0);
   ui.term = TERMS[i];
   /* 記録タブは区分ごとに集計が違うので捨て、一覧の枠は2区分ぶんを保って切り替える */
   clearPane('pass');
   passDirty = true;
   passMeta = null;
   saveUi();
-  window.scrollTo(0, 0);
   renderAll(true);
 }
 
 function setPage(p) {
+  if (ui.page === p) return;
+  if (window.scrollY) window.scrollTo(0, 0);
   ui.page = p;
   saveUi();
-  window.scrollTo(0, 0);
   renderAll(true);
 }
 
@@ -312,7 +464,7 @@ async function refreshOnce(quiet) {
     return true;
   } catch (e) {
     /* 鍵が違うと言われても、一覧が出ているなら消さない。接続設定へ移るのは、出すものが何も無いときだけ */
-    if (e.unauthorized && !store.companies().length) { renderSetup(e.message); return false; }
+    if (e.unauthorized && !store.companies().length) { (await loadSetup()).renderSetup(e.message); return false; }
     /* アプリに戻ったときの裏の取り直しは、一覧が出ていれば黙って次の機会に回す。
        スマホは戻った直後につながっていないことが多く、そのたびに赤い知らせを出すとうるさい */
     if (quiet &&!e.unauthorized && store.companies().length) { lastFetch = 0; return false; }
@@ -327,7 +479,13 @@ function showLoadError(e) {
 }
 
 async function boot() {
-  if (!hasConfig()) { note('起動', '接続設定なし'); hideSplash(); renderSetup(); return; }
+  if (!hasConfig()) {
+    note('起動', '接続設定なし');
+    const m = await loadSetup();
+    hideSplash();
+    m.renderSetup();
+    return;
+  }
   /* 端末に残っている分を先に出し、裏で最新を取る */
   const cached = store.loadCache();
   note('起動', cached ? '控え ' + store.companies().length + '社' : '控えなし');
@@ -336,7 +494,7 @@ async function boot() {
     const syncing = refresh(false);
     hideSplash();
     renderAll(true);
-    await syncing;
+    await Promise.all([syncing, warmViewsAfterPaint()]);
     return;
   }
   /* 控えが無いと、返事が来るまで読み込みの画面のまま。遅いときは、待っていることと「再読み込み」を出す */
@@ -349,8 +507,9 @@ async function boot() {
     lastFetch = Date.now();
     hideSplash();
     renderAll(true);
+    await warmViewsAfterPaint();
   } catch (e) {
-    if (e.unauthorized) { hideSplash(); renderSetup(e.message); return; }
+    if (e.unauthorized) { const m = await loadSetup(); hideSplash(); m.renderSetup(e.message); return; }
     showLoadError(e);
   } finally {
     clearTimeout(slow);
@@ -362,9 +521,9 @@ let SLOW_MS = 6000;
 /* テストで縮めるため */
 export function setSlowWait(ms) { SLOW_MS = ms; }
 
-async function connect() {
-  const { err, changed } = readSetup();
-  if (err) { renderSetup(err, true); return; }
+async function connectWith(m) {
+  const { err, changed } = m.readSetup();
+  if (err) { m.renderSetup(err, true); return; }
   if (changed) {
     /* 別のシートにつなぎ直した。前のシートの会社は id が違うので、手元から捨てる */
     store.clearData();
@@ -372,28 +531,34 @@ async function connect() {
     ui.openId = null;
     dropStashes();
   }
-  renderConnecting();
+  m.renderConnecting();
   try {
     await store.refresh();
     lastFetch = Date.now();
+    resetShellRefs();
     setHtml(document.getElementById('app'), html``);
     renderAll(true);
+    await warmViewsAfterPaint();
   } catch (e) {
-    renderSetup(e.message || '接続できませんでした。');
+    m.renderSetup(e.message || '接続できませんでした。');
   }
+}
+
+function connect() {
+  return setupMod ? connectWith(setupMod) : loadSetup().then(connectWith);
 }
 
 // ============================================================
 // 操作
 // ============================================================
 
-const actions = Object.assign({
-  open: (el) => openDetail(el.dataset.id),
+const actions = {
+  open: (el) => detailMod ? detailMod.openDetail(el.dataset.id) : loadDetail().then((m) => m.openDetail(el.dataset.id)),
   term: (el) => setTerm(+el.dataset.v),
   'swap-terms': () => { swapTerms(); dropStashes(); renderAll(); toast(TERMS[0] + 'を先に並べました。', true); },
   page: (el) => setPage(el.dataset.v),
-  search: () => openSearch(),
-  add: () => { if (!isWide()) ui.openId = null; openAdd(); },
+  search: () => searchMod ? searchMod.openSearch() : loadSearch().then((m) => m.openSearch()),
+  add: () => { if (!isWide()) ui.openId = null; return addMod ? addMod.openAdd() : loadAdd().then((m) => m.openAdd()); },
   filt: (el) => {
     const k = el.dataset.v;
     const prev = ui.filt;
@@ -424,25 +589,27 @@ const actions = Object.assign({
       ui.openId = id;
       ui.tab = 'info';
       renderAll(true);
-      renderDetail();
+      if (detailMod) detailMod.renderDetail();
+      else loadDetail().then((m) => m.renderDetail());
     });
   },
   setup: () => connect(),
-  'setup-open': () => { ui.openId = null; dropStashes(); dropSheet(); renderSetup('', true); },
+  'setup-open': () => {
+    const open = (m) => { ui.openId = null; dropStashes(); dropSheet(); resetShellRefs(); m.renderSetup('', true); };
+    return setupMod ? open(setupMod) : loadSetup().then(open);
+  },
   'setup-cancel': () => {
+    resetShellRefs();
     setHtml(document.getElementById('app'), html``);
     renderAll(true);
   },
   reload: () => window.location.reload(),
   'reset-cfg': () => {
     if (!window.confirm('接続設定を消して、やり直しますか。')) return;
-    clearConfig();
-    store.clearData();
-    ui.openId = null;
-    dropStashes();
-    renderSetup();
+    const reset = (m) => { clearConfig(); store.clearData(); ui.openId = null; dropStashes(); resetShellRefs(); m.renderSetup(); };
+    return setupMod ? reset(setupMod) : loadSetup().then(reset);
   }
-}, detailActions, addActions);
+};
 
 function onClick(e) {
   const el = e.target.closest ? e.target.closest('[data-act]') : null;
@@ -461,20 +628,38 @@ function onClick(e) {
 
 function onInput(e) {
   const k = e.target.dataset && e.target.dataset.input;
-  if (k === 'suggest') suggest(e.target.value);
-  if (k === 'search') searchRun(e.target.value);
+  if (k === 'suggest') {
+    const v = e.target.value;
+    if (addMod) addMod.suggest(v); else loadAdd().then((m) => m.suggest(v));
+  }
+  if (k === 'search') {
+    const v = e.target.value;
+    if (searchMod) searchMod.searchRun(v); else loadSearch().then((m) => m.searchRun(v));
+  }
 }
 
 function onChange(e) {
   const k = e.target.dataset && e.target.dataset.change;
-  if (k && Object.prototype.hasOwnProperty.call(detailChanges, k)) detailChanges[k](e.target);
+  if (!k) return;
+  if (detailMod && Object.prototype.hasOwnProperty.call(detailMod.detailChanges, k)) {
+    detailMod.detailChanges[k](e.target);
+  } else {
+    const t = e.target;
+    loadDetail().then((m) => {
+      if (Object.prototype.hasOwnProperty.call(m.detailChanges, k)) m.detailChanges[k](t);
+    });
+  }
 }
 
 function onKey(e) {
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openSearch(); return; }
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    if (searchMod) searchMod.openSearch(); else loadSearch().then((m) => m.openSearch());
+    return;
+  }
   if (e.key === 'Escape') {
     if (isSheetOpen()) closeSheet();
-    else if (isWide() && ui.openId) closeDetail();
+    else if (isWide() && ui.openId && detailMod) detailMod.closeDetail();
     return;
   }
   const k = e.target.dataset && e.target.dataset.enter;
@@ -500,7 +685,7 @@ function onStoreError(e) {
 // ============================================================
 
 function pullToRefresh() {
-  let y0 = 0, x0 = 0, pulling = false, dist = 0, locked = false, shown = false, lastScroll = 0, raf = 0, resetTimer = 0;
+  let y0 = 0, x0 = 0, pulling = false, watching = false, dist = 0, locked = false, shown = false, lastScroll = 0, raf = 0, resetTimer = 0;
   let ptrEl = null, ringEl = null;
   const el = () => {
     if (!ptrEl || !ptrEl.isConnected) {
@@ -532,29 +717,35 @@ function pullToRefresh() {
     clearTimeout(resetTimer);
     resetTimer = setTimeout(() => { p.style.transition = ''; }, 520);
   };
-  listen(window, 'scroll', () => { lastScroll = Date.now(); }, { passive: true });
-  listen(document, 'touchstart', (e) => {
-    pulling = false; locked = false;
-    if (e.touches.length !== 1 || isSheetOpen() || Date.now() - lastScroll < 350 || window.scrollY > 0) return;
-    if (e.target.closest && e.target.closest('.chiprow,.tabbar,.seg,.tab-pane,#side')) return;
-    y0 = e.touches[0].clientY; x0 = e.touches[0].clientX;
-    pulling = true; dist = 0;
-  }, { passive: true });
-  listen(document, 'touchmove', (e) => {
-    if (!pulling) return;
-    if (e.touches.length !== 1) { pulling = false; reset(); return; }
+  /* 普段のスクロール中に毎フレーム touchmove の処理が走らないよう、一番上から引き始めた間だけ見張りを付ける */
+  const unwatchTouch = () => {
+    if (!watching) return;
+    watching = false;
+    document.removeEventListener('touchmove', onMove);
+    document.removeEventListener('touchend', onEnd);
+    document.removeEventListener('touchcancel', onCancel);
+  };
+  const onMove = (e) => {
+    if (!pulling) { unwatchTouch(); return; }
+    if (e.touches.length !== 1) { pulling = false; unwatchTouch(); reset(); return; }
     const dy = e.touches[0].clientY - y0, dx = e.touches[0].clientX - x0;
     if (!locked) {
-      if (Math.abs(dx) > Math.abs(dy)) { pulling = false; return; }
+      if (Math.abs(dx) > Math.abs(dy)) { pulling = false; unwatchTouch(); return; }
       if (Math.abs(dy) < 8) return;
-      if (dy <= 0 || window.scrollY > 0) { pulling = false; return; }
+      if (dy <= 0 || window.scrollY > 0) { pulling = false; unwatchTouch(); return; }
       locked = true;
     }
     dist = dy;
-    if (dist <= 0 || window.scrollY > 0) { pulling = false; reset(); return; }
+    if (dist <= 0 || window.scrollY > 0) { pulling = false; unwatchTouch(); reset(); return; }
     if (!raf) raf = requestAnimationFrame(draw);
-  }, { passive: true });
-  listen(document, 'touchend', async () => {
+  };
+  const onCancel = () => {
+    pulling = false;
+    unwatchTouch();
+    reset();
+  };
+  const onEnd = async () => {
+    unwatchTouch();
     if (!pulling) return;
     pulling = false;
     if (raf) { cancelAnimationFrame(raf); raf = 0; }
@@ -564,8 +755,22 @@ function pullToRefresh() {
     if (p) { shown = true; p.classList.add('spin'); p.style.opacity = '1'; p.style.transform = 'translate3d(-50%,40px,0) scale(1)'; }
     if (await refresh(true)) toast('最新に更新しました。', true);
     reset();
+  };
+  listen(window, 'scroll', () => { lastScroll = Date.now(); }, { passive: true });
+  listen(document, 'touchstart', (e) => {
+    pulling = false; locked = false;
+    if (e.touches.length !== 1 || isSheetOpen() || Date.now() - lastScroll < 350 || window.scrollY > 0) { unwatchTouch(); return; }
+    if (e.target.closest && e.target.closest('.chiprow,.tabbar,.seg,.tab-pane,#side')) { unwatchTouch(); return; }
+    y0 = e.touches[0].clientY; x0 = e.touches[0].clientX;
+    pulling = true; dist = 0;
+    if (!watching) {
+      watching = true;
+      document.addEventListener('touchmove', onMove, { passive: true });
+      document.addEventListener('touchend', onEnd, { passive: true });
+      document.addEventListener('touchcancel', onCancel, { passive: true });
+    }
   }, { passive: true });
-  cleanups.push(() => { if (raf) cancelAnimationFrame(raf); clearTimeout(resetTimer); });
+  cleanups.push(() => { unwatchTouch(); if (raf) cancelAnimationFrame(raf); clearTimeout(resetTimer); });
 }
 
 /*
@@ -603,10 +808,12 @@ function keyboardWatch() {
 /* シートを閉じたあと。開いている間に一覧が変わっていなければ作り直さない（見るだけ・ID のコピーだけで閉じたとき、
    60社分を作り直すと戻った直後のスクロールが止まる）。止めていた秒読みと、その間に過ぎた締切の組み直しだけ追いつく */
 function closedSheet() {
+  if (document.body) document.body.classList.remove('route-dragging');
   if (!isWide()) ui.openId = null;
   if (listDirty || !document.getElementById('view')) { listDirty = false; renderAll(); return; }
   syncPills();
   if (ui.page === 'list') tickHero(() => { if (!isEditing()) renderAll(); });
+  syncTickTimer();
 }
 
 export function start() {
@@ -617,6 +824,10 @@ export function start() {
   listMeta = Object.create(null);
   passDirty = false;
   passMeta = null;
+  stashesDirty = false;
+  resetShellRefs();
+  pillCountKey = '';
+  pillCounts = [0, 0];
   lastHydrateRev = -1;
   resetListCache();
   resetPassportCache();
@@ -624,13 +835,15 @@ export function start() {
   clearTimeout(splashTimer);
   clearTimeout(resumeTimer);
   clearTimeout(focusTimer);
-  enterTimer = splashTimer = resumeTimer = focusTimer = 0;
+  clearTimeout(stashTimer);
+  stopTickTimer();
+  enterTimer = splashTimer = resumeTimer = focusTimer = stashTimer = 0;
   refreshing = null;
   resetUi();
   store.resetStore();
   resetLogos();
-  resetAdd();
-  resetSearch();
+  if (addMod) addMod.resetAdd();
+  if (searchMod) searchMod.resetSearch();
   /* iPhone（Chrome も中身は WebKit）だけ、見た目の軽くし方を変える。iPad は Mac のふりをするので、指で触れる数で見分ける */
   const nav = window.navigator;
   const ios = /iPhone|iPad|iPod/.test(nav.userAgent) || (nav.platform === 'MacIntel' && nav.maxTouchPoints > 1);
@@ -640,8 +853,7 @@ export function start() {
   store.onChange(() => { if (hasConfig() && document.getElementById('view')) renderAll(); });
   store.onError(onStoreError);
   onLogoChange(() => renderAll());
-  /* 入場の動きを見せるのは、区分が切り替わるとき（本選考への引き継ぎ）だけ */
-  onDetailRerender((changed) => renderAll(!!changed));
+  if (detailMod) detailMod.onDetailRerender((changed) => renderAll(!!changed));
   cleanups.push(initSheet(closedSheet));
 
   listen(document, 'click', onClick);
@@ -657,17 +869,19 @@ export function start() {
     clearTimeout(focusTimer);
     focusTimer = setTimeout(() => {
       focusTimer = 0;
-      if (detailDirty && !isEditing()) { detailDirty = false; if (ui.openId) renderDetail(true); }
+      if (detailDirty && !isEditing()) { detailDirty = false; if (ui.openId && detailMod) detailMod.renderDetail(true); }
     }, 0);
   });
   /* 画面を離れるときは、待たせている保存を送り切る */
   listen(document, 'visibilitychange', () => {
     if (document.hidden) {
+      stopTickTimer();
       clearTimeout(resumeTimer);
       resumeTimer = 0;
       store.flush(true);
       return;
     }
+    syncTickTimer();
     /* 裏にいる間に止まっていた通信は、時計も止まっていて打ち切られていない。ここで打ち切ってやり直させる */
     abortStale();
     if (!isEditing() && hasConfig() && document.getElementById('view')) {
@@ -699,32 +913,29 @@ export function start() {
   });
   pullToRefresh();
   keyboardWatch();
-
-  /* スマホで詳細などを開いている間と、画面が裏に回っている間は、見えない一覧を数え直さない。
-     戻れば次の1秒で追いつき、その間に過ぎた締切もそこで組み直す */
-  const timer = setInterval(() => {
-    if (document.hidden || ui.page !== 'list' || (isSheetOpen() && !isWide())) return;
-    tickHero(() => { if (!isEditing()) renderAll(); });
-  }, 1000);
-  cleanups.push(() => clearInterval(timer));
+  syncTickTimer();
 
   const ready = boot();
   return {
     ready,
     stop() {
+      if (document.body) document.body.classList.remove('route-dragging');
       clearTimeout(enterTimer);
       clearTimeout(splashTimer);
       clearTimeout(resumeTimer);
       clearTimeout(focusTimer);
-      enterTimer = splashTimer = resumeTimer = focusTimer = 0;
+      clearTimeout(stashTimer);
+      stopTickTimer();
+      enterTimer = splashTimer = resumeTimer = focusTimer = stashTimer = 0;
       unbindMedia();
       cleanups.forEach((fn) => { try { fn(); } catch (e) { /* 何もしない */ } });
       cleanups = [];
+      resetShellRefs();
       resetListCache();
       resetPassportCache();
       store.resetStore();
-      resetAdd();
-      resetSearch();
+      if (addMod) addMod.resetAdd();
+      if (searchMod) searchMod.resetSearch();
       clearNoticeTimers();
     }
   };

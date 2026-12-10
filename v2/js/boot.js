@@ -3,19 +3,27 @@
  */
 import { start } from './main.js';
 
-start();
+const app = start();
 /* ページに直接書いた「始まらなかったとき」の見張りに、始まったことを知らせる */
 window.__started = true;
 
 if ('serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').then(() => {
-      /* 初回表示と GAS からの最新取得を邪魔しないよう、少し落ち着いてから SW の保存版を裏で最新にする */
-      if (navigator.serviceWorker.controller) {
-        setTimeout(() => {
-          if (navigator.serviceWorker.controller) navigator.serviceWorker.controller.postMessage('revalidate');
-        }, 3000);
-      }
-    }).catch(() => {});
+  const loaded = document.readyState === 'complete'
+    ? Promise.resolve()
+    : new Promise((r) => window.addEventListener('load', r, { once: true }));
+  /* 初回の一覧フレームが画面に描かれ、GAS からの取得も終わってから登録する。
+     最初の描画より前に始めると、アイコン等の保存通信が一覧の表示と回線を取り合うため */
+  Promise.all([app.ready.catch(() => {}), loaded]).then(() => {
+    const reg = () => {
+      navigator.serviceWorker.register('./sw.js').then(() => {
+        if (navigator.serviceWorker.controller) {
+          setTimeout(() => {
+            if (navigator.serviceWorker.controller) navigator.serviceWorker.controller.postMessage('revalidate');
+          }, 3000);
+        }
+      }).catch(() => {});
+    };
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => setTimeout(reg, 60));
+    else setTimeout(reg, 60);
   });
 }

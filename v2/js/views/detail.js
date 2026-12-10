@@ -21,11 +21,45 @@ const LABEL = { todo: '対応中', waiting: '結果待ち', offer: '内定', joi
 const INDUSTRY_HINTS = ['IT・SIer', 'メーカー', 'インフラ', '通信', '航空・運輸', '金融', '商社', '不動産・建設', 'コンサル',
   '人材・広告', '小売・サービス', '医薬・化学', '公共・その他'];
 let industryChoicesCache = null;
+const industryOptsCache = Object.create(null);
 function industryChoices() {
   if (!industryChoicesCache) {
     industryChoicesCache = Domain.INDUSTRY_NAMES.concat(INDUSTRY_HINTS).filter((x, i, a) => a.indexOf(x) === i);
   }
   return industryChoicesCache;
+}
+function industryOptionsHtml(cur) {
+  const names = industryChoices();
+  const custom = !!cur && !names.includes(cur);
+  const key = custom ? '__c:' + cur : cur;
+  if (!industryOptsCache[key]) {
+    industryOptsCache[key] = html`<option value=""${cur ? '' : html` selected`}>未設定</option>${names.map((x) => html`<option value="${x}"${x === cur ? html` selected` : ''}>${x}</option>`)}${custom && html`<option value="${cur}" selected>${cur}</option>`}<option value="${IND_OWN}">自分で入力…</option>`;
+  }
+  return industryOptsCache[key];
+}
+
+let evKindKey = '';
+let evKindOpts = null;
+function eventKindOptionsHtml() {
+  const list = eventKindPalette();
+  const key = list.join('\n');
+  if (key !== evKindKey || !evKindOpts) {
+    evKindKey = key;
+    evKindOpts = html`${list.map((k) => html`<option>${k}</option>`)}<option value="${KIND_OWN}">自分で入力…</option>`;
+  }
+  return evKindOpts;
+}
+
+let stagePalKey = '';
+let stagePalOpts = null;
+function stageOptionsHtml() {
+  const list = stagePalette();
+  const key = list.join('\n');
+  if (key !== stagePalKey || !stagePalOpts) {
+    stagePalKey = key;
+    stagePalOpts = html`${list.map((p) => html`<option>${p}</option>`)}`;
+  }
+  return stagePalOpts;
 }
 
 let rerenderAll = () => {};
@@ -130,8 +164,8 @@ function historyHtml(c) {
 }
 
 /* 面接などの締切は、予定タブの予定とつながる（Domain.syncLinked）。どうなるかを締切の下に一言で書く */
-function dueLinkNote(c) {
-  const ev = Domain.linkedEvent(c, store.eventsOf(c.id));
+function dueLinkNote(c, evs) {
+  const ev = Domain.linkedEvent(c, evs);
   if (ev) return html`<div class="sub" style="margin-top:6px">予定タブの「${ev.kind}」とつながっています。片方を直すと、もう片方も変わります。</div>`;
   if (Domain.scheduleKind(Domain.position(c))) return html`<div class="sub" style="margin-top:6px">締切を入れると、予定タブにも同じ日時の予定を作ります。</div>`;
   return '';
@@ -149,16 +183,14 @@ function dayFields(ev) {
   return html`<div class="ig-body"><div class="ilab">${lab[0]}</div>${dtField('dayAt', ev.startAt, '10:00', ev.allDay)}<div class="ilab" style="margin-top:14px">${lab[1]}</div>${dtField('dayEnd', ev.endAt, '17:00', ev.allDay)}</div><div class="ig-row ibtns"><button data-act="set-day" data-v="${ev.id}">実施日を保存</button></div>`;
 }
 
-function infoTab(c, now) {
-  const nowDate = new Date(now);
-  const st = Domain.viewStatus(c, nowDate);
+function infoTopHtml(c, now, nowDate, st, evs) {
   const parts = [];
 
   if (st === 'todo') {
     const r = c.dueAt ? rem(c.dueAt, now) : null;
     parts.push(section('due', 'var(--blue)', '締切まで', html`<div class="ig-body">${r
       ? html`<div class="cd" style="margin-top:0;color:${r.ms < 172800000 ? 'var(--hot)' : 'var(--text)'}"><b style="font-size:50px">${r.d}</b><s>d</s><b style="font-size:50px">${('0' + r.h).slice(-2)}</b><s>h</s><b style="font-size:50px">${('0' + r.m).slice(-2)}</b><s>m</s></div><div class="sub">${fdate(c.dueAt)}${c.dueHasTime ? ' ' + ftime(c.dueAt) : ' 時刻未設定'}</div>`
-      : html`<div style="font-size:15px;color:var(--muted)">締切が未設定です。</div>`}${dueLinkNote(c)}</div><div class="ig-body">${dtField('coDue', c.dueAt, '23:59')}</div><div class="ig-row ibtns"><button data-act="set-due">締切を保存</button>${c.dueAt && html`<button data-act="clear-due">未定にする</button>`}</div>`));
+      : html`<div style="font-size:15px;color:var(--muted)">締切が未設定です。</div>`}${dueLinkNote(c, evs)}</div><div class="ig-body">${dtField('coDue', c.dueAt, '23:59')}</div><div class="ig-row ibtns"><button data-act="set-due">締切を保存</button>${c.dueAt && html`<button data-act="clear-due">未定にする</button>`}</div>`));
   }
   if (st === 'waiting') {
     const d = since(Domain.waitingSince(c), now);
@@ -166,7 +198,7 @@ function infoTab(c, now) {
     parts.push(section('wait', 'var(--wait)', '結果待ち', html`<div class="ig-body"><div class="cd" style="margin-top:0;color:var(--wait)"><b style="font-size:50px">${d == null ? '—' : d}</b><s>日経過</s></div>${Domain.isAutoSent(c, nowDate) && html`<div class="sub" style="color:var(--wait)">締切経過で自動送り</div>`}${expectHtml(c)}<div style="display:flex;gap:10px;margin-top:16px"><button class="big" style="flex:1;margin:0;background:var(--go);color:#00220E" data-act="pass">${Domain.isFinalStep(c) ? goal : '通過'}</button><button class="big" style="flex:1;margin:0;background:rgba(255,255,255,.1);color:var(--text);font-weight:500" data-act="fail">落選</button></div></div>`));
   }
   if (st === 'joined') {
-    const ev = Domain.dayEvent(c, store.eventsOf(c.id), nowDate);
+    const ev = Domain.dayEvent(c, evs, nowDate);
     const rr = ev ? rem(ev.startAt, now) : null;
     const big = (t) => html`<div class="cd" style="margin-top:0;color:var(--go)"><b style="font-size:34px">${t}</b></div><div class="sub">${evWhen(ev)}</div>`;
     parts.push(section('day', 'var(--go)', '実施日まで', html`<div class="ig-body">${rr
@@ -204,8 +236,11 @@ function infoTab(c, now) {
   }
   if (st === 'todo' || st === 'waiting') more.push(rowBtn('skip', '見送りにする', 'red'));
   if (more.length) parts.push(section('more', '#636366', 'そのほか', more));
-  parts.push(settingsHtml(c));
   return join(parts);
+}
+
+function settingsKeyOf(c) {
+  return c.id + '\n' + (c.kind || '') + '\n' + c.name + '\n' + (c.url || '') + '\n' + (c.loginId || '') + '\n' + (c.industry || '') + '\n' + manualValue(c) + '\n' + (ui.openInChrome ? 1 : 0);
 }
 
 /* 業種はプルダウンから選ぶ。スマホでは文字の欄に付けた候補がプルダウンにならず、キーボードの上にしか出ないため。
@@ -214,7 +249,7 @@ const IND_OWN = '__own';
 function industryField(c, names, row) {
   const cur = c.industry || '';
   const custom = !!cur && !names.includes(cur);
-  return html`<select class="f" id="indSel" data-change="industry-pick" data-nokeep style="margin:0"><option value=""${cur ? '' : html` selected`}>未設定</option>${names.map((x) => html`<option value="${x}"${x === cur ? html` selected` : ''}>${x}</option>`)}${custom && html`<option value="${cur}" selected>${cur}</option>`}<option value="${IND_OWN}">自分で入力…</option></select><div id="indOwn" style="display:none;margin-top:8px">${row('indVal', custom ? cur : '', 'set-industry', '保存', '例：NTT系')}</div>`;
+  return html`<select class="f" id="indSel" data-change="industry-pick" data-nokeep style="margin:0">${industryOptionsHtml(cur)}</select><div id="indOwn" style="display:none;margin-top:8px">${row('indVal', custom ? cur : '', 'set-industry', '保存', '例：NTT系')}</div>`;
 }
 
 /* 登録し直すときだけ触る欄。普段は畳んでおく（開閉は端末に覚える） */
@@ -233,8 +268,8 @@ function settingsHtml(c) {
 /* 予定の種別は候補から選び、無ければ「自分で入力…」で名前を付ける（入れた名前は次から候補に出る） */
 const KIND_OWN = '__own';
 
-function eventsTab(c, now) {
-  const evs = eventsOf(c.id);
+function eventsTab(c, now, rawEvs) {
+  const evs = (rawEvs || store.eventsOf(c.id)).slice().sort(byStart);
   /* 登録済みの予定。1件を1行にし、左に残り日数、右に削除 */
   const list = evs.length ? evs.map((ev) => {
     const r = rem(ev.startAt, now), live = evOngoing(ev, now);
@@ -242,7 +277,7 @@ function eventsTab(c, now) {
     return html`<div class="ig-row"><span class="evd" style="font-size:${r ? '26px' : '13px'};color:${r ? (r.days <= 2 ? 'var(--hot)' : 'var(--text)') : (live ? 'var(--go)' : 'var(--dim)')}">${r ? (r.days === 0 ? '今日' : r.days) : (live ? '開催中' : '—')}</span><div class="evb"><div class="evk">${ev.kind}${span && html`<span>${span}</span>`}</div><div class="sub">${evWhen(ev)}${ev.place ? ' ' + ev.place : ''}${ev.link === 'due' ? (c.status === 'joined' ? '　実施日とつながっています。' : '　締切とつながっています。') : ''}</div></div><button class="evx" data-act="delete-event" data-v="${ev.id}" aria-label="予定を削除">×</button></div>`;
   }) : html`<div class="ig-body inote">予定はまだありません。</div>`;
   /* 追加の欄。終日・連日は手本（iPhone の設定）と同じ切り替えスイッチにする */
-  const add = html`<div class="ig-body"><select class="f" id="evKind" data-change="evkind-pick" style="margin:0">${eventKindPalette().map((k) => html`<option>${k}</option>`)}<option value="${KIND_OWN}">自分で入力…</option></select><div id="evKindOwnWrap" style="display:none"><input class="f" id="evKindOwn" placeholder="例：リクルーター面談"></div></div><label class="ig-row ichk"><span>終日（時刻を使わない）</span><input type="checkbox" class="sw" id="evAll" data-change="allday"></label><div class="ig-body"><div class="ilab" id="evAtLab">開始日時</div>${dtField('evAt', '', '10:00')}<div class="ilab" id="evEndLab" style="margin-top:14px">終了日時（任意）</div>${dtField('evEnd', '', '17:00')}</div><label class="ig-row ichk" id="evDailyWrap"><span>毎日この時間帯（連日）</span><input type="checkbox" class="sw" id="evDaily"></label><div class="ig-body"><input class="f" id="evPlace" placeholder="場所・オンラインURL" style="margin:0"></div>${rowBtn('add-event', '予定を追加する', 'blue strong')}`;
+  const add = html`<div class="ig-body"><select class="f" id="evKind" data-change="evkind-pick" style="margin:0">${eventKindOptionsHtml()}</select><div id="evKindOwnWrap" style="display:none"><input class="f" id="evKindOwn" placeholder="例：リクルーター面談"></div></div><label class="ig-row ichk"><span>終日（時刻を使わない）</span><input type="checkbox" class="sw" id="evAll" data-change="allday"></label><div class="ig-body"><div class="ilab" id="evAtLab">開始日時</div>${dtField('evAt', '', '10:00')}<div class="ilab" id="evEndLab" style="margin-top:14px">終了日時（任意）</div>${dtField('evEnd', '', '17:00')}</div><label class="ig-row ichk" id="evDailyWrap"><span>毎日この時間帯（連日）</span><input type="checkbox" class="sw" id="evDaily"></label><div class="ig-body"><input class="f" id="evPlace" placeholder="場所・オンラインURL" style="margin:0"></div>${rowBtn('add-event', '予定を追加する', 'blue strong')}`;
   return html`${section('day', 'var(--go)', '予定', list)}${section('plus', 'var(--blue)', '予定を追加', add)}`;
 }
 
@@ -266,15 +301,18 @@ function routeTab(c) {
       : html`<div class="rgate">${body}</div>`;
     return html`${box}${gi < all.length - 1 && joint(start - 1)}`;
   });
-  const add = html`<div class="ig-body"><div class="ilab">よくある段階から選ぶ</div><div style="display:flex;gap:8px"><select class="f" style="flex:1 1 0;min-width:0;margin:0" id="addStage">${stagePalette().map((p) => html`<option>${p}</option>`)}</select><button class="gh" style="padding:0 18px;color:var(--text)" data-act="route-add">追加</button></div><div class="ilab" style="margin-top:14px">自分で名前を付けて追加</div><div style="display:flex;gap:8px"><input class="f" style="flex:1 1 0;min-width:0;margin:0" id="newStage" placeholder="例：リクルーター面談" data-enter="route-custom"><button class="gh" style="padding:0 18px;color:var(--text)" data-act="route-custom">追加</button></div></div>`;
+  const add = html`<div class="ig-body"><div class="ilab">よくある段階から選ぶ</div><div style="display:flex;gap:8px"><select class="f" style="flex:1 1 0;min-width:0;margin:0" id="addStage">${stageOptionsHtml()}</select><button class="gh" style="padding:0 18px;color:var(--text)" data-act="route-add">追加</button></div><div class="ilab" style="margin-top:14px">自分で名前を付けて追加</div><div style="display:flex;gap:8px"><input class="f" style="flex:1 1 0;min-width:0;margin:0" id="newStage" placeholder="例：リクルーター面談" data-enter="route-custom"><button class="gh" style="padding:0 18px;color:var(--text)" data-act="route-custom">追加</button></div></div>`;
   return html`${section('flag', 'var(--go)', '進み具合', html`<div class="ig-body">${railHtml(c)}</div>`)}${section('list', 'var(--blue)', '選考ルート', html`<div class="ig-body"><div class="rlist">${gates}</div></div>`)}${historyHtml(c)}${section('plus', '#636366', '段階を追加', add)}`;
 }
 
-function tabContent(c) {
-  const now = Date.now();
-  if (ui.tab === 'events') return eventsTab(c, now);
-  if (ui.tab === 'route') return routeTab(c);
-  return infoTab(c, now);
+function tabParts(c, now, nowDate, st, evs, skipSettings) {
+  if (ui.tab === 'events') return { pane: eventsTab(c, now, evs), top: null, setKey: '' };
+  if (ui.tab === 'route') return { pane: routeTab(c), top: null, setKey: '' };
+  const top = infoTopHtml(c, now, nowDate, st, evs);
+  const setKey = settingsKeyOf(c);
+  if (skipSettings) return { pane: null, top, setKey };
+  const setH = settingsHtml(c);
+  return { pane: html`${top}${setH}`, top, setKey };
 }
 
 /* 本選考への引き継ぎは、区分ごとに1回押すだけなので、概要のボタンの列には並べず、上のタブの右端に小さく置く */
@@ -285,16 +323,28 @@ function carryHtml(c) {
     : html`<button class="carry" data-act="carry" aria-label="本選考に引き継ぐ">本選考へ ›</button>`;
 }
 
-function headInnerHtml(c) {
-  const st = Domain.viewStatus(c, new Date());
+function headInnerHtml(c, st, evCount) {
   const col = st === 'waiting' ? 'var(--wait)' : (st === 'offer' || st === 'joined') ? 'var(--go)' : 'var(--muted)';
-  const tabs = [['info', '概要'], ['events', '予定 ' + store.eventsOf(c.id).length], ['route', '選考ルート']];
+  const tabs = [['info', '概要'], ['events', '予定 ' + evCount], ['route', '選考ルート']];
   return html`<div class="grab"></div><button class="sideclose" data-act="close-detail" aria-label="閉じる"><svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 2l8 8M10 2l-8 8"/></svg></button><div style="display:flex;align-items:center;gap:12px">${logo(c, 56)}<div><div style="font-size:19px;font-weight:700;letter-spacing:-.01em">${c.name}</div><div style="font-family:var(--mono);font-size:11px;color:${col};margin-top:3px">${Domain.position(c)} ${LABEL[st]}</div></div></div><div class="tabs">${tabs.map(([k, lab]) => html`<button data-act="tab" data-v="${k}" class="${ui.tab === k ? 'on' : ''}">${lab}</button>`)}${carryHtml(c)}</div>`;
 }
 
-function fullParts(c) {
-  const head = headInnerHtml(c), pane = tabContent(c);
-  return { head, pane, full: html`<div class="card-head">${head}</div><div class="tab-pane">${pane}</div>` };
+function fullParts(c, canKeepSet, prevSetKey) {
+  const now = Date.now();
+  const nowDate = new Date(now);
+  const st = Domain.viewStatus(c, nowDate);
+  const evs = store.eventsOf(c.id);
+  const head = headInnerHtml(c, st, evs.length);
+  const skipSet = !!(canKeepSet && ui.tab === 'info' && prevSetKey === settingsKeyOf(c));
+  const tp = tabParts(c, now, nowDate, st, evs, skipSet);
+  return {
+    head,
+    pane: tp.pane,
+    top: tp.top,
+    setKey: tp.setKey,
+    skipSet,
+    full: tp.pane ? html`<div class="card-head">${head}</div><div class="tab-pane">${tp.pane}</div>` : null
+  };
 }
 
 export function sideEmpty() {
@@ -309,13 +359,33 @@ export function sideEmpty() {
    見出しとタブの中身の動きも止める。保存のたびに流れ直すと、画面が跳ねて見えるので */
 function paintInto(card, c, force) {
   const same = card.dataset.id === c.id;
-  const parts = fullParts(c);
   const head = same ? card.querySelector('.card-head') : null;
   const pane = same ? card.querySelector('.tab-pane') : null;
+  const oldSet = (same && pane && ui.tab === 'info' && !force) ? pane.querySelector('#setwrap') : null;
+  const parts = fullParts(c, !!oldSet, card._setKey);
   if (same && head && pane) {
     if (head.style.animation !== 'none') head.style.animation = 'none';
     if (pane.style.animation !== 'none') pane.style.animation = 'none';
     const headSame = !force && card._headHtml === parts.head.s;
+    /* 概要タブで会社の設定欄（#setwrap）の中身が変わっていないときは、90要素ある設定欄の組み立て直しと再解釈を省き、
+       既存の #setwrap 要素をそのまま温存して上半分だけを差し替える */
+    if (parts.skipSet && oldSet) {
+      const topSame = !force && card._infoTopHtml === parts.top.s;
+      if (headSame && topSame) return;
+      oldSet.remove();
+      const snap = snapFields(card);
+      if (!headSame) {
+        keepLogos(head, () => setHtml(head, parts.head));
+        card._headHtml = parts.head.s;
+      }
+      if (!topSame) {
+        setHtml(pane, parts.top);
+        card._infoTopHtml = parts.top.s;
+      }
+      pane.appendChild(oldSet);
+      restoreFields(card, snap);
+      return;
+    }
     const paneSame = !force && card._paneHtml === parts.pane.s;
     if (headSame && paneSame) return;
     const snap = snapFields(card);
@@ -326,6 +396,8 @@ function paintInto(card, c, force) {
     if (!paneSame) {
       setHtml(pane, parts.pane);
       card._paneHtml = parts.pane.s;
+      card._infoTopHtml = parts.top ? parts.top.s : '';
+      card._setKey = parts.setKey;
       bindReorder(pane.querySelector('.rlist'), { onMove: moveStage, onRemove: removeStageAt });
     }
     restoreFields(card, snap);
@@ -336,6 +408,8 @@ function paintInto(card, c, force) {
   keepLogos(card, () => setHtml(card, parts.full));
   card._headHtml = parts.head.s;
   card._paneHtml = parts.pane.s;
+  card._infoTopHtml = parts.top ? parts.top.s : '';
+  card._setKey = parts.setKey;
   bindReorder(card.querySelector('.rlist'), { onMove: moveStage, onRemove: removeStageAt });
   card.dataset.id = c.id;
   /* 描き直しても「自分で入力…」を選んだままなら、名前の欄も開いたままにする */
@@ -363,12 +437,14 @@ export function renderDetail(force) {
   }
   const card = document.querySelector('#sheet .sheet .card');
   if (card && card.classList.contains('detail')) { paintInto(card, c, force); return; }
-  const parts = fullParts(c);
+  const parts = fullParts(c, false, '');
   showSheet(html`<div class="sheet"><div class="card detail" data-id="${c.id}">${parts.full}</div></div>`);
   const openedCard = document.querySelector('#sheet .sheet .card.detail');
   if (openedCard) {
     openedCard._headHtml = parts.head.s;
     openedCard._paneHtml = parts.pane.s;
+    openedCard._infoTopHtml = parts.top ? parts.top.s : '';
+    openedCard._setKey = parts.setKey;
   }
 }
 
@@ -519,15 +595,21 @@ export const detailActions = {
     /* タブのボタンだけを付け直す（同じ列の「本選考へ ›」の見た目は変えない） */
     r.querySelectorAll('.tabs [data-act="tab"]').forEach((b) => { b.classList.toggle('on', b.dataset.v === ui.tab); });
     if (pane && c) {
-      const paneH = tabContent(c);
-      setHtml(pane, paneH);
+      const now = Date.now();
+      const nowDate = new Date(now);
+      const st = Domain.viewStatus(c, nowDate);
+      const evs = store.eventsOf(c.id);
+      const tp = tabParts(c, now, nowDate, st, evs, false);
+      setHtml(pane, tp.pane);
       const card = r.classList.contains('card') ? r : r.querySelector('.card');
       if (card) {
         /* 見出し HTML の中身は選んだタブの class="on" しか変わらないので、見出し全体を組み直さずに控えだけ合わせる */
         card._headHtml = card._headHtml
           ? card._headHtml.replace(/(data-act="tab" data-v="([^"]+)" class=")[^"]*"/g, (_, pre, v) => pre + (v === ui.tab ? 'on' : '') + '"')
-          : headInnerHtml(c).s;
-        card._paneHtml = paneH.s;
+          : headInnerHtml(c, st, evs.length).s;
+        card._paneHtml = tp.pane.s;
+        card._infoTopHtml = tp.top ? tp.top.s : '';
+        card._setKey = tp.setKey;
       }
       bindReorder(pane.querySelector('.rlist'), { onMove: moveStage, onRemove: removeStageAt });
       /* 中身が横から入る動きを流し直す。swap と swap-b を交互に付ける（app.css） */

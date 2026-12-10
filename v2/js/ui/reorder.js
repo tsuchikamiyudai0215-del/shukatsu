@@ -15,26 +15,24 @@ export function bindReorder(list, { onMove, onRemove }) {
   list.dataset.bound = '1';
   const rows = () => Array.from(list.querySelectorAll('.rrow[data-i]'));
 
-  // ------------------------------------------------------------
-  // ≡ をつかんで並べ替え
-  // ------------------------------------------------------------
   let drag = null;
+  let sw = null;
+  let watching = false;
 
-  list.addEventListener('pointerdown', (e) => {
-    const grip = e.target.closest && e.target.closest('.rgrip');
-    if (!grip || drag) return;
-    const row = grip.closest('.rrow');
-    const all = rows();
-    const from = all.indexOf(row);
-    if (from < 0) return;
-    e.preventDefault();
-    try { grip.setPointerCapture(e.pointerId); } catch (err) { /* 取れなくても動く */ }
-    drag = { id: e.pointerId, grip, row, all, from, to: from, y0: e.clientY, dy: 0, raf: 0,
-      tops: all.map((r) => r.getBoundingClientRect().top), h: row.getBoundingClientRect().height };
-    row.classList.add('lift');
-    /* 動かしている間は、裏の再取得で描き直さない（入力中と同じ扱い） */
-    document.body.classList.add('route-dragging');
-  });
+  const watch = () => {
+    if (watching) return;
+    watching = true;
+    list.addEventListener('pointermove', onPointerMove);
+    list.addEventListener('pointerup', onPointerEnd);
+    list.addEventListener('pointercancel', onPointerEnd);
+  };
+  const unwatch = () => {
+    if (!watching) return;
+    watching = false;
+    list.removeEventListener('pointermove', onPointerMove);
+    list.removeEventListener('pointerup', onPointerEnd);
+    list.removeEventListener('pointercancel', onPointerEnd);
+  };
 
   /* つかんだ行の真ん中が、どの行の真ん中を越えたかで行き先を決める */
   const destOf = (d) => {
@@ -69,39 +67,6 @@ export function bindReorder(list, { onMove, onRemove }) {
     });
   };
 
-  list.addEventListener('pointermove', (e) => {
-    if (!drag || e.pointerId !== drag.id) return;
-    drag.dy = e.clientY - drag.y0;
-    if (!drag.raf) drag.raf = requestAnimationFrame(drawDrag);
-  });
-
-  const endDrag = (e) => {
-    if (!drag || (e && e.pointerId !== drag.id)) return;
-    if (drag.raf) cancelAnimationFrame(drag.raf);
-    /* 最後の動きがまだ描かれていなくても、離した位置で行き先を決める */
-    const to = destOf(drag);
-    const { all, from } = drag;
-    drag = null;
-    all.forEach((r) => { r.style.transform = ''; r.classList.remove('lift'); });
-    document.body.classList.remove('route-dragging');
-    if (to !== from) onMove(from, to);
-  };
-  list.addEventListener('pointerup', endDrag);
-  list.addEventListener('pointercancel', endDrag);
-
-  // ------------------------------------------------------------
-  // 行を左右にスワイプして削除
-  // ------------------------------------------------------------
-  let sw = null;
-
-  list.addEventListener('pointerdown', (e) => {
-    if (drag || sw) return;
-    if (e.target.closest && e.target.closest('.rgrip, .rminus')) return;
-    const row = e.target.closest && e.target.closest('.rrow[data-i]');
-    if (!row) return;
-    sw = { id: e.pointerId, row, x0: e.clientX, y0: e.clientY, on: false, dx: 0, raf: 0 };
-  });
-
   const drawSwipe = () => {
     if (!sw) return;
     sw.raf = 0;
@@ -109,32 +74,75 @@ export function bindReorder(list, { onMove, onRemove }) {
     sw.row.classList.toggle('far', Math.abs(sw.dx) > SWIPE_REMOVE);
   };
 
-  list.addEventListener('pointermove', (e) => {
-    if (!sw || e.pointerId !== sw.id) return;
-    const dx = e.clientX - sw.x0, dy = e.clientY - sw.y0;
-    if (!sw.on) {
-      if (Math.abs(dy) > SWIPE_START && Math.abs(dy) >= Math.abs(dx)) { sw = null; return; }   // 縦のスクロール
-      if (Math.abs(dx) < SWIPE_START) return;
-      sw.on = true;
-      sw.row.classList.add('swipe');
+  function onPointerMove(e) {
+    if (drag && e.pointerId === drag.id) {
+      drag.dy = e.clientY - drag.y0;
+      if (!drag.raf) drag.raf = requestAnimationFrame(drawDrag);
+      return;
     }
-    sw.dx = dx;
-    if (!sw.raf) sw.raf = requestAnimationFrame(drawSwipe);
-  });
+    if (sw && e.pointerId === sw.id) {
+      const dx = e.clientX - sw.x0, dy = e.clientY - sw.y0;
+      if (!sw.on) {
+        if (Math.abs(dy) > SWIPE_START && Math.abs(dy) >= Math.abs(dx)) { sw = null; unwatch(); return; }
+        if (Math.abs(dx) < SWIPE_START) return;
+        sw.on = true;
+        sw.row.classList.add('swipe');
+      }
+      sw.dx = dx;
+      if (!sw.raf) sw.raf = requestAnimationFrame(drawSwipe);
+    }
+  }
 
-  const endSwipe = (e) => {
-    if (!sw || (e && e.pointerId !== sw.id)) return;
-    if (sw.raf) cancelAnimationFrame(sw.raf);
-    const { row, on, dx } = sw;
-    sw = null;
-    if (!on) return;
-    row.classList.remove('swipe', 'far');
-    row.style.transform = '';
-    /* スワイプのあとに来る click で、現在地が変わらないようにする */
-    row.dataset.swiped = '1';
-    setTimeout(() => { delete row.dataset.swiped; }, 350);
-    if (Math.abs(dx) > SWIPE_REMOVE) onRemove(rows().indexOf(row));
-  };
-  list.addEventListener('pointerup', endSwipe);
-  list.addEventListener('pointercancel', endSwipe);
+  function onPointerEnd(e) {
+    if (drag && (!e || e.pointerId === drag.id)) {
+      if (drag.raf) cancelAnimationFrame(drag.raf);
+      const to = destOf(drag);
+      const { all, from } = drag;
+      drag = null;
+      unwatch();
+      all.forEach((r) => { r.style.transform = ''; r.classList.remove('lift'); });
+      document.body.classList.remove('route-dragging');
+      if (to !== from) onMove(from, to);
+      return;
+    }
+    if (sw && (!e || e.pointerId === sw.id)) {
+      if (sw.raf) cancelAnimationFrame(sw.raf);
+      const { row, on, dx } = sw;
+      sw = null;
+      unwatch();
+      if (!on) return;
+      row.classList.remove('swipe', 'far');
+      row.style.transform = '';
+      /* スワイプのあとに来る click で、現在地が変わらないようにする */
+      row.dataset.swiped = '1';
+      setTimeout(() => { delete row.dataset.swiped; }, 350);
+      if (Math.abs(dx) > SWIPE_REMOVE) onRemove(rows().indexOf(row));
+    }
+  }
+
+  /* 普段は pointerdown を1つだけ置き、指が触れている間だけ move / up を見張る */
+  list.addEventListener('pointerdown', (e) => {
+    if (drag || sw) return;
+    const grip = e.target.closest && e.target.closest('.rgrip');
+    if (grip) {
+      const row = grip.closest('.rrow');
+      const all = rows();
+      const from = all.indexOf(row);
+      if (from < 0) return;
+      e.preventDefault();
+      try { grip.setPointerCapture(e.pointerId); } catch (err) { /* 取れなくても動く */ }
+      drag = { id: e.pointerId, grip, row, all, from, to: from, y0: e.clientY, dy: 0, raf: 0,
+        tops: all.map((r) => r.getBoundingClientRect().top), h: row.getBoundingClientRect().height };
+      row.classList.add('lift');
+      /* 動かしている間は、裏の再取得で描き直さない（入力中と同じ扱い） */
+      document.body.classList.add('route-dragging');
+      watch();
+      return;
+    }
+    if (e.target.closest && e.target.closest('.rminus')) return;
+    const row = e.target.closest && e.target.closest('.rrow[data-i]');
+    if (!row) return;
+    sw = { id: e.pointerId, row, x0: e.clientX, y0: e.clientY, on: false, dx: 0, raf: 0 };
+    watch();
+  });
 }

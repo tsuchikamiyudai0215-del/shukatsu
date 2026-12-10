@@ -49,7 +49,18 @@ export function attachLiquid(host, ids, onPick, isActive) {
     }
     return -1;
   }
+  let tracking = false;
+  function unwatch() {
+    if (!tracking) return;
+    tracking = false;
+    host.removeEventListener('pointermove', onMove);
+    host.removeEventListener('pointerup', drop);
+    host.removeEventListener('pointercancel', drop);
+    host.removeEventListener('pointerleave', onLeave);
+  }
+
   function drop() {
+    unwatch();
     clearTimeout(press);
     if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
     if (!lifted) { host.classList.remove('lifted', 'grabbing'); return; }
@@ -85,16 +96,24 @@ export function attachLiquid(host, ids, onPick, isActive) {
   const onClick = (e) => {
     if (swallow) { e.preventDefault(); e.stopPropagation(); swallow = false; }
   };
+  /* 押していない普段の間は pointermove 等を付けず、常駐のイベント受け手と無駄な発火を減らす */
   const onDown = (e) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     startX = lastX = e.clientX; lastT = Date.now(); vx = 0; moved = false;
     clearTimeout(press);
+    if (!tracking) {
+      tracking = true;
+      host.addEventListener('pointermove', onMove);
+      host.addEventListener('pointerup', drop);
+      host.addEventListener('pointercancel', drop);
+      host.addEventListener('pointerleave', onLeave);
+    }
     press = setTimeout(lift, 150);
   };
   const onMove = (e) => {
     /* 持ち上がる前は、長押しをやめるかどうかだけ見る。速さの計算は持ち上がってからでよい */
     if (!lifted) {
-      if (Math.abs(e.clientX - startX) > 9) clearTimeout(press);
+      if (Math.abs(e.clientX - startX) > 9) { clearTimeout(press); unwatch(); }
       return;
     }
     const t = Date.now(), dt = Math.max(1, t - lastT);
@@ -104,18 +123,15 @@ export function attachLiquid(host, ids, onPick, isActive) {
     e.preventDefault();
     if (!rafId) rafId = requestAnimationFrame(renderMove);
   };
-  const onLeave = () => { if (lifted) drop(); else clearTimeout(press); };
+  const onLeave = () => { if (lifted) drop(); else { clearTimeout(press); unwatch(); } };
 
   host.addEventListener('contextmenu', onCtx);
   host.addEventListener('selectstart', onSel);
   host.addEventListener('click', onClick, true);
   host.addEventListener('pointerdown', onDown);
-  host.addEventListener('pointermove', onMove);
-  host.addEventListener('pointerup', drop);
-  host.addEventListener('pointercancel', drop);
-  host.addEventListener('pointerleave', onLeave);
 
   return () => {
+    unwatch();
     clearTimeout(press);
     clearTimeout(settleTimer);
     clearTimeout(swallowTimer);
@@ -124,10 +140,6 @@ export function attachLiquid(host, ids, onPick, isActive) {
     host.removeEventListener('selectstart', onSel);
     host.removeEventListener('click', onClick, true);
     host.removeEventListener('pointerdown', onDown);
-    host.removeEventListener('pointermove', onMove);
-    host.removeEventListener('pointerup', drop);
-    host.removeEventListener('pointercancel', drop);
-    host.removeEventListener('pointerleave', onLeave);
     delete host.dataset.liquid;
   };
 }

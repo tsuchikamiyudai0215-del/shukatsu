@@ -144,6 +144,11 @@ let chipTimer = 0;
 export function resetListCache(targetView) {
   const clear = (v) => {
     if (!v) return;
+    if (v._collapsible && v._collapsible.built) {
+      const b = v._collapsible.built;
+      if (b.end && !b.end.isConnected) collectLogos(b.end);
+      if (b.skip && !b.skip.isConnected) collectLogos(b.skip);
+    }
     v._lastHtml = '';
     v._collapsible = null;
     v._animRows = null;
@@ -266,19 +271,27 @@ export function renderList(onEmptyReset) {
   const out = html`${stripHtml(mgmt, now)}${top}<div class="chips"><div class="chiprow"><button data-act="filt" data-v="all" class="${ui.filt === 'all' ? 'on' : ''}">すべて<b>${total}</b></button>${G.map((g) => html`<button data-act="filt" data-v="${g.k}" class="${ui.filt === g.k ? 'on' : ''}">${g.lab}<b>${g.n}</b></button>`)}</div></div><div class="lanes${ui.filt === 'all' ? '' : ' single'}">${lanes}</div>`;
   /* 前と同じ HTML なら DOM を作り直さない（引っ張って更新などで変化が無いときの全描き直しを省く） */
   if (!(out.s === view._lastHtml && view.querySelector('.lanes'))) {
+    if (view._collapsible && view._collapsible.built) {
+      const b = view._collapsible.built;
+      if (b.end && !b.end.isConnected) collectLogos(b.end);
+      if (b.skip && !b.skip.isConnected) collectLogos(b.skip);
+    }
     keepLogos(view, () => setHtml(view, out));
     view._lastHtml = out.s;
     view._animRows = null;
     if (ui.filt !== 'all') ensureChipVisible(view, false);
   }
-  /* 終了・見送りの折りたたみ展開で一覧全体を作り直さないよう、その2レーン分の並びだけ枠ごとに控える */
+  /* 終了・見送りの折りたたみ展開で一覧全体を作り直さないよう、その2レーン分の並びと組み立て済み要素だけ枠ごとに控える */
+  const built = Object.create(null);
+  const openEnd = view.querySelector('.lane[data-lane="end"] > .rows');
+  const openSkip = view.querySelector('.lane[data-lane="skip"] > .rows');
+  if (openEnd) built.end = openEnd;
+  if (openSkip) built.skip = openSkip;
   view._collapsible = {
     end: groups.end,
     skip: groups.skip,
-    evs,
     nowDate,
-    statusOf,
-    firstActiveEv
+    built
   };
   /* 見出しに出ていない締切や予定も、時刻を過ぎればレーンやタイルが変わる。一番近い時刻を覚えておき、過ぎたら組み直す */
   const soon = [];
@@ -301,23 +314,33 @@ export function renderList(onEmptyReset) {
 export function tickHero(rerender) {
   const now = Date.now();
   const view = document.getElementById('view');
-  const el = view ? view.querySelector('#heroCd') : document.getElementById('heroCd');
-  if (el) tickCountdown(el, now, rerender);
+  /* #heroCd は常に表示中の枠にだけ付くので getElementById で直接引き、毎秒の一覧木走査を省く */
+  const el = document.getElementById('heroCd');
+  if (el && (!view || view.contains(el))) tickCountdown(el, now, rerender);
   /* 見出しが「期限切れ」を見せている間は、そちらの組み直しを待つ */
-  if (el && el.dataset.rendered === 'expired') return;
+  if (el && el._state === 'expired') return;
   const next = view ? parseInt(view.dataset.next || '0', 10) : 0;
   if (next && next <= now && rerender) rerender();
 }
 
+const pad2 = (v) => (v < 10 ? '0' + v : '' + v);
+
 function tickCountdown(el, now, rerender) {
-  const r = rem(el.dataset.at, now);
-  if (!r) {
+  const atAttr = el.dataset.at || '';
+  if (el._atRaw !== atAttr) {
+    el._atRaw = atAttr;
+    el._atMs = instant(atAttr);
+  }
+  const t = el._atMs;
+  const ms = t == null ? 0 : t - now;
+  if (t == null || ms <= 0) {
     const until = parseInt(el.dataset.until || '0', 10);
     if (until) {
       if (until > now) {
-        if (el.dataset.rendered !== 'live') {
-          el.dataset.rendered = 'live';
-          el.dataset.shape = 'live';
+        if (el._state !== 'live') {
+          el._state = 'live';
+          el._sec = -1;
+          el._u = null;
           setHtml(el, html`<b style="font-size:42px;color:var(--go)">開催中</b>`);
         }
         return;
@@ -326,42 +349,45 @@ function tickCountdown(el, now, rerender) {
       if (rerender) rerender();
       return;
     }
-    if (el.dataset.rendered !== 'expired') {
-      el.dataset.rendered = 'expired';
-      el.dataset.shape = 'expired';
+    if (el._state !== 'expired') {
+      el._state = 'expired';
+      el._sec = -1;
+      el._u = null;
       setHtml(el, html`<b style="font-size:42px;color:var(--dim)">期限切れ</b>`);
       clearTimeout(expireTimer);
       if (rerender) expireTimer = setTimeout(() => { expireTimer = 0; rerender(); }, 1200);
     }
     return;
   }
-  const p = (v) => ('0' + v).slice(-2);
-  /* 毎秒書くと、そのたびに見た目の計算がやり直しになる。色が変わるときだけ書く */
-  const col = r.ms < 172800000 ? 'var(--hot)' : 'var(--text)';
-  if (el.style.color !== col) el.style.color = col;
-  const key = [r.d, r.h, r.m, r.s].join(':');
-  if (el.dataset.rendered === key) return;
-  el.dataset.rendered = key;
-  /* 組み立て直すのは、日の欄が出たり消えたりするときだけ。ふだんは変わった数字だけを書き換える。
-     毎秒まるごと作り直すと、そのたびに要素を捨てて作り直すので、スクロールや指の操作が1秒ごとに引っかかる */
-  const shape = r.d > 0 ? 'd' : 'h';
-  if (el.dataset.shape !== shape || !el._u) {
-    el.dataset.shape = shape;
-    setHtml(el, html`${r.d > 0 && html`<b data-u="d">${r.d}</b><s>d</s>`}<b data-u="h">${p(r.h)}</b><s>h</s><b data-u="m">${p(r.m)}</b><s>m</s><b data-u="s">${p(r.s)}</b><s>s</s>`);
+  /* 毎秒 DOM 属性（data-*）や同じスタイルを書くとスタイル無効化が走るため、JS 側の控えと比べて変わった数字だけ書く */
+  const col = ms < 172800000 ? 'var(--hot)' : 'var(--text)';
+  if (el._col !== col) { el._col = col; el.style.color = col; }
+  const x = Math.floor(ms / 1000);
+  if (el._sec === x && el._u) return;
+  el._sec = x;
+  const d = Math.floor(x / 86400);
+  const h = Math.floor((x % 86400) / 3600);
+  const m = Math.floor((x % 3600) / 60);
+  const s = x % 60;
+  /* 組み立て直すのは、日の欄が出たり消えたりするときだけ。ふだんは変わった数字だけを書き換える */
+  const shape = d > 0 ? 'd' : 'h';
+  if (el._state !== shape || !el._u) {
+    el._state = shape;
+    setHtml(el, html`${d > 0 && html`<b data-u="d">${d}</b><s>d</s>`}<b data-u="h">${pad2(h)}</b><s>h</s><b data-u="m">${pad2(m)}</b><s>m</s><b data-u="s">${pad2(s)}</b><s>s</s>`);
     el._u = {
       d: el.querySelector('b[data-u="d"]'),
       h: el.querySelector('b[data-u="h"]'),
       m: el.querySelector('b[data-u="m"]'),
-      s: el.querySelector('b[data-u="s"]')
+      s: el.querySelector('b[data-u="s"]'),
+      vd: d, vh: h, vm: m, vs: s
     };
     return;
   }
   const u = el._u;
-  const sd = String(r.d), sh = p(r.h), sm = p(r.m), ss = p(r.s);
-  if (u.d && u.d.textContent !== sd) u.d.textContent = sd;
-  if (u.h && u.h.textContent !== sh) u.h.textContent = sh;
-  if (u.m && u.m.textContent !== sm) u.m.textContent = sm;
-  if (u.s && u.s.textContent !== ss) u.s.textContent = ss;
+  if (u.d && u.vd !== d) { u.vd = d; u.d.textContent = '' + d; }
+  if (u.vh !== h) { u.vh = h; u.h.textContent = pad2(h); }
+  if (u.vm !== m) { u.vm = m; u.m.textContent = pad2(m); }
+  if (u.vs !== s) { u.vs = s; u.s.textContent = pad2(s); }
 }
 
 /* 絞り込みの入場の動きを流し直す印。同じクラスを付け直しても動きは最初からにならないので、
@@ -369,7 +395,7 @@ function tickCountdown(el, now, rerender) {
 let filtTimer = 0;
 let filtFlip = false;
 
-/* 終了・見送りレーンの開閉だけを差し替える。一覧全体を作り直さないので絞り込みが速い */
+/* 終了・見送りレーンの開閉だけを差し替える。一度組み立てた .rows 要素は枠が生きる間だけ控えて使い回す */
 export function syncCollapsibleLane(k) {
   const view = document.getElementById('view');
   const col = view && view._collapsible;
@@ -384,14 +410,19 @@ export function syncCollapsibleLane(k) {
   btn.textContent = `${meta.lab} ${list.length}件 ${open ? '▾' : '▸'}`;
   const existing = lane.querySelector('.rows');
   if (open && !existing) {
-    const wrap = document.createElement('div');
-    wrap.className = 'rows';
-    const { evs, nowDate, statusOf, firstActiveEv } = col;
-    const rowsHtml = join(list.map((c, i) => rowHtml(c, evs, nowDate, i, statusOf.get(c.id), firstActiveEv)));
-    keepLogos(wrap, () => setHtml(wrap, rowsHtml));
+    let wrap = col.built && col.built[k];
+    if (!wrap) {
+      wrap = document.createElement('div');
+      wrap.className = 'rows';
+      const st = k === 'end' ? 'failed' : 'skipped';
+      const rowsHtml = join(list.map((c, i) => rowHtml(c, null, col.nowDate, i, st, null, null)));
+      keepLogos(wrap, () => setHtml(wrap, rowsHtml));
+      if (col.built) col.built[k] = wrap;
+    }
     lane.appendChild(wrap);
   } else if (!open && existing) {
-    collectLogos(existing);
+    if (col.built) col.built[k] = existing;
+    else collectLogos(existing);
     existing.remove();
   }
   view._lastHtml = '';

@@ -2220,3 +2220,81 @@ test('右端で見切れた絞り込みチップを押すと、次フレーム�
   assert.ok(scrolled[0].left > 0 && scrolled[0].left <= 640 - 358);
   R.stop();
 });
+
+test('詳細の概要タブで状態や締切を変えても、設定欄が変わっていなければ #setwrap を作り直さない', async () => {
+  const R = await boot();
+  R.click(`.row[data-id="${R.ids.a}"]`);
+  const set0 = R.$('#sheet #setwrap');
+  assert.ok(set0);
+
+  /* 完了にして結果待ちへ移しても、設定欄の要素自体はそのまま残る */
+  R.click('#sheet [data-act="done"]');
+  assert.equal(R.$('#sheet #setwrap'), set0);
+
+  /* Chrome で開くスイッチを変えたときは設定欄の控えも追従する */
+  const sw = R.$('#sheet #chromeSw');
+  sw.checked = true;
+  sw.dispatchEvent(new R.w.Event('change', { bubbles: true }));
+  assert.equal(R.$('#sheet #chromeSw').checked, true);
+  R.stop();
+});
+
+test('スマホで詳細シートを開いたまま保存したときは裏枠をその場で壊さず、閉じたときに片付ける', async () => {
+  const R = await boot({ width: 390 });
+  /* 本選考を一度開いて退避枠を作っておく */
+  R.click('#sg1');
+  const mainPane = R.$('.view[data-pane="list:本選考"]');
+  assert.ok(mainPane.firstChild);
+  R.click('#sg0');
+  assert.ok(mainPane.firstChild);
+
+  /* 詳細シートを開いて完了を押した瞬間は、まだ裏枠の DOM 破棄を走らせない */
+  R.click(`.row[data-id="${R.ids.a}"]`);
+  R.click('#sheet [data-act="done"]');
+  assert.ok(mainPane.firstChild, 'シート表示中の操作フレームでは裏枠を壊さない');
+
+  /* シートを閉じたら裏枠が片付けられ、切り替え時には最新で描かれる */
+  R.click('#sheet [data-act="close-detail"]');
+  await until(() => !R.$('#sheet .sheet'));
+  assert.equal(mainPane.firstChild, null);
+  R.click('#sg1');
+  assert.ok(R.$('#view .lanes'));
+  R.stop();
+});
+
+test('終了レーンは同じ一覧の間は組み立て済みの行要素を使い回し、データ更新後は作り直す', async () => {
+  const R = await boot();
+  const store = await import(pathToFileURL(path.join(__dirname, '../js/store.js')).href);
+  R.click('#view [data-act="toggle-lane"][data-v="end"]');
+  const firstEndRow = R.$('#view .lane[data-lane="end"] .row');
+  assert.ok(firstEndRow);
+
+  /* 一度閉じて開き直すと、同じ要素がそのまま戻る */
+  R.click('#view [data-act="toggle-lane"][data-v="end"]');
+  assert.equal(R.$$('#view .lane[data-lane="end"] .row').length, 0);
+  R.click('#view [data-act="toggle-lane"][data-v="end"]');
+  assert.equal(R.$('#view .lane[data-lane="end"] .row'), firstEndRow);
+
+  /* データを取り直したあとは新しく作り直す */
+  R.click('#view [data-act="toggle-lane"][data-v="end"]');
+  await store.refresh();
+  R.click('#view [data-act="toggle-lane"][data-v="end"]');
+  assert.notEqual(R.$('#view .lane[data-lane="end"] .row'), firstEndRow);
+  R.stop();
+});
+
+test('同じタブボタンの二度押しで動きを流し直さず、取り消しトースト消去後はボタンを手放す', async () => {
+  const R = await boot({ undo: 80 });
+  await sleep(650);
+  assert.equal(R.$('#view').classList.contains('enter'), false);
+  /* すでに選考タブにいる状態で選考ボタンを押しても、入場の動きは付け直さない */
+  R.click('#tb-list');
+  assert.equal(R.$('#view').classList.contains('enter'), false);
+
+  /* 取り消しトーストが時間切れ（最低2.5秒＋消える動き0.34秒）で消えたあと、中のボタンが片付けられる */
+  R.click(`.row[data-id="${R.ids.a}"]`);
+  R.click('#sheet [data-act="done"]');
+  assert.ok(R.$('#toast button'));
+  await until(() => !R.$('#toast button'), 3600);
+  R.stop();
+});

@@ -205,19 +205,60 @@ test('Apps Script・Wikidata・POST は素通し', async () => {
   assert.equal((await E.fire('fetch', { request: Object.assign(E.req(BASE), { method: 'POST' }) })).handled, false);
 });
 
-test('入れ替わったら、新版の古い保存分（v5 など）だけを消し、旧版の保存分には触らない', async () => {
+test('入れ替わったら、新版の古い保存分（v5・v6 など）だけを消し、旧版の保存分には触らない', async () => {
   const E = env(async () => R({}));
-  for (const n of ['shukatsu2-code-v5', 'shukatsu2-asset-v5', 'shukatsu2-logo-v5', 'shukatsu-shell-v4', 'shukatsu-logo-v4', CODE, ASSET, LOGO]) {
+  for (const n of ['shukatsu2-code-v5', 'shukatsu2-code-v6', 'shukatsu2-asset-v6', 'shukatsu2-logo-v6', 'shukatsu-shell-v4', 'shukatsu-logo-v4', CODE, ASSET, LOGO]) {
     await E.cache(n);
   }
   await E.fire('activate', {});
   const keys = Object.keys(E.stores);
   assert.equal(keys.includes('shukatsu2-code-v5'), false);
-  assert.equal(keys.includes('shukatsu2-asset-v5'), false);
-  assert.equal(keys.includes('shukatsu2-logo-v5'), false);
+  assert.equal(keys.includes('shukatsu2-code-v6'), false);
+  assert.equal(keys.includes('shukatsu2-asset-v6'), false);
+  assert.equal(keys.includes('shukatsu2-logo-v6'), false);
   assert.ok(keys.includes('shukatsu-shell-v4'));
   assert.ok(keys.includes('shukatsu-logo-v4'));
   assert.ok(keys.includes(CODE));
   assert.ok(keys.includes(ASSET));
   assert.ok(keys.includes(LOGO));
+});
+
+test('入れ替えと裏の更新：./ と ./index.html は1回の取得で両方に保存し、304 なら書き直さない', async () => {
+  let htmlFetches = 0;
+  const seenInm = [];
+  const E = env(async (u, o) => {
+    if (u.endsWith('/v2/') || u.endsWith('/index.html')) htmlFetches++;
+    if (o && o.headers && o.headers['If-None-Match']) seenInm.push(o.headers['If-None-Match']);
+    return R({ tag: 'v1', headers: { etag: '"etag-1"' } });
+  });
+  await E.fire('install', {});
+  const codeCache = await E.cache(CODE);
+  assert.equal(htmlFetches, 1, 'HTML の通信は ./index.html の1本だけ');
+  assert.equal((await codeCache.match('./')).tag, 'v1');
+  assert.equal((await codeCache.match('./index.html')).tag, 'v1');
+
+  /* 裏の更新で ETag を添えて問い合わせ、304 が返ったら1ファイルも put し直さない */
+  const putsBefore = codeCache.puts;
+  htmlFetches = 0;
+  E.net = async (u, o) => {
+    if (u.endsWith('/v2/') || u.endsWith('/index.html')) htmlFetches++;
+    if (o && o.headers && o.headers['If-None-Match'] === '"etag-1"') return R({ status: 304 });
+    return R({ tag: 'v2', headers: { etag: '"etag-2"' } });
+  };
+  await E.fire('message', { data: 'revalidate' });
+  assert.equal(htmlFetches, 1);
+  assert.equal(codeCache.puts, putsBefore);
+  assert.equal((await codeCache.match('./')).tag, 'v1');
+});
+
+test('ロゴ：SW が眠って数え直しになっても、起動後の最初の1枚目で件数の上限を確かめる', async () => {
+  const E = env(async () => R({ type: 'cors' }));
+  const logoCache = await E.cache(LOGO);
+  for (let i = 0; i < 305; i++) {
+    await logoCache.put('https://icons.duckduckgo.com/ip3/pre' + i + '.ico', R({ type: 'cors' }));
+  }
+  assert.equal((await logoCache.keys()).length, 305);
+  /* 新しく起きた SW の最初の1枚目の保存で 300件以下に切り詰められる */
+  await E.fire('fetch', { request: E.req('https://icons.duckduckgo.com/ip3/new1.ico', { destination: 'image' }) });
+  assert.ok((await logoCache.keys()).length <= 300);
 });

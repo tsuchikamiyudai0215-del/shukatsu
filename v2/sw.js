@@ -17,7 +17,7 @@
  *
  * 保存するファイルや方針を変えたら VERSION を上げること。古い保存分が捨てられる。
  */
-const VERSION = 'v6';
+const VERSION = 'v7';
 /* 保存版が無いときにネットを待つ上限 */
 const NET_WAIT_MS = 4000;
 /* 裏の更新を重ねて走らせないための最小間隔 */
@@ -108,7 +108,11 @@ function putSafe(name, key, res, trimMax) {
   return openCache(name)
     .then(function (c) { return c.put(key, res); })
     .then(function () {
-      if (trimMax && (++putCount % TRIM_EVERY === 0)) return trimCache(name, trimMax);
+      /* Safari は SW をすぐ眠らせて putCount が 0 に戻るため、起動直後の最初の1回目でも上限を確かめる */
+      if (trimMax) {
+        putCount++;
+        if (putCount === 1 || putCount % TRIM_EVERY === 0) return trimCache(name, trimMax);
+      }
     })
     .catch(function () {});
 }
@@ -127,8 +131,12 @@ function fetchLogo(req, url) {
   return fetch(req);
 }
 
-/* 入れ替えのときは HTTP キャッシュを通さずに取り直す */
-function fresh(u) { return new Request(u, { cache: 'reload' }); }
+/* 入れ替えのときは必ずサーバーへ最新かを確かめる。reload ではなく no-cache にすることで、
+   直前に画面の表示で取ったばかりの同じ版は 304 で受け取り、二重の本体ダウンロードを避ける */
+function fresh(u) { return new Request(u, { cache: 'no-cache', credentials: 'same-origin' }); }
+
+/* ./ と ./index.html は同じファイルなので、通信は ./index.html の1本だけにして両方のキーへ保存する */
+const CODE_FETCH_URLS = CODE_URLS.filter(function (u) { return u !== './'; });
 
 /* 保存版と同じ内容かを ETag / Last-Modified で見比べる。両方無ければ変わったとみなす */
 function sameVersion(oldRes, newRes) {
@@ -141,6 +149,7 @@ function sameVersion(oldRes, newRes) {
 }
 
 /* 全ファイルを先にネットから取り切り、全部そろって成功したときだけ変わった分をまとめて保存する。
+   保存版の ETag / Last-Modified を添えて問い合わせ、304 なら本体の通信も書き換えも省く。
    途中で1つでも失敗したら何も書き換えないので、新旧のファイルが混ざることはない */
 let revalidating = null;
 let lastRevalidate = 0;
@@ -149,20 +158,32 @@ function revalidateCode() {
   if (revalidating) return revalidating;
   if (now - lastRevalidate < REVALIDATE_GAP_MS) return Promise.resolve(false);
   lastRevalidate = now;
-  revalidating = Promise.all(CODE_URLS.map(function (u) {
-    const abs = new URL(u, self.location.href);
-    const key = abs.origin + abs.pathname;
-    return fetch(abs.href, { cache: 'no-cache', credentials: 'same-origin' }).then(function (res) {
-      if (!res || !res.ok || res.redirected) throw new Error('bad ' + u);
-      return { key: key, res: res };
-    });
-  })).then(function (items) {
-    return openCache(CODE).then(function (c) {
-      return Promise.all(items.map(function (it) {
-        return c.match(it.key).then(function (old) {
-          if (sameVersion(old, it.res)) return;
-          return c.put(it.key, it.res);
+  const rootKey = (function () {
+    const a = new URL('./', self.location.href);
+    return a.origin + a.pathname;
+  })();
+  revalidating = openCache(CODE).then(function (c) {
+    return Promise.all(CODE_FETCH_URLS.map(function (u) {
+      const abs = new URL(u, self.location.href);
+      const key = abs.origin + abs.pathname;
+      return c.match(key).then(function (old) {
+        const headers = {};
+        const oe = old && old.headers && old.headers.get('etag');
+        const om = old && old.headers && old.headers.get('last-modified');
+        if (oe) headers['If-None-Match'] = oe;
+        else if (om) headers['If-Modified-Since'] = om;
+        return fetch(abs.href, { cache: 'no-cache', credentials: 'same-origin', headers: headers }).then(function (res) {
+          if (res && res.status === 304 && old) return { u: u, key: key, old: old, res: null };
+          if (!res || !res.ok || res.redirected) throw new Error('bad ' + u);
+          return { u: u, key: key, old: old, res: res };
         });
+      });
+    })).then(function (items) {
+      return Promise.all(items.map(function (it) {
+        if (!it.res || sameVersion(it.old, it.res)) return;
+        const puts = [c.put(it.key, it.res)];
+        if (it.u === './index.html') puts.push(c.put(rootKey, it.res.clone()));
+        return Promise.all(puts);
       }));
     }).then(function () { return true; });
   }).catch(function () {
@@ -176,7 +197,13 @@ function revalidateCode() {
 
 self.addEventListener('install', function (e) {
   e.waitUntil(Promise.all([
-    openCache(CODE).then(function (c) { return c.addAll(CODE_URLS.map(fresh)); }),
+    openCache(CODE).then(function (c) {
+      return c.addAll(CODE_FETCH_URLS.map(fresh)).then(function () {
+        return c.match('./index.html').then(function (r) {
+          if (r) return c.put('./', r.clone());
+        });
+      });
+    }),
     /* 部品は1つ欠けても入れ替えを止めない。欠けた物は使うときに取りに行く */
     openCache(ASSET).then(function (c) {
       return Promise.all(ASSET_URLS.map(function (u) { return c.add(fresh(u)).catch(function () {}); }));

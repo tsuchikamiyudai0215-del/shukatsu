@@ -26,7 +26,8 @@ function lockScroll(on) {
   } else {
     de.style.overflow = '';
     document.body.style.overflow = '';
-    window.scrollTo(0, st.lockY);
+    /* 位置が変わっていないのに scrollTo を呼ぶと、overflow を戻した直後のページ全体に強制レイアウトが走るため省く */
+    if (window.scrollY !== st.lockY) window.scrollTo(0, st.lockY);
   }
 }
 
