@@ -181,8 +181,10 @@ function revalidateCode() {
     })).then(function (items) {
       return Promise.all(items.map(function (it) {
         if (!it.res || sameVersion(it.old, it.res)) return;
+        /* 保存すると中身を読み終えて複製できなくなるので、./ の分は保存する前に複製しておく */
+        const root = it.u === './index.html' ? it.res.clone() : null;
         const puts = [c.put(it.key, it.res)];
-        if (it.u === './index.html') puts.push(c.put(rootKey, it.res.clone()));
+        if (root) puts.push(c.put(rootKey, root));
         return Promise.all(puts);
       }));
     }).then(function () { return true; });

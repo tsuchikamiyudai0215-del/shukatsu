@@ -19,8 +19,20 @@ function env(net) {
   const keyOf = (k) => (typeof k === 'string' ? new URL(k, BASE).href : k.url);
   class Cache {
     constructor() { this.m = new Map(); this.puts = 0; }
-    async put(k, r) { this.puts++; this.m.delete(keyOf(k)); this.m.set(keyOf(k), r); }
-    async match(k) { return this.m.get(keyOf(k)); }
+    /* 本物の put は呼んだ時点で中身を読み始めるので、await の前に「読んだ」にする */
+    put(k, r) {
+      if (r && typeof r === 'object') {
+        if (r.bodyUsed) return Promise.reject(new TypeError('Response body is already used'));
+        r.bodyUsed = true;
+      }
+      this.puts++; this.m.delete(keyOf(k)); this.m.set(keyOf(k), r);
+      return Promise.resolve();
+    }
+    /* 本物の match は、毎回まだ読んでいない新しい応答を返す */
+    async match(k) {
+      const r = this.m.get(keyOf(k));
+      return r && typeof r === 'object' ? Object.assign({}, r, { bodyUsed: false }) : r;
+    }
     async add(k) { const r = await E.net(keyOf(k), {}); if (!r.ok) throw Error('add failed ' + keyOf(k)); await this.put(k, r); }
     async addAll(a) { for (const k of a) await this.add(k); }
     async keys() { return [...this.m.keys()].map((url) => ({ url })); }
@@ -73,7 +85,12 @@ const R = (o = {}) => {
     redirected: !!o.redirected,
     url: o.url || '',
     headers: { get: (k) => hdrs[k.toLowerCase()] ?? hdrs[k] ?? null },
-    clone() { return this; },
+    /* 本物と同じく、中身を読んだ（保存した）あとは複製できない。ここが緩いと、保存してから複製する誤りを見逃す */
+    bodyUsed: false,
+    clone() {
+      if (this.bodyUsed) throw new TypeError('Response body is already used');
+      return Object.assign({}, this, { bodyUsed: false });
+    },
     tag: o.tag
   };
 };
@@ -249,6 +266,19 @@ test('入れ替えと裏の更新：./ と ./index.html は1回の取得で両�
   assert.equal(htmlFetches, 1);
   assert.equal(codeCache.puts, putsBefore);
   assert.equal((await codeCache.match('./')).tag, 'v1');
+});
+
+test('裏の更新：index.html が変わった回も、./ と ./index.html と JS をそろって新しくする', async () => {
+  const E = env(async () => R({ tag: 'v1', headers: { etag: '"etag-1"' } }));
+  await E.fire('install', {});
+  const codeCache = await E.cache(CODE);
+  /* 次の版を出した。全部のファイルの ETag が変わる */
+  E.net = async () => R({ tag: 'v2', headers: { etag: '"etag-2"' } });
+  E.ctx.Date = { now: () => Date.now() + 10000 };
+  await E.fire('message', { data: 'revalidate' });
+  assert.equal((await codeCache.match('./index.html')).tag, 'v2');
+  assert.equal((await codeCache.match('./')).tag, 'v2');
+  assert.equal((await codeCache.match('./js/boot.js')).tag, 'v2');
 });
 
 test('ロゴ：SW が眠って数え直しになっても、起動後の最初の1枚目で件数の上限を確かめる', async () => {
