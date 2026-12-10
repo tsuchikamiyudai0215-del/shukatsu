@@ -1,0 +1,154 @@
+/*
+ * WebKit（Safari の仲間）で、手元のサーバーの画面をひととおり触って確かめる。
+ * Windows の WebKit は iPhone の Safari と描き方や速さが違うので、見るのは「崩れないか・エラーが出ないか・CSS が効くか」だけ。
+ *
+ * 使い方：手元のサーバー（npm run dev など、http://localhost:8788）を立ててから
+ *   node scripts/webkit-check.mjs [画像を置くフォルダ]
+ */
+import { webkit, devices } from 'playwright';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const BASE = process.env.BASE || 'http://localhost:8788/v2/';
+const OUT = path.resolve(process.argv[2] || 'webkit-shots');
+fs.mkdirSync(OUT, { recursive: true });
+
+const browser = await webkit.launch();
+const ctx = await browser.newContext({ ...devices['iPhone 13'] });
+const page = await ctx.newPage();
+const errors = [];
+page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
+page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
+
+const results = [];
+const check = (name, ok, note = '') => results.push({ name, ok: !!ok, note });
+const shot = (name) => page.screenshot({ path: path.join(OUT, name + '.png') });
+const wait = (ms) => page.waitForTimeout(ms);
+
+await page.goto(BASE);
+/* 試験用の接続先（手元のサーバーの模擬 GAS）。本物の鍵ではない */
+const url = page.getByPlaceholder('https://script.google.com/macros/s/.../exec');
+if (await url.count()) {
+  await url.fill(new URL('/api', BASE).href);
+  await page.getByPlaceholder('スクリプトのプロパティの API_KEY').fill('dev-key');
+  await page.getByRole('button', { name: '接続する' }).click();
+}
+await page.waitForSelector('#view .row', { timeout: 20000 });
+await wait(800);
+
+const env = await page.evaluate(() => ({
+  ios: document.documentElement.classList.contains('ios') || document.body.classList.contains('ios'),
+  cvHidden: CSS.supports('content-visibility', 'hidden'),
+  clip: CSS.supports('overflow', 'clip'),
+  mask: CSS.supports('mask-image', 'linear-gradient(#000,transparent)') || CSS.supports('-webkit-mask-image', 'linear-gradient(#000,transparent)'),
+  ua: navigator.userAgent
+}));
+check('iPhone 用の見た目（.ios）が効いている', env.ios);
+check('content-visibility:hidden が使える', true, env.cvHidden ? '使える' : '使えない（display:none に落ちる）');
+check('overflow:clip が使える', true, env.clip ? '使える' : '使えない（hidden に落ちる）');
+check('チップの右端を薄くする mask が使える', env.mask);
+await shot('01-list');
+
+/* 行の見た目：横並びで、高さがつぶれていない */
+const row = await page.evaluate(() => {
+  const r = document.querySelector('#view .row').getBoundingClientRect();
+  return { w: Math.round(r.width), h: Math.round(r.height) };
+});
+check('一覧の行が正しい大きさ', row.w > 300 && row.h > 60, row.w + '×' + row.h);
+
+/* 絞り込み：選んだチップの数字が黒、ほかのレーンが隠れる */
+await page.click('.chiprow [data-v="todo"]');
+await wait(500);
+const filt = await page.evaluate(() => ({
+  color: getComputedStyle(document.querySelector('.chiprow [data-v="todo"] b')).color,
+  lanes: [...document.querySelectorAll('#view .lane')].filter((l) => l.getBoundingClientRect().height > 0).length
+}));
+check('選んだチップの数字が黒', filt.color === 'rgb(0, 0, 0)', filt.color);
+check('絞り込むと1つのレーンだけ見える', filt.lanes === 1, filt.lanes + 'レーン');
+await page.click('.chiprow [data-v="wait"]');
+await wait(900);
+const chip = await page.evaluate(() => {
+  const row = document.querySelector('.chiprow'), b = row.querySelector('[data-v="wait"]').getBoundingClientRect(), r = row.getBoundingClientRect();
+  return { left: Math.round(b.left - r.left), right: Math.round(r.right - b.right) };
+});
+check('端のチップを押すと見える所へ寄る', chip.left >= 0 && chip.right >= 28, '左 ' + chip.left + 'px・右 ' + chip.right + 'px');
+await shot('02-filter-wait');
+await page.click('.chiprow [data-v="all"]');
+await wait(600);
+const all = await page.evaluate(() => [...document.querySelectorAll('#view .lane')].filter((l) => l.getBoundingClientRect().height > 0).length);
+check('「すべて」で全部のレーンが戻る', all > 1, all + 'レーン');
+
+/* 区分の切り替えと記録タブ。#view が1つだけで、裏の枠が見えていない */
+const rows0 = await page.locator('#view .row').count();
+await page.click('#sg1');
+await wait(600);
+await page.click('#sg0');
+await wait(600);
+const rows1 = await page.locator('#view .row').count();
+check('区分を行き来しても一覧が同じ', rows0 === rows1, rows0 + '→' + rows1 + '行');
+await page.click('[data-act="page"][data-v="pass"]');
+await wait(800);
+const pass = await page.evaluate(() => ({
+  cards: document.querySelectorAll('#view .pcard').length,
+  ids: document.querySelectorAll('#view').length,
+  stash: [...document.querySelectorAll('.view-stash')].map((e) => Math.round(e.getBoundingClientRect().height))
+}));
+check('記録タブが出る', pass.cards > 0, pass.cards + '枚');
+check('裏の枠が見えていない', pass.ids === 1 && pass.stash.every((h) => h === 0), '高さ ' + pass.stash.join(','));
+await shot('03-pass');
+await page.click('[data-act="page"][data-v="list"]');
+await wait(800);
+check('一覧へ戻れる', (await page.locator('#view .row').count()) === rows0);
+
+/* 詳細：開く・タブ・締切を保存・閉じる */
+await page.click('#view .lane .row[data-act="open"]');
+await page.waitForSelector('#sheet .card.detail', { timeout: 5000 });
+await wait(700);
+check('詳細が開く', true);
+check('詳細を開くと下のタブバーが隠れる', await page.evaluate(() => document.getElementById('tabbar').classList.contains('sheet-hidden')));
+await shot('04-detail');
+for (const t of ['events', 'route', 'info']) {
+  await page.click(`.tabs [data-act="tab"][data-v="${t}"]`);
+  await wait(400);
+}
+check('詳細のタブを切り替えられる', await page.locator('#sheet .tab-pane').count() === 1);
+const due = page.locator('#coDueD');
+if (await due.count()) {
+  await due.fill('2026-12-24');
+  await page.click('#sheet [data-act="set-due"]');
+  await wait(1500);
+  const toast = await page.textContent('#toast');
+  check('締切を保存できる', /保存しました/.test(toast || ''), toast);
+  check('保存のあとも設定の欄が残る', await page.locator('#setwrap #coPw').count() === 1);
+}
+await page.click('#sheet [data-act="close-detail"]');
+await wait(900);
+check('閉じると下のタブバーが戻る', await page.evaluate(() => !document.getElementById('tabbar').classList.contains('sheet-hidden')));
+
+/* 検索と追加（あとから読む部品） */
+await page.click('[data-act="search"]');
+await wait(800);
+check('検索が開く', await page.locator('#qres, .spotbox').count() > 0);
+await shot('05-search');
+await page.keyboard.press('Escape');
+await wait(600);
+await page.click('[data-act="add"]');
+await wait(800);
+check('追加が開く', await page.locator('#addCard').count() > 0);
+await shot('06-add');
+
+/* SW：Windows の WebKit は SW の対応が限られるので、登録できたかだけ見る */
+const sw = await page.evaluate(async () => {
+  if (!('serviceWorker' in navigator)) return 'このブラウザに SW が無い';
+  const r = await navigator.serviceWorker.getRegistration();
+  return r ? '登録あり' : '登録なし';
+});
+check('SW', true, sw);
+
+check('エラーが出ていない', errors.length === 0, errors.slice(0, 5).join(' / '));
+await browser.close();
+
+console.log('WebKit: ' + env.ua);
+for (const r of results) console.log((r.ok ? '○ ' : '× ') + r.name + (r.note ? '（' + r.note + '）' : ''));
+console.log('画像: ' + OUT);
+process.exitCode = results.every((r) => r.ok) ? 0 : 1;
