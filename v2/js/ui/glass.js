@@ -85,6 +85,40 @@ function statTint(el) {
   if (c.contains('po4')) return '#1C3558';
   return CARD_DARK.tintColor;
 }
+/*
+ * 押したときだけガラスを濃くする。光（GLOW）は押してすぐ立ち上がり、0.2 秒ほど保ってから 1 秒ほどで消えるので、
+ * 押した瞬間に濃くし、離してから光が消えるまで保ってから、ゆっくり元に戻す。速く戻すと、光が残っているうちに
+ * 後ろが透けて白っぽくなる。濃さは毎フレーム読まれるだけなので、変えても撮り直しは起きない
+ */
+const REST_TINT = 0.6;
+const PRESS_TINT = 0.9;
+function deepenOnPress(el, handle) {
+  let tint = REST_TINT, raf = 0, timer = 0;
+  const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - ((-2 * t + 2) ** 2) / 2);
+  const tween = (to, ms) => {
+    cancelAnimationFrame(raf);
+    const from = tint, t0 = performance.now();
+    const step = (now) => {
+      const k = Math.min(1, (now - t0) / ms);
+      tint = from + (to - from) * ease(k);
+      handle.set({ tint });
+      if (k < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+  };
+  /* 濃くするのは一気に。光は押したフレームから立ち上がるので、間に合わないと最初の一瞬だけ白っぽく光る */
+  const down = () => { clearTimeout(timer); cancelAnimationFrame(raf); tint = PRESS_TINT; handle.set({ tint }); };
+  const up = () => { clearTimeout(timer); timer = setTimeout(() => tween(REST_TINT, 700), 900); };
+  el.addEventListener('pointerdown', down);
+  el.addEventListener('pointerup', up);
+  el.addEventListener('pointercancel', up);
+  return () => {
+    clearTimeout(timer); cancelAnimationFrame(raf);
+    el.removeEventListener('pointerdown', down);
+    el.removeEventListener('pointerup', up);
+    el.removeEventListener('pointercancel', up);
+  };
+}
 /** トーストは glass-toast.tsx の OPTICS（Dialog と同じ材質）と SLACK */
 const TOAST_SLACK = { x: 96, y: 240, fixedWidth: true };
 
@@ -109,10 +143,11 @@ export function isAccent(el) {
 const RULES = [
   /* 下のタブバー：まとまった操作を1枚のガラスに（Button Group）。選考／記録のつまみは Tabs のレンズ */
   /* 押したときの光は、色を足さずにガラスの下の色を明るくする。タブバーは記録の灰色のカードの上にあると白っぽく光り、
-     その中を黒いつまみが動いて見えた。濃い紺のガラス（tint 0.9 と CSS の --glass-tint）にして、区分の切り替えと同じ青紫に光らせる */
+     その中を黒いつまみが動いて見えた。ふだんは下が透けてゆがむ 0.6 のまま、光っている間だけ紺（CSS の --glass-tint）を
+     濃くして、区分の切り替えと同じ青紫に光らせる（deepenOnPress） */
   /* レンズを先に付ける。GlassLayer の canvas は host の最初の子でないといけないので、あとから付けて先頭に置く */
   { sel: '#tabbar', kind: 'lens', options: '#tb-list,#tb-pass' },
-  { sel: '#tabbar', kind: 'layer', look: 'bar', props: () => ({ material: 'clear', pull: false, tint: 0.9 }) },
+  { sel: '#tabbar', kind: 'layer', look: 'bar', wire: deepenOnPress, props: () => ({ material: 'clear', pull: false, tint: REST_TINT }) },
   /* 区分の切り替え（Tabs）。下のタブバーと同じ形にそろえるため、溝もガラス1枚にする（レンズが先、理由はタブバーと同じ） */
   { sel: '#seg', kind: 'lens', options: 'button' },
   { sel: '#seg', kind: 'layer', look: 'bar', alone: true, props: () => ({ material: 'clear', pull: false }) },
@@ -215,7 +250,8 @@ function mountOne(el, rule) {
        data-glass-tone はライブラリが自分で書き換えるので、別の印を使う */
     if (rule.look === 'button' && !isAccent(el)) el.setAttribute('data-glass-plain', '');
     const handle = mods.layer.glassLayer(el, rule.props(el));
-    m = { rule, handle, undo() { handle.destroy(); el.removeAttribute('data-glass-host'); el.removeAttribute('data-glass-alone'); delete el.dataset.glassApart; delete el.dataset.glassLook; el.removeAttribute('data-glass-plain'); } };
+    const unwire = rule.wire ? rule.wire(el, handle) : null;
+    m = { rule, handle, undo() { if (unwire) unwire(); handle.destroy(); el.removeAttribute('data-glass-host'); el.removeAttribute('data-glass-alone'); delete el.dataset.glassApart; delete el.dataset.glassLook; el.removeAttribute('data-glass-plain'); } };
   } else if (rule.kind === 'lens') {
     m = { rule, ...mountLens(el, rule) };
   } else if (rule.kind === 'switch') {
