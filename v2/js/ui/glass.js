@@ -108,12 +108,11 @@ export function isAccent(el) {
  */
 const RULES = [
   /* 下のタブバー：まとまった操作を1枚のガラスに（Button Group）。選考／記録のつまみは Tabs のレンズ */
-  /* タブバーの溝は swell: false：押したときの光はつまみ（レンズ）が着地するときの紫の光に任せる。溝にも光を当てると、
-     選考と記録の画面の切り替えで重くなったフレームのあいだ白い光がバー全体に残り、白いバーの中を黒いつまみが動いて見えた。
-     区分の切り替えは画面が入れ替わらず、溝ごと紫に光るのがきれいなので、光を当てたままにする */
+  /* 押したときの光は、色を足さずにガラスの下の色を明るくする。タブバーは記録の灰色のカードの上にあると白っぽく光り、
+     その中を黒いつまみが動いて見えた。濃い紺のガラス（tint 0.9 と CSS の --glass-tint）にして、区分の切り替えと同じ青紫に光らせる */
   /* レンズを先に付ける。GlassLayer の canvas は host の最初の子でないといけないので、あとから付けて先頭に置く */
   { sel: '#tabbar', kind: 'lens', options: '#tb-list,#tb-pass' },
-  { sel: '#tabbar', kind: 'layer', look: 'bar', melt: true, props: () => ({ material: 'clear', pull: false, swell: false }) },
+  { sel: '#tabbar', kind: 'layer', look: 'bar', props: () => ({ material: 'clear', pull: false, tint: 0.9 }) },
   /* 区分の切り替え（Tabs）。下のタブバーと同じ形にそろえるため、溝もガラス1枚にする（レンズが先、理由はタブバーと同じ） */
   { sel: '#seg', kind: 'lens', options: 'button' },
   { sel: '#seg', kind: 'layer', look: 'bar', alone: true, props: () => ({ material: 'clear', pull: false }) },
@@ -211,14 +210,12 @@ function mountOne(el, rule) {
     /* 板の下に貼り付くボタンや alone の部品は、近くのガラスと溶け合わせない（engine.js の cohere） */
     if (rule.alone || el.closest('.primary')) el.setAttribute('data-glass-alone', '');
     if (rule.apart) el.dataset.glassApart = rule.apart;
-    /* 光らせないガラスでも、下をくぐるタイルとは溶け合わせる（engine.js の meltable） */
-    if (rule.melt) el.setAttribute('data-glass-melt', '');
     if (rule.look) el.dataset.glassLook = rule.look;
     /* clear にしたボタンは、元の塗りに合わせた文字色（白い板の黒など）だと読めないので、CSS で白にそろえる。
        data-glass-tone はライブラリが自分で書き換えるので、別の印を使う */
     if (rule.look === 'button' && !isAccent(el)) el.setAttribute('data-glass-plain', '');
     const handle = mods.layer.glassLayer(el, rule.props(el));
-    m = { rule, handle, undo() { handle.destroy(); el.removeAttribute('data-glass-host'); el.removeAttribute('data-glass-alone'); delete el.dataset.glassApart; el.removeAttribute('data-glass-melt'); delete el.dataset.glassLook; el.removeAttribute('data-glass-plain'); } };
+    m = { rule, handle, undo() { handle.destroy(); el.removeAttribute('data-glass-host'); el.removeAttribute('data-glass-alone'); delete el.dataset.glassApart; delete el.dataset.glassLook; el.removeAttribute('data-glass-plain'); } };
   } else if (rule.kind === 'lens') {
     m = { rule, ...mountLens(el, rule) };
   } else if (rule.kind === 'switch') {

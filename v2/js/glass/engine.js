@@ -1,9 +1,8 @@
 // 就活ボードへの移植：Liquid Glass UI（https://github.com/bilalgursen/liquid-glass）の engine.ts から型を外しただけのもの。
-// 中身は変えていない（import の行き先に .js を付けたのと、行末の空白を落としたのを除く）。4か所だけ足した（「就活ボード：」の印）：
+// 中身は変えていない（import の行き先に .js を付けたのと、行末の空白を落としたのを除く）。3か所だけ足した（「就活ボード：」の印）：
 // data-glass-alone の付いたボタンは、近くのガラスと溶け合わせない（cohere）。詳細の下に貼り付くボタンが、後ろを流れるボタンと溶けて形が崩れるため。
 // data-glass-apart が同じ値のボタンどうしも溶け合わせない。一覧のタイルどうしはくっつけず、浮いているタブバーとだけ溶け合わせるため。
 // z-index がはっきり上のガラスは、溶け合っても自分の形の中を自分の色と縁で描く。タブバーが下をくぐるタイルに地と縁を取られないため。
-// data-glass-melt の付いたガラスは、押しても光らなくても溶け合う。タブバーの溝は光らせずに、タイルとはくっつけたいため。
 // MIT License — Copyright (c) 2026 Bilal Abdullah Gürşen。全文は js/glass/LICENSE にある。
 
 // Liquid Glass engine — one shared WebGL2 context that draws every glass surface on the
@@ -2143,8 +2142,6 @@ function createEngine()                     {
   const lights = new Map                ()
   let relit = false
   const hostOf = (v           ) => v.canvas.parentElement
-  // 就活ボード：押しても光らないガラスでも、data-glass-melt が付いていれば近くのボタンと溶け合う
-  const meltable = (v           ) => v.button === true || !!hostOf(v)?.hasAttribute('data-glass-melt')
   /** The pointer is on this glass: inside its body, and on its host (not on something lying over it). */
   const onBlob = (s     ) => !!s.blob && Math.abs(beam.x - (s.sx - s.bodyX + s.blob.x)) <= s.blob.hx && Math.abs(beam.y - (s.sy + s.blob.y)) <= s.blob.hy
   const under = (v           , s     ) => {
@@ -2488,7 +2485,7 @@ function createEngine()                     {
     const pool         = []
     const showing = new Set           ()
     for (const v of views) {
-      if (!meltable(v) || !v.visible || hostOf(v)?.hasAttribute('data-glass-alone')) continue
+      if (v.button !== true || !v.visible || hostOf(v)?.hasAttribute('data-glass-alone')) continue
       showing.add(v)
       let m = lensOf.get(v)
       if (m === undefined) lensOf.set(v, (m = v.lens(false)))
@@ -2556,7 +2553,7 @@ function createEngine()                     {
     const r = m.refraction
     if (!r?.part || skip || (r.blur ?? 0) > 0 || (r.radial ?? 0) > 0 || (r.bezel && r.bezel.depth > 0) || r.magnify <= -1) return null
     if (m.blob || (m.droplet && m.droplet.r > 0) || m.droplets?.length) return null
-    if (meltable(v) && COHESION.on && nears.get(v)?.length) return null
+    if (v.button === true && COHESION.on && nears.get(v)?.length) return null
     const unit = m.unit
     const s = r.magnify >= 0 ? 1 : 1 / (1 + r.magnify)
     const hx = Math.max(m.hx, unit / 2) + 2
@@ -2971,7 +2968,7 @@ function createEngine()                     {
     if (light) set('uLight', light[0] / unit, light[1] / unit, light[2] / unit, light[3])
     else set('uLight', 0, 0, 1, 0)
     // The glass it melts into (COHESION), as its shader takes them (see uNear in FRAGMENT).
-    const near = meltable(v) && COHESION.on ? nears.get(v) : undefined
+    const near = v.button === true && COHESION.on ? nears.get(v) : undefined
     const count = near ? Math.min(NEAR, near.length / NEAR_VALUES) : 0
     set('uNearCount', count)
     if (count) set('uNearFade', Math.max(0.01, COHESION.lightFade))
@@ -3131,7 +3128,7 @@ function createEngine()                     {
       const flashing = stepFlash(v, dt, still)
       const glowing = lit || flashing
       if (moving || glowing) running = busy = true
-      const melts = melting && meltable(v)
+      const melts = melting && v.button === true
       if (melts && v.visible !== shownButtons.has(v)) regroup = true
       // Its picture of the surroundings is on its way to the next (MIRROR.fade): it is drawn on
       // this frame too, and puts itself back for as long as that lasts. (Glass out of sight is
