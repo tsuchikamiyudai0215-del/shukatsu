@@ -101,6 +101,9 @@ test('ガラス：表どおりに付き、部品が消えたら外れる', async
   /* タイルの縁はうっすら。区分の切り替えは下のタブバーと同じくガラス1枚の溝を持つ */
   assert.ok(tile('c1').props.optics.dark.borderAlpha < 0.2);
   assert.ok(log.layer.some((l) => l.host.id === 'seg'));
+  /* 浮いているタブバーと下をくぐるタイルは溶け合わせない */
+  assert.ok(document.getElementById('tabbar').hasAttribute('data-glass-alone'));
+  assert.ok(document.querySelector('.row[data-id="c1"]').hasAttribute('data-glass-alone'));
   assert.equal(document.getElementById('seg').firstElementChild.tagName, 'CANVAS');
   /* GlassLayer の canvas は先頭の子：タブバーはつまみより後に付けて先頭に置く */
   assert.equal(document.getElementById('tabbar').firstElementChild.tagName, 'CANVAS');

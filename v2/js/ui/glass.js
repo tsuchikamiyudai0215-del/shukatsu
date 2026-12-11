@@ -96,10 +96,10 @@ const RULES = [
   /* 下のタブバー：まとまった操作を1枚のガラスに（Button Group）。選考／記録のつまみは Tabs のレンズ */
   /* レンズを先に付ける。GlassLayer の canvas は host の最初の子でないといけないので、あとから付けて先頭に置く */
   { sel: '#tabbar', kind: 'lens', options: '#tb-list,#tb-pass' },
-  { sel: '#tabbar', kind: 'layer', look: 'bar', props: () => ({ material: 'clear', pull: false }) },
+  { sel: '#tabbar', kind: 'layer', look: 'bar', alone: true, props: () => ({ material: 'clear', pull: false }) },
   /* 区分の切り替え（Tabs）。下のタブバーと同じ形にそろえるため、溝もガラス1枚にする（レンズが先、理由はタブバーと同じ） */
   { sel: '#seg', kind: 'lens', options: 'button' },
-  { sel: '#seg', kind: 'layer', look: 'bar', props: () => ({ material: 'clear', pull: false }) },
+  { sel: '#seg', kind: 'layer', look: 'bar', alone: true, props: () => ({ material: 'clear', pull: false }) },
   /* 絞り込みチップ（Tabs）。横に送れるよう、指の横の動きはスクロールに渡す */
   /* 横に流れる箱（.chiprow）ではなく、その中の列（.chiptrack）に付ける。箱に付けると、送ったときにつまみが元の位置に残る */
   { sel: '.chiptrack', kind: 'lens', options: 'button[data-v]', role: 'radio', touch: 'pan-x' },
@@ -108,8 +108,10 @@ const RULES = [
   /* シート（詳細・追加・設定・検索）：Dialog のガラス。下から上がってくる・指で引かれるので、縦に余裕を持った絵を使う */
   { sel: '.sheet > .card, #side > .card, .sheet .spotbox', kind: 'layer', look: 'pane',
     props: () => ({ material: 'clear', tint: SHEET_TINT, blur: SHEET_BLUR, swell: false, slack: { y: Math.round(Math.min(window.innerHeight || 800, 900)) }, optics: sheetOptics() }) },
+  /* タブバー・区分の切り替え・タイルは alone：ライブラリは近くのガラスのボタンどうしを溶け合わせるが、
+     タブバーは一覧より手前に浮いているので、下をくぐるタイルとくっつくと形が崩れる（タブバーの縁が消えたり、タイルが伸びてつながったりする） */
   /* 一覧のタイルと上の帯（Card のガラス）。押すと光り、少しふくらむ。参加決定・内定・締切間近は、その色のガラスにする */
-  { sel: '.row, .stripitem', kind: 'layer', look: 'tile',
+  { sel: '.row, .stripitem', kind: 'layer', look: 'tile', alone: true,
     props: (el) => ({ material: 'clear', tint: CARD_DARK.tint, blur: 3, pull: false, except: TILE_EXCEPT, optics: { ...CARD_OPTICS, dark: { ...CARD_DARK, ...TILE_EDGE, tintColor: tileTint(el) } } }) },
   /* ボタン（Button）：塗ったものは tinted、ほかは clear */
   { sel: '.big', kind: 'layer', look: 'button', props: (el) => ({ material: isAccent(el) ? 'tinted' : 'clear' }) },
@@ -186,8 +188,8 @@ function mountOne(el, rule) {
   let m = null;
   if (rule.kind === 'layer') {
     el.setAttribute('data-glass-host', '');
-    /* 板の下に貼り付くボタンは、後ろを流れるボタンと溶け合わせない（engine.js の cohere） */
-    if (el.closest('.primary')) el.setAttribute('data-glass-alone', '');
+    /* 板の下に貼り付くボタンや alone の部品は、近くのガラスと溶け合わせない（engine.js の cohere） */
+    if (rule.alone || el.closest('.primary')) el.setAttribute('data-glass-alone', '');
     if (rule.look) el.dataset.glassLook = rule.look;
     /* clear にしたボタンは、元の塗りに合わせた文字色（白い板の黒など）だと読めないので、CSS で白にそろえる。
        data-glass-tone はライブラリが自分で書き換えるので、別の印を使う */
