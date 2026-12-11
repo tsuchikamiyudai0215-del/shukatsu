@@ -254,13 +254,14 @@ button,select,input{font-family:var(--body)}
 .grab{width:40px;height:5px;background:rgba(255,255,255,.3);border-radius:3px;margin:0 auto 16px;
   transition:background .2s var(--ease);flex:0 0 auto}
 .card.drag .grab{background:rgba(255,255,255,.7)}
-.sheet.out{opacity:0}
+/* 閉じるとき、暗幕はカードがほぼ下へ抜けてから薄くする。カードは暗幕の中にあるので、すぐ薄くすると
+   画面の途中でカードまで半透けになり、後ろの一覧と重なって残像に見える */
+.sheet.out{opacity:0;transition:opacity .16s var(--ease) .14s}
 .sheet.out .card{transform:translate3d(0,100%,0) scale(.97);transition:transform .3s var(--out)}
 .sheet .card.drag{transition:none}
 .sheet .card.spring{transition:transform .58s var(--spring)}
-.sheet .card.fly{transition:transform .26s var(--out),opacity .22s var(--ease);
-  will-change:transform,opacity;backface-visibility:hidden}
-.sheet.out .card.fly{transition:transform .26s var(--out),opacity .22s var(--ease) !important}
+.sheet .card.fly{transition:transform .26s var(--out);will-change:transform;backface-visibility:hidden}
+.sheet.out .card.fly{transition:transform .26s var(--out) !important}
 .sideclose{position:absolute;top:14px;right:14px;width:32px;height:32px;border-radius:16px;
   background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.2);color:var(--muted);
   /* × は文字でなく線で描く。文字だと字体ごとに上下の余白が違い、丸の真ん中からずれる */
@@ -792,6 +793,8 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
     transition:transform .5s var(--spring),opacity .22s var(--ease)}
   .sheet.is-active .card{transform:scale(1) translate3d(0,0,0);opacity:1}
   .sheet.out .card{transform:scale(.94);opacity:0}
+  /* 広い画面のカードは真ん中で縮んで消えるので、暗幕も遅らせずに一緒に薄くする */
+  .sheet.out{transition:opacity .28s var(--ease)}
   .lanes{display:block}
   .rows{display:grid;grid-template-columns:1fr 1fr;gap:0 24px;align-items:stretch}
   .lanes.single .rows{grid-template-columns:1fr;max-width:620px}

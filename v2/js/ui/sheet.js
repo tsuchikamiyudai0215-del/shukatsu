@@ -235,8 +235,8 @@ function bindGesture() {
     const h = window.innerHeight;
     card.classList.remove('drag');
     card.classList.add('fly');
+    /* カードは透明にせず、下へ送るだけで消す。透明にすると、まだ画面の途中にいるうちに半透けになり、後ろの一覧と重なって残像に見える */
     card.style.transform = 'translate3d(0,' + Math.max(h, dy + 400) + 'px,0) scale(.96)';
-    card.style.opacity = '0';
     sheet.classList.remove('is-active');
     sheet.classList.add('out');
     setSheetOpenClass(false);
@@ -246,7 +246,8 @@ function bindGesture() {
       st.dismissTimer = 0;
       if (!isWide() && st.pushed) window.history.back();
       else closeOverlay();
-    }, 240);
+    /* 暗幕が薄くなり終わる（0.14秒待って0.16秒）まで待つ。早く消すと、暗幕が途中でぷつっと消える */
+    }, 300);
   }
 }
 
