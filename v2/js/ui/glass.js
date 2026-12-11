@@ -34,6 +34,13 @@ const PANE = { borderColor: '#000000', borderAlpha: 0.08, borderWidth: 0.3, fros
 const PANE_DARK = { tintColor: '#000000', borderColor: '#ffffff', borderAlpha: 0.79 };
 const PANE_TINT = 0.6;
 const PANE_BLUR = 10.25;
+/*
+ * シートは画面のほとんどをおおうので、Dialog の値のままだと後ろが透けすぎる。参加決定の緑のタイルが
+ * 色を強める設定（saturation 1.5）で濃くなり、シート全体が緑がかって見えた。後ろは気配だけにして、色は足さない
+ */
+const SHEET_TINT = 0.84;
+const SHEET_BLUR = 18;
+const sheetOptics = () => { const o = paneOptics(); return { ...o, saturation: 1, dark: { ...o.dark, tint: SHEET_TINT } }; };
 /** GlassCard が Dialog の値をまとめる形（glass-card.tsx の useMemo と同じ順で重ねる） */
 const paneOptics = () => ({
   ...CARD_OPTICS, ...PANE,
@@ -50,9 +57,10 @@ const FIELD = {
  * タイルのガラスが写さないもの。画面に貼り付く部品（上のチップの列・下のタブバーなど）はタイルより手前にあるので、
  * 後ろとして写すのは見え方としても違う。写すと、スクロールでタイルがその下をくぐるたびに撮り直しになり、スクロールが重くなる。
  * 隣のタイルも写さない。ガラスのタイルは押すとふくらむので大きさが直に書き込まれ、ライブラリは「動くかもしれない」と見て
- * スクロールのたびに撮り直す。タイルの間は 9px あき、縁で曲がって映るのはわずかなので、外しても見た目はほぼ変わらない
+ * スクロールのたびに撮り直す。タイルの間は 9px あき、縁で曲がって映るのはわずかなので、外しても見た目はほぼ変わらない。
+ * 詳細などのシートも写さない。写すと、シートを閉じたあともタイルの中にシートの数字や明るさがしばらく残って、残像に見える
  */
-const TILE_EXCEPT = '.row, .stripitem, .chips, #tabbar, #ptr, #stale, #toast, #busy';
+const TILE_EXCEPT = '.row, .stripitem, .chips, #tabbar, #ptr, #stale, #toast, #busy, #sheet, #side, .sheet';
 /* タイルの縁。Card の白い縁（.45）は1枚なら映えるが、タイルが縦に何十枚も並ぶと白い線ばかりが目立つので、うっすらにする */
 const TILE_EDGE = { borderAlpha: 0.12 };
 /** タイルのガラスの色。ふだんは Card の暗い色、参加決定・内定は緑、締切間近は赤に寄せる */
@@ -99,7 +107,7 @@ const RULES = [
   { sel: '.tabs .tabseg', kind: 'lens', options: '[data-act="tab"]' },
   /* シート（詳細・追加・設定・検索）：Dialog のガラス。下から上がってくる・指で引かれるので、縦に余裕を持った絵を使う */
   { sel: '.sheet > .card, #side > .card, .sheet .spotbox', kind: 'layer', look: 'pane',
-    props: () => ({ material: 'clear', tint: PANE_TINT, blur: PANE_BLUR, swell: false, slack: { y: Math.round(Math.min(window.innerHeight || 800, 900)) }, optics: paneOptics() }) },
+    props: () => ({ material: 'clear', tint: SHEET_TINT, blur: SHEET_BLUR, swell: false, slack: { y: Math.round(Math.min(window.innerHeight || 800, 900)) }, optics: sheetOptics() }) },
   /* 一覧のタイルと上の帯（Card のガラス）。押すと光り、少しふくらむ。参加決定・内定・締切間近は、その色のガラスにする */
   { sel: '.row, .stripitem', kind: 'layer', look: 'tile',
     props: (el) => ({ material: 'clear', tint: CARD_DARK.tint, blur: 3, pull: false, except: TILE_EXCEPT, optics: { ...CARD_OPTICS, dark: { ...CARD_DARK, ...TILE_EDGE, tintColor: tileTint(el) } } }) },
