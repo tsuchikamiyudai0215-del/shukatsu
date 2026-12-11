@@ -63,6 +63,11 @@ const FIELD = {
 const TILE_EXCEPT = '.row, .stripitem, .chips, #tabbar, #ptr, #stale, #toast, #busy, #sheet, #side, .sheet';
 /* タイルの縁。Card の白い縁（.45）は1枚なら映えるが、タイルが縦に何十枚も並ぶと白い線ばかりが目立つので、うっすらにする */
 const TILE_EDGE = { borderAlpha: 0.12 };
+/*
+ * 塗っていないボタン。ライブラリの clear はぼかし無しなので、後ろの縁や線（カードの下の端・タイルのロゴ）が
+ * くっきり曲がって映り、置き場所しだいでボタンの上と下で色が割れて見えた。すりガラスにして、どこに置いても同じ灰色にそろえる
+ */
+const PLAIN_BUTTON = { material: 'clear', tint: 0.82, blur: 8 };
 /** タイルのガラスの色。ふだんは Card の暗い色、参加決定・内定は緑、締切間近は赤に寄せる */
 function tileTint(el) {
   const c = el.classList;
@@ -114,8 +119,8 @@ const RULES = [
   { sel: '.row, .stripitem', kind: 'layer', look: 'tile', alone: true,
     props: (el) => ({ material: 'clear', tint: CARD_DARK.tint, blur: 3, pull: false, except: TILE_EXCEPT, optics: { ...CARD_OPTICS, dark: { ...CARD_DARK, ...TILE_EDGE, tintColor: tileTint(el) } } }) },
   /* ボタン（Button）：塗ったものは tinted、ほかは clear */
-  { sel: '.big', kind: 'layer', look: 'button', props: (el) => ({ material: isAccent(el) ? 'tinted' : 'clear' }) },
-  { sel: '.sideclose, .gh', kind: 'layer', look: 'button', props: () => ({ material: 'clear' }) },
+  { sel: '.big', kind: 'layer', look: 'button', props: (el) => (isAccent(el) ? { material: 'tinted' } : { ...PLAIN_BUTTON }) },
+  { sel: '.sideclose, .gh', kind: 'layer', look: 'button', props: () => ({ ...PLAIN_BUTTON }) },
   /* 「取り消す」などのお知らせ（Toast のガラス） */
   { sel: '#toast', kind: 'layer', look: 'toast',
     props: () => ({ material: 'clear', tint: PANE_TINT, blur: PANE_BLUR, swell: false, slack: TOAST_SLACK, optics: paneOptics() }) },
