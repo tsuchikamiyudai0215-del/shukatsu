@@ -1,7 +1,8 @@
 /* eslint-disable */
 // MIT License — Copyright (c) 2026 Bilal Abdullah Gürşen — https://github.com/bilalgursen/liquid-glass 全文は同じフォルダの LICENSE にある。
 // 就活ボードへの移植：Liquid Glass UI の glass-lens.tsx を React 抜きで動くようにしたもの。
-// 1か所だけ足した：root の data-glass-touch があれば、それを touch-action にする（横に送るチップの列で、指の横の動きをスクロールに渡すため）。
+// 2か所だけ足した：root の data-glass-touch があれば、それを touch-action にする（横に送るチップの列で、指の横の動きをスクロールに渡すため）。
+// root の CSS の --glass-track があれば、それを溝の色にする（「就活ボード：」の印。溝がガラスで背景が透明だと、動くつまみが黒い塊になるため）。
 // useEffect の本体はそのまま使い、React の殻だけを glassLens() に置き換えた。型を外しただけで、数字は変えていない。
 //
 // 元の説明：
@@ -455,9 +456,13 @@ export function glassLens(root0, { orientation, disabled = false } = {}) {
       if (b.width < 2 || b.height < 2) return null
       const c = engine.resolveColor(getComputedStyle(hl).backgroundColor)
       color = [c[0], c[1], c[2]]
-      const s = engine.resolveColor(surfaceColorOf(root.parentElement))
+      // 就活ボード：溝がガラス（背景は透明）のときは、CSS の --glass-track で溝の色を渡せる。動くつまみはこの色を透かして描くので、
+      // 渡さないとページの地（黒）が使われ、黒い塊に見える
+      const rs = getComputedStyle(root)
+      const given = rs.getPropertyValue('--glass-track').trim()
+      const s = engine.resolveColor(given || surfaceColorOf(root.parentElement))
       surface = [s[0], s[1], s[2]]
-      const t = engine.resolveColor(getComputedStyle(root).backgroundColor)
+      const t = engine.resolveColor(given || rs.backgroundColor)
       track = [lerp(s[0], t[0], t[3]), lerp(s[1], t[1], t[3]), lerp(s[2], t[2], t[3])]
       const st = getComputedStyle(el)
       if (!active) selectedColor = st.color

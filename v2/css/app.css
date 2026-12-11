@@ -1009,6 +1009,8 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 /* 下のタブバーは黒に近い紺。押して濃くなったとき（glass.js の deepenOnPress）、光が後ろの灰色を明るくして白っぽくならず、
    区分の切り替えと同じ青紫になる。ふだんの薄さでは黒と見分けがつかない */
 .glass-on #tabbar{--glass-tint:#03030B}
+/* 動いているつまみが中に描く溝の色（glass-lens.js）。溝はガラスで背景が透明なので、渡さないと黒い塊になって目立つ */
+.glass-on #tabbar{--glass-track:#2A2A2E}
 
 /* タイル：ガラス（Card）が描けたら、ガラスのふくらみと縁を切らないように、はみ出しを切るのをやめる。
    押したときの縮みはガラスが自分でふくらんで返すので、CSS の縮みはやめる */
