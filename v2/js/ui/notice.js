@@ -8,13 +8,27 @@ let toastCleanTimer = 0;
 let staleTimer = 0;
 let staleReset = 0;
 
+/* 文字は中の箱（.nbody）にだけ書く。お知らせそのものに書くと、ガラス（js/ui/glass.js）が先頭に置いた canvas まで消えるため。
+   箱は display:contents なので、並び方は今までと同じ */
+function bodyOf(el) {
+  let b = el.querySelector(':scope > .nbody');
+  if (!b) {
+    b = document.createElement('span');
+    b.className = 'nbody';
+    el.appendChild(b);
+  }
+  return b;
+}
+
 export function toast(msg, ok) {
   const el = document.getElementById('toast');
   if (!el) return;
   clearTimeout(toastCleanTimer);
-  el.textContent = msg;
+  bodyOf(el).textContent = msg;
   el.classList.remove('undo');
   el.style.borderColor = ok ? 'rgba(48,209,88,.6)' : 'rgba(255,69,58,.6)';
+  /* ガラスのときは縁の色が消えるので、うまくいったか・だめだったかは頭の点の色で見せる */
+  el.dataset.tone = ok ? 'ok' : 'ng';
   el.classList.add('on');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.remove('on'), ok ? 2200 : 3600);
@@ -28,8 +42,10 @@ export function toastUndo(msg, onUndo, ms) {
   const el = document.getElementById('toast');
   if (!el) return;
   clearTimeout(toastCleanTimer);
-  setHtml(el, html`<span>${msg}</span><button type="button">取り消す</button>`);
-  el.querySelector('button').addEventListener('click', (e) => {
+  const body = bodyOf(el);
+  setHtml(body, html`<span>${msg}</span><button type="button">取り消す</button>`);
+  delete el.dataset.tone;
+  body.querySelector('button').addEventListener('click', (e) => {
     e.stopPropagation();
     clearTimeout(toastTimer);
     clearTimeout(toastCleanTimer);
@@ -44,7 +60,7 @@ export function toastUndo(msg, onUndo, ms) {
     /* 消える動きが終わったらボタンを外し、onUndo が握っている会社データの参照を残さない */
     toastCleanTimer = setTimeout(() => {
       toastCleanTimer = 0;
-      if (!el.classList.contains('on')) el.textContent = '';
+      if (!el.classList.contains('on')) bodyOf(el).textContent = '';
     }, 340);
   }, ms);
 }
@@ -55,7 +71,7 @@ export function staleShow(msg) {
   if (!el) return;
   clearTimeout(staleTimer);
   clearTimeout(staleReset);
-  el.textContent = msg || '更新中…';
+  bodyOf(el).textContent = msg || '更新中…';
   el.style.borderColor = msg ? 'rgba(255,69,58,.5)' : 'rgba(255,255,255,.18)';
   el.classList.add('on');
   if (msg) staleTimer = setTimeout(staleHide, 3200);
@@ -68,7 +84,7 @@ export function staleHide() {
   el.classList.remove('on');
   clearTimeout(staleReset);
   staleReset = setTimeout(() => {
-    el.textContent = '更新中…';
+    bodyOf(el).textContent = '更新中…';
     el.style.borderColor = 'rgba(255,255,255,.18)';
   }, 320);
 }

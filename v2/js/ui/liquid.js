@@ -99,6 +99,8 @@ export function attachLiquid(host, ids, onPick, isActive) {
   /* 押していない普段の間は pointermove 等を付けず、常駐のイベント受け手と無駄な発火を減らす */
   const onDown = (e) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
+    /* ガラスのつまみ（js/ui/glass.js）が付いているときは、押す・引くはそちらに任せる */
+    if (host.hasAttribute('data-glass-lens')) return;
     startX = lastX = e.clientX; lastT = Date.now(); vx = 0; moved = false;
     clearTimeout(press);
     if (!tracking) {

@@ -885,3 +885,80 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 .rgate.linked .rjoint::before,.rgate.linked .rjoint::after{border-top:1px dotted rgba(255,255,255,.2)}
 .rjoint .gh{min-width:76px;height:36px;padding:0 14px;font-size:11px}
 .rjoint.on .gh{color:var(--blue);border-color:rgba(10,132,255,.6)}
+
+/* ---------- ガラス（Liquid Glass UI の移植。js/ui/glass.js が付けたときだけ効く） ----------
+   ガラスが描けた部品には data-glass-ready が付き、その部品の CSS の背景・縁・影はガラスの CSS（GLASS_CSS）が消す。
+   ここに書くのは、ガラスのときだけ要らなくなる飾りと、ライブラリの部品に合わせた色と角丸。
+   描けない端末・視差効果を減らす設定では何も付かないので、上の見た目のまま */
+
+/* 選んでいる側の板（GlassTabs の highlight）。つまみはこの板の色と角丸で描かれ、動いている間だけガラスになる。
+   色は GlassTabs の暗い画面の値（neutral-700）。ボタンの中の後ろに敷く（ボタンが重なりの基準を持つので -1 で文字の下に入る） */
+[data-glass-lens] [data-glass-highlight]{position:absolute;inset:0;border-radius:inherit;z-index:-1;
+  background:#404040;pointer-events:none}
+[data-glass-moving] [data-glass-highlight]{opacity:0}
+[data-glass-moving] [role="tab"],[data-glass-moving] [role="radio"]{transition:none}
+[data-glass-lens] .pill{display:none}
+[data-glass-lens] [role="tab"].on,[data-glass-lens] [role="radio"].on{color:#fff}
+/* つまみが通っている間は、選んでいる文字もほかと同じ色に（ガラスの下で読めるように） */
+[data-glass-traveling] [role="tab"].on,[data-glass-traveling] [role="radio"].on{color:var(--muted)}
+
+/* 区分の切り替え：GlassTabs の溝（暗い画面では白の 8%） */
+.seg[data-glass-lens]{background:rgba(255,255,255,.08);border-color:transparent;box-shadow:none}
+.seg[data-glass-lens]::before,.seg[data-glass-lens]::after{display:none}
+.seg[data-glass-lens] button{z-index:auto;isolation:isolate}
+
+/* 下のタブバー：Button Group のガラス1枚。飾りの面と持ち上げたときの縁は要らない */
+.tabbar[data-glass-ready]::before,.tabbar[data-glass-ready]::after{display:none}
+.tabbar[data-glass-ready]{transition:none}
+.tabbar[data-glass-lens] button:not(.ico){isolation:isolate}
+.tabbar[data-glass-ready] .sep{background:rgba(255,255,255,.18)}
+
+/* 絞り込みチップ：選んだチップの白い面はやめて、つまみの板に任せる。数字は種類の色のまま */
+.chiprow[data-glass-lens]{position:relative}
+.chiprow[data-glass-lens] button{isolation:isolate}
+.chiprow[data-glass-lens] button.on{background:linear-gradient(180deg, rgba(255,255,255,0.12) 0%, rgba(255,255,255,0.03) 100%), rgba(22,22,34,0.6);
+  border-color:transparent;box-shadow:none}
+.chiprow[data-glass-lens] button.on b{color:inherit}
+.chiprow[data-glass-lens] button.on[data-v="todo"] b{color:var(--blue)}
+.chiprow[data-glass-lens] button.on[data-v="offer"] b,.chiprow[data-glass-lens] button.on[data-v="fixed"] b{color:var(--go)}
+.chiprow[data-glass-lens] button.on[data-v="wait"] b{color:var(--wait)}
+
+/* 詳細のタブ：下線のタブをやめて、GlassTabs の形（溝の中の板）にする。ガラスが無いときは .tabseg は箱を作らない */
+.tabseg{display:contents}
+.tabs .tabseg[data-glass-lens]{display:inline-flex;position:relative;isolation:isolate;gap:4px;padding:4px;
+  border-radius:999px;background:rgba(255,255,255,.08);align-self:center}
+.tabs:has(.tabseg[data-glass-lens]){border-bottom:none;padding-bottom:2px}
+.tabs .tabseg[data-glass-lens] button{border-bottom:none;border-radius:999px;padding:7px 14px;margin:0;
+  position:relative;isolation:isolate;font-weight:600}
+
+/* シート：Dialog のガラス。いちばんよく押すボタンの下に敷いていた板の色のぼかしは、板がガラスになったので要らない */
+[data-glass-look="pane"][data-glass-ready] .primary{background:none}
+/* ボタン：ライブラリのボタンは丸い端（rounded-full） */
+.glass-on .big,.glass-on .gh{border-radius:999px}
+/* 「取り消す」のお知らせ：Toast のガラスに合わせて丸い端 */
+.glass-on #toast{border-radius:999px}
+/* 切り替え：ガラスのつまみが描けたら、元の白い丸と緑の面は消す（押す・キーボードは input のまま） */
+.glass-sw[data-glass-ready] input.sw{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;cursor:pointer}
+/* お知らせの文字の箱（js/ui/notice.js）。並び方は変えない */
+.nbody{display:contents}
+.glass-on #toast[data-tone][data-glass-ready] .nbody::before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;
+  margin-right:9px;vertical-align:1px;background:var(--go)}
+.glass-on #toast[data-tone="ng"][data-glass-ready] .nbody::before{background:var(--hot)}
+
+/* 動き：ライブラリの Dialog と Toast のばね（ω16・ζ0.6 を 0.6 秒に並べたもの）。弾んで止まる。
+   linear() が使えない古い Safari では、上の --spring のまま */
+.glass-on{--glass-bounce:cubic-bezier(.34,1.3,.5,1)}
+@supports (transition-timing-function: linear(0, 1)){
+  .glass-on{--glass-bounce:linear(0,0.045,0.156,0.303,0.462,0.615,0.752,0.866,0.955,1.02,1.062,1.086,1.094,1.092,1.083,1.07,
+    1.055,1.04,1.027,1.015,1.006,1,0.995,0.992,0.991,0.991,0.992,0.993,0.994,0.996,1)}
+}
+/* 検索の板は Dialog：0.92 から弾んで出る。濃さは先に 0.2 秒で */
+.glass-on .spotbox{animation:glassGrow .6s var(--glass-bounce) both,glassFade .2s var(--ease) both}
+@keyframes glassGrow{from{transform:scale(.92)}to{transform:scale(1)}}
+@keyframes glassFade{from{opacity:0}to{opacity:1}}
+/* お知らせは Toast：0.8 から弾んで出て、消えるときは少しふくらんでぼけながら 0.15 秒で消える */
+.glass-on #toast{transform:translate3d(-50%,0,0) scale(1.03);filter:blur(10px);
+  transition:opacity .15s var(--ease),transform .15s var(--ease),filter .15s var(--ease)}
+.glass-on #toast.on{transform:translate3d(-50%,0,0) scale(1);filter:none;transition:none;
+  animation:glassToastIn .6s var(--glass-bounce) both,glassFade .2s var(--ease) both}
+@keyframes glassToastIn{from{transform:translate3d(-50%,0,0) scale(.8)}to{transform:translate3d(-50%,0,0) scale(1)}}

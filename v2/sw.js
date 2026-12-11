@@ -17,7 +17,7 @@
  *
  * 保存するファイルや方針を変えたら VERSION を上げること。古い保存分が捨てられる。
  */
-const VERSION = 'v7';
+const VERSION = 'v8';
 /* 保存版が無いときにネットを待つ上限 */
 const NET_WAIT_MS = 4000;
 /* 裏の更新を重ねて走らせないための最小間隔 */
@@ -37,12 +37,23 @@ const CODE_URLS = [
   './js/boot.js',
   './js/fallback.js',
   './js/format.js',
+  './js/glass/controls/draw.js',
+  './js/glass/controls/physics.js',
+  './js/glass/controls/refractionMap.js',
+  './js/glass/controls/runtime.js',
+  './js/glass/controls/tokens.js',
+  './js/glass/dom-snapshot.js',
+  './js/glass/engine.js',
+  './js/glass/glass-layer.js',
+  './js/glass/glass-lens.js',
+  './js/glass/glass-switch.js',
   './js/html.js',
   './js/logo.js',
   './js/main.js',
   './js/state.js',
   './js/storage.js',
   './js/store.js',
+  './js/ui/glass.js',
   './js/ui/liquid.js',
   './js/ui/notice.js',
   './js/ui/reorder.js',

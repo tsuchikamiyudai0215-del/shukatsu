@@ -63,7 +63,9 @@ function loadSetup() {
 
 function warmViewsAfterPaint() {
   return new Promise((resolve) => {
-    const go = () => Promise.all([loadDetail(), loadAdd(), loadSearch(), loadSetup()]).then(() => resolve(), () => resolve());
+    /* ガラス（大きい）は画面の部品を読んだあとに読む。待たない：起動の終わり（app.ready）を遅らせないため */
+    const glass = () => { import('./ui/glass.js').then((m) => m.startGlass()).catch(() => {}); };
+    const go = () => Promise.all([loadDetail(), loadAdd(), loadSearch(), loadSetup()]).then(() => { glass(); resolve(); }, () => { glass(); resolve(); });
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => setTimeout(go, 0));
     else setTimeout(go, 0);
   });

@@ -18,7 +18,10 @@ const ctx = await browser.newContext({ ...devices['iPhone 13'] });
 const page = await ctx.newPage();
 const errors = [];
 page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
-page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
+/* ガラス（js/glass/engine.js）は、ほかの所のロゴが絵に使えるかを getImageData で試して、だめなら外す。
+   WebKit はその試しをエラーとして出すが、例外は受け止めていて害は無いので数えない */
+const PROBE = /canvas has been tainted by cross-origin data/;
+page.on('console', (m) => { if (m.type() === 'error' && !PROBE.test(m.text())) errors.push('console: ' + m.text()); });
 /* どのファイルで失敗したかが分からないと直せないので、URL も残す */
 page.on('response', (r) => { if (r.status() >= 400) errors.push(r.status() + ': ' + r.url()); });
 page.on('requestfailed', (r) => errors.push('failed: ' + r.url() + ' ' + (r.failure() || {}).errorText));
@@ -59,6 +62,22 @@ const row = await page.evaluate(() => {
 });
 check('一覧の行が正しい大きさ', row.w > 300 && row.h > 60, row.w + '×' + row.h);
 
+/* ガラス：最初の表示のあとに読むので、描けるまで少し待つ */
+await page.waitForFunction(() => document.documentElement.classList.contains('glass-on') && document.querySelector('#tabbar[data-glass-ready]'), null, { timeout: 8000 }).catch(() => {});
+const glass = await page.evaluate(() => ({
+  on: document.documentElement.classList.contains('glass-on'),
+  bar: !!document.querySelector('#tabbar[data-glass-ready]'),
+  lens: document.querySelectorAll('[data-glass-lens]').length,
+  pill: getComputedStyle(document.querySelector('#seg .pill')).display
+}));
+check('ガラスが付く（WebGL2）', glass.on, glass.on ? '' : '付いていない（WebGL2 が無い・視差効果を減らす設定なら正しい）');
+if (glass.on) {
+  check('下のタブバーがガラスで描ける', glass.bar);
+  check('つまみ（区分・タブバー・チップ）がガラス', glass.lens >= 3, glass.lens + '個');
+  check('元のつまみ（.pill）は隠れる', glass.pill === 'none', glass.pill);
+}
+await shot('01-glass');
+
 /* 絞り込み：選んだチップの数字が黒、ほかのレーンが隠れる */
 await page.click('.chiprow [data-v="todo"]');
 await wait(500);
@@ -66,7 +85,9 @@ const filt = await page.evaluate(() => ({
   color: getComputedStyle(document.querySelector('.chiprow [data-v="todo"] b')).color,
   lanes: [...document.querySelectorAll('#view .lane')].filter((l) => l.getBoundingClientRect().height > 0).length
 }));
-check('選んだチップの数字が黒', filt.color === 'rgb(0, 0, 0)', filt.color);
+/* ガラスのときは選んだチップの板が暗いので、数字は種類の色（予定は青）にしている */
+if (glass.on) check('選んだチップの数字が種類の色', filt.color === 'rgb(10, 132, 255)', filt.color);
+else check('選んだチップの数字が黒', filt.color === 'rgb(0, 0, 0)', filt.color);
 check('絞り込むと1つのレーンだけ見える', filt.lanes === 1, filt.lanes + 'レーン');
 await page.click('.chiprow [data-v="wait"]');
 await wait(900);
@@ -109,6 +130,11 @@ await page.waitForSelector('#sheet .card.detail', { timeout: 5000 });
 await wait(700);
 check('詳細が開く', true);
 check('詳細を開くと下のタブバーが隠れる', await page.evaluate(() => document.getElementById('tabbar').classList.contains('sheet-hidden')));
+if (glass.on) {
+  await page.waitForSelector('#sheet .card.detail[data-glass-ready]', { timeout: 5000 }).catch(() => {});
+  check('詳細のシートがガラスで描ける', await page.locator('#sheet .card.detail[data-glass-ready]').count() === 1);
+  check('詳細のタブがガラスのつまみ', await page.locator('#sheet .tabseg[data-glass-lens]').count() === 1);
+}
 await shot('04-detail');
 for (const t of ['events', 'route', 'info']) {
   await page.click(`.tabs [data-act="tab"][data-v="${t}"]`);
