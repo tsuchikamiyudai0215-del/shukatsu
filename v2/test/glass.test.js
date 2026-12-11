@@ -78,10 +78,11 @@ test('ガラス：表どおりに付き、部品が消えたら外れる', async
   const G = await mod('js/ui/glass.js');
   G.stopGlass();
   const { log, mods } = fakes();
-  /* 一覧の上の区分・チップ、詳細のタブ・ボタン・スイッチを置く */
+  /* 一覧の上の区分・チップ・タイル、詳細のタブ・ボタン・スイッチを置く */
   document.getElementById('app').insertAdjacentHTML('beforeend',
     '<div class="seg" id="seg"><span class="pill"></span><button id="sg0" class="on">A</button><button id="sg1">B</button></div>' +
-    '<div class="chiprow"><button data-v="all" class="on">すべて</button><button data-v="todo">予定</button></div>');
+    '<div class="chiprow"><div class="chiptrack"><button data-v="all" class="on">すべて</button><button data-v="todo">予定</button></div></div>' +
+    '<div class="row is-offer" data-id="c1"></div><div class="row" data-id="c2"></div>');
   G.startGlassWith(mods);
   assert.ok(document.documentElement.classList.contains('glass-on'));
   assert.ok(document.getElementById('glass-css'));
@@ -89,13 +90,18 @@ test('ガラス：表どおりに付き、部品が消えたら外れる', async
   const lensRoots = log.lens.map((r) => r.id || r.className);
   assert.ok(lensRoots.includes('tabbar'));
   assert.ok(lensRoots.includes('seg'));
-  assert.ok(lensRoots.includes('chiprow'));
+  assert.ok(lensRoots.includes('chiptrack'));
   assert.ok(log.layer.some((l) => l.host.id === 'tabbar'));
   assert.ok(log.layer.some((l) => l.host.id === 'toast'));
+  /* タイルは Card のガラス。参加決定は緑のガラス */
+  const tile = (id) => log.layer.find((l) => l.host.dataset && l.host.dataset.id === id);
+  assert.ok(tile('c1') && tile('c2'));
+  assert.equal(tile('c1').props.optics.dark.tintColor, '#1E4A2E');
+  assert.equal(tile('c2').props.optics.dark.tintColor, '#282828');
   /* GlassLayer の canvas は先頭の子：タブバーはつまみより後に付けて先頭に置く */
   assert.equal(document.getElementById('tabbar').firstElementChild.tagName, 'CANVAS');
   /* 選んでいるボタンにつまみの板が入り、役割（role）と選択の状態が付く */
-  const chip = document.querySelector('.chiprow');
+  const chip = document.querySelector('.chiptrack');
   assert.equal(chip.dataset.glassTouch, 'pan-x');
   assert.ok(chip.querySelector('button.on > [data-glass-highlight]'));
   assert.equal(chip.querySelector('button.on').getAttribute('role'), 'radio');
@@ -122,6 +128,8 @@ test('ガラス：表どおりに付き、部品が消えたら外れる', async
   assert.ok(G.glassCount() > n0);
   assert.ok(log.lens.includes(sheet.querySelector('.tabseg')));
   assert.ok(sheet.querySelector('.big').hasAttribute('data-glass-alone'));
+  /* 塗りの無いボタンは文字を白にそろえる印。data-glass-tone はライブラリが書き換えるので使わない */
+  assert.ok(sheet.querySelector('.gh').hasAttribute('data-glass-plain'));
   assert.equal(sheet.querySelector('.gh').hasAttribute('data-glass-alone'), false);
   assert.ok(log.sw.includes(sheet.querySelector('input.sw')));
 

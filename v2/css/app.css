@@ -914,14 +914,14 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 .tabbar[data-glass-ready] .sep{background:rgba(255,255,255,.18)}
 
 /* 絞り込みチップ：選んだチップの白い面はやめて、つまみの板に任せる。数字は種類の色のまま */
-.chiprow[data-glass-lens]{position:relative}
-.chiprow[data-glass-lens] button{isolation:isolate}
-.chiprow[data-glass-lens] button.on{background:linear-gradient(180deg, rgba(255,255,255,0.12) 0%, rgba(255,255,255,0.03) 100%), rgba(22,22,34,0.6);
+.chiptrack[data-glass-lens]{position:relative}
+.chiptrack[data-glass-lens] button{isolation:isolate}
+.chiptrack[data-glass-lens] button.on{background:linear-gradient(180deg, rgba(255,255,255,0.12) 0%, rgba(255,255,255,0.03) 100%), rgba(22,22,34,0.6);
   border-color:transparent;box-shadow:none}
-.chiprow[data-glass-lens] button.on b{color:inherit}
-.chiprow[data-glass-lens] button.on[data-v="todo"] b{color:var(--blue)}
-.chiprow[data-glass-lens] button.on[data-v="offer"] b,.chiprow[data-glass-lens] button.on[data-v="fixed"] b{color:var(--go)}
-.chiprow[data-glass-lens] button.on[data-v="wait"] b{color:var(--wait)}
+.chiptrack[data-glass-lens] button.on b{color:inherit}
+.chiptrack[data-glass-lens] button.on[data-v="todo"] b{color:var(--blue)}
+.chiptrack[data-glass-lens] button.on[data-v="offer"] b,.chiptrack[data-glass-lens] button.on[data-v="fixed"] b{color:var(--go)}
+.chiptrack[data-glass-lens] button.on[data-v="wait"] b{color:var(--wait)}
 
 /* 詳細のタブ：下線のタブをやめて、GlassTabs の形（溝の中の板）にする。ガラスが無いときは .tabseg は箱を作らない */
 .tabseg{display:contents}
@@ -985,8 +985,8 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
    基準が無いと板が列全体に広がり、チップの下に灰色の帯が出る */
 [data-glass-lens] [role="tab"],[data-glass-lens] [role="radio"]{position:relative}
 /* 選んでいないチップは縁も光も無い、透けた灰色の面（「探す」の下のタブのように） */
-.chiprow[data-glass-lens] button{background:rgba(255,255,255,.08);border-color:transparent;box-shadow:none}
-.chiprow[data-glass-lens] button.on{background:rgba(255,255,255,.08);color:#fff}
+.chiptrack[data-glass-lens] button{background:rgba(255,255,255,.08);border-color:transparent;box-shadow:none}
+.chiptrack[data-glass-lens] button.on{background:rgba(255,255,255,.08);color:#fff}
 
 /* シートの中：まとまりと入力欄を半透明にして、ガラスの面を1枚に見せる */
 [data-glass-look="pane"][data-glass-ready] .ig{background:rgba(255,255,255,.075)}
@@ -994,4 +994,21 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 [data-glass-look="pane"][data-glass-ready] .f:focus{background:rgba(255,255,255,.08)}
 [data-glass-look="pane"][data-glass-ready] .ig .f{background:rgba(255,255,255,.08)}
 /* clear のボタンは文字を白に（マイページの白い板の黒文字など） */
-[data-glass-tone="plain"][data-glass-ready]{color:var(--text) !important;font-weight:600}
+[data-glass-plain][data-glass-ready]{color:var(--text) !important;font-weight:600}
+
+/* チップの列：ボタンは中の列（.chiptrack）に並べる。つまみはこの列に付くので、横に送っても一緒に流れる */
+.chiptrack{display:flex;gap:8px;flex:0 0 auto}
+.chiptrack[data-glass-lens]{position:relative}
+/* 押すとつまみが上下にふくらむ。流れる箱は上下もはみ出しを切るので、その分の余白を取って位置は変えない */
+.glass-on .chiprow{padding:10px 0;margin:-8px 0}
+
+/* ボタンのガラスは、後ろが明るく見えても暗いガラスにそろえる（ライブラリは後ろの面の明るさで白いガラスを選ぶ。
+   シートの中の半透明の白いまとまりの上だと、白いガラスになって文字が読めなくなる） */
+.glass-on .gh,.glass-on .big,.glass-on .sideclose{--glass-tint:#000}
+
+/* タイル：ガラス（Card）が描けたら、ガラスのふくらみと縁を切らないように、はみ出しを切るのをやめる。
+   押したときの縮みはガラスが自分でふくらんで返すので、CSS の縮みはやめる */
+.row[data-glass-host],.stripitem[data-glass-host]{overflow:visible;contain:layout style}
+.row[data-glass-ready]:active,.stripitem[data-glass-ready]:active{transform:none}
+/* 終わった会社は薄くするが、ガラスの上では薄くしすぎると読めないので少し濃く */
+.glass-on .row.is-muted{--base-op:.62}

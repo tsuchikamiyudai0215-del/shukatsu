@@ -46,6 +46,21 @@ const FIELD = {
   outlineColor: '#000000', outlineAlpha: 0.13, outlineWidth: 0.85, inner: 0.25, reflection: 0.25, caustic: 0.25, rim: 0.75,
   mirror: 0.25, saturation: 2, shadow: 1.74, shadowSoftness: 4.17, shadowOffset: 1.82, shadowFlush: true
 };
+/*
+ * タイルのガラスが写さないもの。画面に貼り付く部品（上のチップの列・下のタブバーなど）はタイルより手前にあるので、
+ * 後ろとして写すのは見え方としても違う。写すと、スクロールでタイルがその下をくぐるたびに撮り直しになり、スクロールが重くなる。
+ * 隣のタイルも写さない。ガラスのタイルは押すとふくらむので大きさが直に書き込まれ、ライブラリは「動くかもしれない」と見て
+ * スクロールのたびに撮り直す。タイルの間は 9px あき、縁で曲がって映るのはわずかなので、外しても見た目はほぼ変わらない
+ */
+const TILE_EXCEPT = '.row, .stripitem, .chips, #tabbar, #ptr, #stale, #toast, #busy';
+/** タイルのガラスの色。ふだんは Card の暗い色、参加決定・内定は緑、締切間近は赤に寄せる */
+function tileTint(el) {
+  const c = el.classList;
+  if (c.contains('is-offer')) return '#1E4A2E';
+  if (c.contains('is-fixed')) return '#1A3D27';
+  if (c.contains('is-hot')) return '#4A2024';
+  return CARD_DARK.tintColor;
+}
 /** トーストは glass-toast.tsx の OPTICS（Dialog と同じ材質）と SLACK */
 const TOAST_SLACK = { x: 96, y: 240, fixedWidth: true };
 
@@ -75,12 +90,16 @@ const RULES = [
   /* 区分の切り替え（Tabs） */
   { sel: '#seg', kind: 'lens', options: 'button' },
   /* 絞り込みチップ（Tabs）。横に送れるよう、指の横の動きはスクロールに渡す */
-  { sel: '.chiprow', kind: 'lens', options: 'button[data-v]', role: 'radio', touch: 'pan-x' },
+  /* 横に流れる箱（.chiprow）ではなく、その中の列（.chiptrack）に付ける。箱に付けると、送ったときにつまみが元の位置に残る */
+  { sel: '.chiptrack', kind: 'lens', options: 'button[data-v]', role: 'radio', touch: 'pan-x' },
   /* 詳細のタブ（Tabs） */
   { sel: '.tabs .tabseg', kind: 'lens', options: '[data-act="tab"]' },
   /* シート（詳細・追加・設定・検索）：Dialog のガラス。下から上がってくる・指で引かれるので、縦に余裕を持った絵を使う */
   { sel: '.sheet > .card, #side > .card, .sheet .spotbox', kind: 'layer', look: 'pane',
     props: () => ({ material: 'clear', tint: PANE_TINT, blur: PANE_BLUR, swell: false, slack: { y: Math.round(Math.min(window.innerHeight || 800, 900)) }, optics: paneOptics() }) },
+  /* 一覧のタイルと上の帯（Card のガラス）。押すと光り、少しふくらむ。参加決定・内定・締切間近は、その色のガラスにする */
+  { sel: '.row, .stripitem', kind: 'layer', look: 'tile',
+    props: (el) => ({ material: 'clear', tint: CARD_DARK.tint, blur: 3, pull: false, except: TILE_EXCEPT, optics: { ...CARD_OPTICS, dark: { ...CARD_DARK, tintColor: tileTint(el) } } }) },
   /* ボタン（Button）：塗ったものは tinted、ほかは clear */
   { sel: '.big', kind: 'layer', look: 'button', props: (el) => ({ material: isAccent(el) ? 'tinted' : 'clear' }) },
   { sel: '.sideclose, .gh', kind: 'layer', look: 'button', props: () => ({ material: 'clear' }) },
@@ -159,10 +178,11 @@ function mountOne(el, rule) {
     /* 板の下に貼り付くボタンは、後ろを流れるボタンと溶け合わせない（engine.js の cohere） */
     if (el.closest('.primary')) el.setAttribute('data-glass-alone', '');
     if (rule.look) el.dataset.glassLook = rule.look;
-    /* clear にしたボタンは、元の塗りに合わせた文字色（白い板の黒など）だと読めないので、CSS で白にそろえる */
-    if (rule.look === 'button' && !isAccent(el)) el.dataset.glassTone = 'plain';
+    /* clear にしたボタンは、元の塗りに合わせた文字色（白い板の黒など）だと読めないので、CSS で白にそろえる。
+       data-glass-tone はライブラリが自分で書き換えるので、別の印を使う */
+    if (rule.look === 'button' && !isAccent(el)) el.setAttribute('data-glass-plain', '');
     const handle = mods.layer.glassLayer(el, rule.props(el));
-    m = { rule, handle, undo() { handle.destroy(); el.removeAttribute('data-glass-host'); el.removeAttribute('data-glass-alone'); delete el.dataset.glassLook; delete el.dataset.glassTone; } };
+    m = { rule, handle, undo() { handle.destroy(); el.removeAttribute('data-glass-host'); el.removeAttribute('data-glass-alone'); delete el.dataset.glassLook; el.removeAttribute('data-glass-plain'); } };
   } else if (rule.kind === 'lens') {
     m = { rule, ...mountLens(el, rule) };
   } else if (rule.kind === 'switch') {
