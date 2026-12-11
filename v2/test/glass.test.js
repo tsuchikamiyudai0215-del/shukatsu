@@ -195,3 +195,13 @@ test('ライブラリを使ったファイルには、MIT の著作権表示が�
   for (const f of files) assert.match(fs.readFileSync(f, 'utf8').slice(0, 800), /MIT License — Copyright \(c\) 2026 Bilal Abdullah Gürşen/, f);
   assert.match(fs.readFileSync(path.join(dir, 'LICENSE'), 'utf8'), /MIT License/);
 });
+
+test('ボタン：色付き（青など）だけ tinted、白や灰色の塗りは clear にそろえる', async () => {
+  page();
+  const G = await mod('js/ui/glass.js');
+  const b = (bg) => { const e = document.createElement('button'); e.style.background = bg; document.body.appendChild(e); return e; };
+  assert.equal(G.isAccent(b('rgb(10, 132, 255)')), true);
+  assert.equal(G.isAccent(b('#fff')), false);
+  assert.equal(G.isAccent(b('rgb(58, 58, 60)')), false);
+  assert.equal(G.isAccent(b('rgba(10, 132, 255, 0.2)')), false);
+});

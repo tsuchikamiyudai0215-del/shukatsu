@@ -49,12 +49,16 @@ const FIELD = {
 /** トーストは glass-toast.tsx の OPTICS（Dialog と同じ材質）と SLACK */
 const TOAST_SLACK = { x: 96, y: 240, fixedWidth: true };
 
-/** 背景が塗られている（ほぼ不透明な）ボタンは tinted、そうでないものは clear */
-function isFilled(el) {
+/**
+ * 色の付いた（青など）不透明なボタンだけ tinted にする。白や灰色の塗りは clear にそろえる。
+ * iPhone の「探す」も、色付きは「再生」のような要のボタンだけで、ほかは透けたガラス。白い板が1枚だけ光ると浮いて見える
+ */
+export function isAccent(el) {
   const m = /rgba?\(([^)]+)\)/.exec(getComputedStyle(el).backgroundColor || '');
   if (!m) return false;
-  const p = m[1].split(/[\s,/]+/).filter(Boolean);
-  return p.length < 4 || parseFloat(p[3]) > 0.5;
+  const p = m[1].split(/[\s,/]+/).filter(Boolean).map(parseFloat);
+  if (p.length >= 4 && p[3] <= 0.5) return false;
+  return Math.max(p[0], p[1], p[2]) - Math.min(p[0], p[1], p[2]) > 60;
 }
 
 /*
@@ -78,7 +82,7 @@ const RULES = [
   { sel: '.sheet > .card, #side > .card, .sheet .spotbox', kind: 'layer', look: 'pane',
     props: () => ({ material: 'clear', tint: PANE_TINT, blur: PANE_BLUR, swell: false, slack: { y: Math.round(Math.min(window.innerHeight || 800, 900)) }, optics: paneOptics() }) },
   /* ボタン（Button）：塗ったものは tinted、ほかは clear */
-  { sel: '.big', kind: 'layer', look: 'button', props: (el) => ({ material: isFilled(el) ? 'tinted' : 'clear' }) },
+  { sel: '.big', kind: 'layer', look: 'button', props: (el) => ({ material: isAccent(el) ? 'tinted' : 'clear' }) },
   { sel: '.sideclose, .gh', kind: 'layer', look: 'button', props: () => ({ material: 'clear' }) },
   /* 「取り消す」などのお知らせ（Toast のガラス） */
   { sel: '#toast', kind: 'layer', look: 'toast',
@@ -155,8 +159,10 @@ function mountOne(el, rule) {
     /* 板の下に貼り付くボタンは、後ろを流れるボタンと溶け合わせない（engine.js の cohere） */
     if (el.closest('.primary')) el.setAttribute('data-glass-alone', '');
     if (rule.look) el.dataset.glassLook = rule.look;
+    /* clear にしたボタンは、元の塗りに合わせた文字色（白い板の黒など）だと読めないので、CSS で白にそろえる */
+    if (rule.look === 'button' && !isAccent(el)) el.dataset.glassTone = 'plain';
     const handle = mods.layer.glassLayer(el, rule.props(el));
-    m = { rule, handle, undo() { handle.destroy(); el.removeAttribute('data-glass-host'); el.removeAttribute('data-glass-alone'); delete el.dataset.glassLook; } };
+    m = { rule, handle, undo() { handle.destroy(); el.removeAttribute('data-glass-host'); el.removeAttribute('data-glass-alone'); delete el.dataset.glassLook; delete el.dataset.glassTone; } };
   } else if (rule.kind === 'lens') {
     m = { rule, ...mountLens(el, rule) };
   } else if (rule.kind === 'switch') {

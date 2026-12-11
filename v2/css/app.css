@@ -962,3 +962,36 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 .glass-on #toast.on{transform:translate3d(-50%,0,0) scale(1);filter:none;transition:none;
   animation:glassToastIn .6s var(--glass-bounce) both,glassFade .2s var(--ease) both}
 @keyframes glassToastIn{from{transform:translate3d(-50%,0,0) scale(.8)}to{transform:translate3d(-50%,0,0) scale(1)}}
+
+/* ---------- ガラスのときの材質のそろえ方（iPhone の「探す」に合わせる） ----------
+   ガラスは無彩色なので、紺のタイルや不透明な灰色のカードが混ざるとチグハグに見える。
+   ・一覧のタイルは中立の灰色（Apple の暗い画面の段の色）にし、縁にガラスと同じ細い光を入れる
+   ・ガラスのシートの中のまとまりと入力欄は、半透明の白で、後ろのガラスを透かす
+   ・ボタンは青い要のボタンだけ色付き、ほかは透けたガラスで文字は白 */
+.glass-on{
+  --surface:linear-gradient(180deg, rgba(255,255,255,0.12) 0%, rgba(255,255,255,0.065) 100%), rgba(16,16,18,0.6);
+  --surface-hi:linear-gradient(180deg, rgba(255,255,255,0.2) 0%, rgba(255,255,255,0.12) 100%), rgba(16,16,18,0.6);
+  --tile-rim:inset 0 0 0 .5px rgba(255,255,255,.1), inset 0 1px 0 rgba(255,255,255,.12)}
+/* 詳細度を上げない（:where）で、色付きのタイル（参加決定・内定・締切間近）の塗りはそのまま勝たせる */
+:where(.glass-on) .row,:where(.glass-on) .stripitem{background:var(--surface);box-shadow:var(--tile-rim)}
+:where(.glass-on) .row:active{background:var(--surface-hi)}
+:where(.glass-on.ios) .row,:where(.glass-on.ios) .stripitem,:where(.glass-on .ios) .row,:where(.glass-on .ios) .stripitem{
+  background:linear-gradient(180deg,#2B2B2E 0%,#1D1D1F 100%)}
+:where(.glass-on.ios) .row:active,:where(.glass-on .ios) .row:active{background:linear-gradient(180deg,#3C3C3F 0%,#2B2B2E 100%)}
+.glass-on .row.is-fixed,.glass-on .row.is-offer,.glass-on .row.is-hot{box-shadow:var(--tile-rim)}
+.glass-on .pcard{border-color:transparent;box-shadow:var(--tile-rim)}
+
+/* チップ：選んだ板（つまみ）がボタンの中に収まるよう、ボタンを重なりの基準にする。
+   基準が無いと板が列全体に広がり、チップの下に灰色の帯が出る */
+[data-glass-lens] [role="tab"],[data-glass-lens] [role="radio"]{position:relative}
+/* 選んでいないチップは縁も光も無い、透けた灰色の面（「探す」の下のタブのように） */
+.chiprow[data-glass-lens] button{background:rgba(255,255,255,.08);border-color:transparent;box-shadow:none}
+.chiprow[data-glass-lens] button.on{background:rgba(255,255,255,.08);color:#fff}
+
+/* シートの中：まとまりと入力欄を半透明にして、ガラスの面を1枚に見せる */
+[data-glass-look="pane"][data-glass-ready] .ig{background:rgba(255,255,255,.075)}
+[data-glass-look="pane"][data-glass-ready] .f,
+[data-glass-look="pane"][data-glass-ready] .f:focus{background:rgba(255,255,255,.08)}
+[data-glass-look="pane"][data-glass-ready] .ig .f{background:rgba(255,255,255,.08)}
+/* clear のボタンは文字を白に（マイページの白い板の黒文字など） */
+[data-glass-tone="plain"][data-glass-ready]{color:var(--text) !important;font-weight:600}
