@@ -19,6 +19,9 @@ const page = await ctx.newPage();
 const errors = [];
 page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
 page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
+/* どのファイルで失敗したかが分からないと直せないので、URL も残す */
+page.on('response', (r) => { if (r.status() >= 400) errors.push(r.status() + ': ' + r.url()); });
+page.on('requestfailed', (r) => errors.push('failed: ' + r.url() + ' ' + (r.failure() || {}).errorText));
 
 const results = [];
 const check = (name, ok, note = '') => results.push({ name, ok: !!ok, note });
