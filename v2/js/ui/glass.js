@@ -60,7 +60,7 @@ const FIELD = {
  * スクロールのたびに撮り直す。タイルの間は 9px あき、縁で曲がって映るのはわずかなので、外しても見た目はほぼ変わらない。
  * 詳細などのシートも写さない。写すと、シートを閉じたあともタイルの中にシートの数字や明るさがしばらく残って、残像に見える
  */
-const TILE_EXCEPT = '.row, .stripitem, .chips, #tabbar, #ptr, #stale, #toast, #busy, #sheet, #side, .sheet';
+const TILE_EXCEPT = '.row, .stripitem, .pcard, .chips, #tabbar, #ptr, #stale, #toast, #busy, #sheet, #side, .sheet';
 /* タイルの縁。Card の白い縁（.45）は1枚なら映えるが、タイルが縦に何十枚も並ぶと白い線ばかりが目立つので、うっすらにする */
 const TILE_EDGE = { borderAlpha: 0.12 };
 /*
@@ -74,6 +74,15 @@ function tileTint(el) {
   if (c.contains('is-offer')) return '#1E4A2E';
   if (c.contains('is-fixed')) return '#1A3D27';
   if (c.contains('is-hot')) return '#4A2024';
+  return CARD_DARK.tintColor;
+}
+/** 記録のカードのガラスの色。パスポートは青紫、いちばん多い終わり方は赤、結果待ちは青。ほかはタイルと同じ灰色 */
+function statTint(el) {
+  const c = el.classList;
+  if (c.contains('flat')) return CARD_DARK.tintColor;
+  if (c.contains('po1')) return '#2A2C78';
+  if (c.contains('po2')) return '#5A1C28';
+  if (c.contains('po4')) return '#1C3558';
   return CARD_DARK.tintColor;
 }
 /** トーストは glass-toast.tsx の OPTICS（Dialog と同じ材質）と SLACK */
@@ -99,9 +108,12 @@ export function isAccent(el) {
  */
 const RULES = [
   /* 下のタブバー：まとまった操作を1枚のガラスに（Button Group）。選考／記録のつまみは Tabs のレンズ */
+  /* タブバーの溝は swell: false：押したときの光はつまみ（レンズ）が着地するときの紫の光に任せる。溝にも光を当てると、
+     選考と記録の画面の切り替えで重くなったフレームのあいだ白い光がバー全体に残り、白いバーの中を黒いつまみが動いて見えた。
+     区分の切り替えは画面が入れ替わらず、溝ごと紫に光るのがきれいなので、光を当てたままにする */
   /* レンズを先に付ける。GlassLayer の canvas は host の最初の子でないといけないので、あとから付けて先頭に置く */
   { sel: '#tabbar', kind: 'lens', options: '#tb-list,#tb-pass' },
-  { sel: '#tabbar', kind: 'layer', look: 'bar', alone: true, props: () => ({ material: 'clear', pull: false }) },
+  { sel: '#tabbar', kind: 'layer', look: 'bar', melt: true, props: () => ({ material: 'clear', pull: false, swell: false }) },
   /* 区分の切り替え（Tabs）。下のタブバーと同じ形にそろえるため、溝もガラス1枚にする（レンズが先、理由はタブバーと同じ） */
   { sel: '#seg', kind: 'lens', options: 'button' },
   { sel: '#seg', kind: 'layer', look: 'bar', alone: true, props: () => ({ material: 'clear', pull: false }) },
@@ -113,11 +125,14 @@ const RULES = [
   /* シート（詳細・追加・設定・検索）：Dialog のガラス。下から上がってくる・指で引かれるので、縦に余裕を持った絵を使う */
   { sel: '.sheet > .card, #side > .card, .sheet .spotbox', kind: 'layer', look: 'pane',
     props: () => ({ material: 'clear', tint: SHEET_TINT, blur: SHEET_BLUR, swell: false, slack: { y: Math.round(Math.min(window.innerHeight || 800, 900)) }, optics: sheetOptics() }) },
-  /* タブバー・区分の切り替え・タイルは alone：ライブラリは近くのガラスのボタンどうしを溶け合わせるが、
-     タブバーは一覧より手前に浮いているので、下をくぐるタイルとくっつくと形が崩れる（タブバーの縁が消えたり、タイルが伸びてつながったりする） */
+  /* ライブラリは近くのガラスのボタンどうしを溶け合わせる。タイルは下をくぐるタブバーとだけ溶け合わせ、タイルどうしはくっつけない
+     （apart：何十枚もつながって形が崩れるため）。タブバーは z-index が上なので、溶け合っても自分の地と縁を保つ（engine.js） */
   /* 一覧のタイルと上の帯（Card のガラス）。押すと光り、少しふくらむ。参加決定・内定・締切間近は、その色のガラスにする */
-  { sel: '.row, .stripitem', kind: 'layer', look: 'tile', alone: true,
+  { sel: '.row, .stripitem', kind: 'layer', look: 'tile', apart: 'tile',
     props: (el) => ({ material: 'clear', tint: CARD_DARK.tint, blur: 3, pull: false, except: TILE_EXCEPT, optics: { ...CARD_OPTICS, dark: { ...CARD_DARK, ...TILE_EDGE, tintColor: tileTint(el) } } }) },
+  /* 記録のカード：一覧のタイルと同じ Card のガラスにそろえる。押せないので、ふくらみも光も無し */
+  { sel: '.pcard', kind: 'layer', look: 'tile',
+    props: (el) => ({ material: 'clear', tint: CARD_DARK.tint, blur: 3, pull: false, swell: false, except: TILE_EXCEPT, optics: { ...CARD_OPTICS, dark: { ...CARD_DARK, ...TILE_EDGE, tintColor: statTint(el) } } }) },
   /* ボタン（Button）：塗ったものは tinted、ほかは clear */
   { sel: '.big', kind: 'layer', look: 'button', props: (el) => (isAccent(el) ? { material: 'tinted' } : { ...PLAIN_BUTTON }) },
   { sel: '.sideclose, .gh', kind: 'layer', look: 'button', props: () => ({ ...PLAIN_BUTTON }) },
@@ -195,12 +210,15 @@ function mountOne(el, rule) {
     el.setAttribute('data-glass-host', '');
     /* 板の下に貼り付くボタンや alone の部品は、近くのガラスと溶け合わせない（engine.js の cohere） */
     if (rule.alone || el.closest('.primary')) el.setAttribute('data-glass-alone', '');
+    if (rule.apart) el.dataset.glassApart = rule.apart;
+    /* 光らせないガラスでも、下をくぐるタイルとは溶け合わせる（engine.js の meltable） */
+    if (rule.melt) el.setAttribute('data-glass-melt', '');
     if (rule.look) el.dataset.glassLook = rule.look;
     /* clear にしたボタンは、元の塗りに合わせた文字色（白い板の黒など）だと読めないので、CSS で白にそろえる。
        data-glass-tone はライブラリが自分で書き換えるので、別の印を使う */
     if (rule.look === 'button' && !isAccent(el)) el.setAttribute('data-glass-plain', '');
     const handle = mods.layer.glassLayer(el, rule.props(el));
-    m = { rule, handle, undo() { handle.destroy(); el.removeAttribute('data-glass-host'); el.removeAttribute('data-glass-alone'); delete el.dataset.glassLook; el.removeAttribute('data-glass-plain'); } };
+    m = { rule, handle, undo() { handle.destroy(); el.removeAttribute('data-glass-host'); el.removeAttribute('data-glass-alone'); delete el.dataset.glassApart; el.removeAttribute('data-glass-melt'); delete el.dataset.glassLook; el.removeAttribute('data-glass-plain'); } };
   } else if (rule.kind === 'lens') {
     m = { rule, ...mountLens(el, rule) };
   } else if (rule.kind === 'switch') {

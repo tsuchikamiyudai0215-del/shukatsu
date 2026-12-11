@@ -1009,7 +1009,7 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 
 /* タイル：ガラス（Card）が描けたら、ガラスのふくらみと縁を切らないように、はみ出しを切るのをやめる。
    押したときの縮みはガラスが自分でふくらんで返すので、CSS の縮みはやめる */
-.row[data-glass-host],.stripitem[data-glass-host]{overflow:visible;contain:layout style}
+.row[data-glass-host],.stripitem[data-glass-host],.pcard[data-glass-host]{overflow:visible;contain:layout style}
 .row[data-glass-ready]:active,.stripitem[data-glass-ready]:active{transform:none}
 /* 終わった会社は薄くするが、ガラスの上では薄くしすぎると読めないので少し濃く */
 .glass-on .row.is-muted{--base-op:.62}

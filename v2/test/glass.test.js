@@ -82,7 +82,8 @@ test('ガラス：表どおりに付き、部品が消えたら外れる', async
   document.getElementById('app').insertAdjacentHTML('beforeend',
     '<div class="seg" id="seg"><span class="pill"></span><button id="sg0" class="on">A</button><button id="sg1">B</button></div>' +
     '<div class="chiprow"><div class="chiptrack"><button data-v="all" class="on">すべて</button><button data-v="todo">予定</button></div></div>' +
-    '<div class="row is-offer" data-id="c1"></div><div class="row" data-id="c2"></div>');
+    '<div class="row is-offer" data-id="c1"></div><div class="row" data-id="c2"></div>' +
+    '<div class="pcard po1" id="p1"></div><div class="pcard po3 flat" id="p3"></div>');
   G.startGlassWith(mods);
   assert.ok(document.documentElement.classList.contains('glass-on'));
   assert.ok(document.getElementById('glass-css'));
@@ -98,12 +99,17 @@ test('ガラス：表どおりに付き、部品が消えたら外れる', async
   assert.ok(tile('c1') && tile('c2'));
   assert.equal(tile('c1').props.optics.dark.tintColor, '#1E4A2E');
   assert.equal(tile('c2').props.optics.dark.tintColor, '#282828');
+  /* 記録のカードもタイルと同じガラス。パスポートは青紫、ほかは灰色 */
+  const card = (id) => log.layer.find((l) => l.host.id === id);
+  assert.equal(card('p1').props.optics.dark.tintColor, '#2A2C78');
+  assert.equal(card('p3').props.optics.dark.tintColor, '#282828');
   /* タイルの縁はうっすら。区分の切り替えは下のタブバーと同じくガラス1枚の溝を持つ */
   assert.ok(tile('c1').props.optics.dark.borderAlpha < 0.2);
   assert.ok(log.layer.some((l) => l.host.id === 'seg'));
-  /* 浮いているタブバーと下をくぐるタイルは溶け合わせない */
-  assert.ok(document.getElementById('tabbar').hasAttribute('data-glass-alone'));
-  assert.ok(document.querySelector('.row[data-id="c1"]').hasAttribute('data-glass-alone'));
+  /* タブバーと下をくぐるタイルは溶け合う。タイルどうしは溶け合わない（同じ data-glass-apart） */
+  assert.ok(!document.getElementById('tabbar').hasAttribute('data-glass-alone'));
+  assert.equal(document.querySelector('.row[data-id="c1"]').dataset.glassApart, 'tile');
+  assert.equal(document.querySelector('.row[data-id="c2"]').dataset.glassApart, 'tile');
   assert.equal(document.getElementById('seg').firstElementChild.tagName, 'CANVAS');
   /* GlassLayer の canvas は先頭の子：タブバーはつまみより後に付けて先頭に置く */
   assert.equal(document.getElementById('tabbar').firstElementChild.tagName, 'CANVAS');
