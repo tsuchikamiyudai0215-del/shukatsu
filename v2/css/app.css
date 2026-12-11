@@ -906,6 +906,7 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 .seg[data-glass-lens]{background:rgba(255,255,255,.08);border-color:transparent;box-shadow:none}
 .seg[data-glass-lens]::before,.seg[data-glass-lens]::after{display:none}
 .seg[data-glass-lens] button{z-index:auto;isolation:isolate}
+.seg[data-glass-ready]{transition:none}
 
 /* 下のタブバー：Button Group のガラス1枚。飾りの面と持ち上げたときの縁は要らない */
 .tabbar[data-glass-ready]::before,.tabbar[data-glass-ready]::after{display:none}

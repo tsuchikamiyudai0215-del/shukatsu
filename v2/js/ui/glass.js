@@ -53,6 +53,8 @@ const FIELD = {
  * スクロールのたびに撮り直す。タイルの間は 9px あき、縁で曲がって映るのはわずかなので、外しても見た目はほぼ変わらない
  */
 const TILE_EXCEPT = '.row, .stripitem, .chips, #tabbar, #ptr, #stale, #toast, #busy';
+/* タイルの縁。Card の白い縁（.45）は1枚なら映えるが、タイルが縦に何十枚も並ぶと白い線ばかりが目立つので、うっすらにする */
+const TILE_EDGE = { borderAlpha: 0.12 };
 /** タイルのガラスの色。ふだんは Card の暗い色、参加決定・内定は緑、締切間近は赤に寄せる */
 function tileTint(el) {
   const c = el.classList;
@@ -87,8 +89,9 @@ const RULES = [
   /* レンズを先に付ける。GlassLayer の canvas は host の最初の子でないといけないので、あとから付けて先頭に置く */
   { sel: '#tabbar', kind: 'lens', options: '#tb-list,#tb-pass' },
   { sel: '#tabbar', kind: 'layer', look: 'bar', props: () => ({ material: 'clear', pull: false }) },
-  /* 区分の切り替え（Tabs） */
+  /* 区分の切り替え（Tabs）。下のタブバーと同じ形にそろえるため、溝もガラス1枚にする（レンズが先、理由はタブバーと同じ） */
   { sel: '#seg', kind: 'lens', options: 'button' },
+  { sel: '#seg', kind: 'layer', look: 'bar', props: () => ({ material: 'clear', pull: false }) },
   /* 絞り込みチップ（Tabs）。横に送れるよう、指の横の動きはスクロールに渡す */
   /* 横に流れる箱（.chiprow）ではなく、その中の列（.chiptrack）に付ける。箱に付けると、送ったときにつまみが元の位置に残る */
   { sel: '.chiptrack', kind: 'lens', options: 'button[data-v]', role: 'radio', touch: 'pan-x' },
@@ -99,7 +102,7 @@ const RULES = [
     props: () => ({ material: 'clear', tint: PANE_TINT, blur: PANE_BLUR, swell: false, slack: { y: Math.round(Math.min(window.innerHeight || 800, 900)) }, optics: paneOptics() }) },
   /* 一覧のタイルと上の帯（Card のガラス）。押すと光り、少しふくらむ。参加決定・内定・締切間近は、その色のガラスにする */
   { sel: '.row, .stripitem', kind: 'layer', look: 'tile',
-    props: (el) => ({ material: 'clear', tint: CARD_DARK.tint, blur: 3, pull: false, except: TILE_EXCEPT, optics: { ...CARD_OPTICS, dark: { ...CARD_DARK, tintColor: tileTint(el) } } }) },
+    props: (el) => ({ material: 'clear', tint: CARD_DARK.tint, blur: 3, pull: false, except: TILE_EXCEPT, optics: { ...CARD_OPTICS, dark: { ...CARD_DARK, ...TILE_EDGE, tintColor: tileTint(el) } } }) },
   /* ボタン（Button）：塗ったものは tinted、ほかは clear */
   { sel: '.big', kind: 'layer', look: 'button', props: (el) => ({ material: isAccent(el) ? 'tinted' : 'clear' }) },
   { sel: '.sideclose, .gh', kind: 'layer', look: 'button', props: () => ({ material: 'clear' }) },

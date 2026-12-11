@@ -98,6 +98,10 @@ test('ガラス：表どおりに付き、部品が消えたら外れる', async
   assert.ok(tile('c1') && tile('c2'));
   assert.equal(tile('c1').props.optics.dark.tintColor, '#1E4A2E');
   assert.equal(tile('c2').props.optics.dark.tintColor, '#282828');
+  /* タイルの縁はうっすら。区分の切り替えは下のタブバーと同じくガラス1枚の溝を持つ */
+  assert.ok(tile('c1').props.optics.dark.borderAlpha < 0.2);
+  assert.ok(log.layer.some((l) => l.host.id === 'seg'));
+  assert.equal(document.getElementById('seg').firstElementChild.tagName, 'CANVAS');
   /* GlassLayer の canvas は先頭の子：タブバーはつまみより後に付けて先頭に置く */
   assert.equal(document.getElementById('tabbar').firstElementChild.tagName, 'CANVAS');
   /* 選んでいるボタンにつまみの板が入り、役割（role）と選択の状態が付く */
