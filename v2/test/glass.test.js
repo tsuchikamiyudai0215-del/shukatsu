@@ -484,8 +484,11 @@ test('スクロールバー：縦は細い丸いつまみ、横はどこでも�
   assert.ok(ff > 0);
   const ffEnd = css.indexOf('}\n}', ff);
   for (const m of css.matchAll(/scrollbar-width:thin/g)) assert.ok(m.index > ff && m.index < ffEnd, 'scrollbar-width:thin が囲みの外にある');
-  assert.match(css, /#addCard::-webkit-scrollbar\{width:6px;height:0\}/);
-  assert.match(css, /#addCard::-webkit-scrollbar-thumb\{background:rgba\(255,255,255,\.2\);border-radius:999px\}/);
+  assert.match(css, /\.add-in::-webkit-scrollbar\{width:6px;height:0\}/);
+  assert.match(css, /\.add-in::-webkit-scrollbar-thumb\{background:rgba\(255,255,255,\.2\);border-radius:999px\}/);
+  /* ガラスを付けた板はスクロールさせない（canvas が中身と一緒に動いて、枠がずれる）。スクロールは中の箱でする */
+  assert.equal(/#addCard\{[^}]*overflow-y:auto/.test(css), false);
+  assert.match(css, /#addCard > \.add-in\{[^}]*overflow-y:auto/);
   /* 横に送る所は、バーを出さない */
   for (const m of css.matchAll(/([^{}]+)\{[^}]*overflow-x:(auto|scroll)[^}]*\}/g)) {
     assert.match(m[0], /scrollbar-width:none/, m[1].trim() + ' に横のバーが出る');

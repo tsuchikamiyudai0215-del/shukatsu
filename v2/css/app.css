@@ -142,12 +142,12 @@
  * 横はアプリのどこでも出さない（横に送る所は指やホイールで送る。.chiprow）。
  * Edge・Chrome は scrollbar-width を指定すると ::-webkit-scrollbar を無視して 10px の太さになるので、標準の指定は ::-webkit-scrollbar が無いブラウザ（Firefox）にだけ書く
  */
-html::-webkit-scrollbar,.tab-pane::-webkit-scrollbar,#qres::-webkit-scrollbar,.gmenu-in::-webkit-scrollbar,#addCard::-webkit-scrollbar{width:6px;height:0}
-html::-webkit-scrollbar-track,.tab-pane::-webkit-scrollbar-track,#qres::-webkit-scrollbar-track,.gmenu-in::-webkit-scrollbar-track,#addCard::-webkit-scrollbar-track{background:transparent}
-html::-webkit-scrollbar-thumb,.tab-pane::-webkit-scrollbar-thumb,#qres::-webkit-scrollbar-thumb,.gmenu-in::-webkit-scrollbar-thumb,#addCard::-webkit-scrollbar-thumb{background:rgba(255,255,255,.2);border-radius:999px}
-html::-webkit-scrollbar-corner,.tab-pane::-webkit-scrollbar-corner,#qres::-webkit-scrollbar-corner,.gmenu-in::-webkit-scrollbar-corner,#addCard::-webkit-scrollbar-corner{background:transparent}
+html::-webkit-scrollbar,.tab-pane::-webkit-scrollbar,#qres::-webkit-scrollbar,.gmenu-in::-webkit-scrollbar,.add-in::-webkit-scrollbar{width:6px;height:0}
+html::-webkit-scrollbar-track,.tab-pane::-webkit-scrollbar-track,#qres::-webkit-scrollbar-track,.gmenu-in::-webkit-scrollbar-track,.add-in::-webkit-scrollbar-track{background:transparent}
+html::-webkit-scrollbar-thumb,.tab-pane::-webkit-scrollbar-thumb,#qres::-webkit-scrollbar-thumb,.gmenu-in::-webkit-scrollbar-thumb,.add-in::-webkit-scrollbar-thumb{background:rgba(255,255,255,.2);border-radius:999px}
+html::-webkit-scrollbar-corner,.tab-pane::-webkit-scrollbar-corner,#qres::-webkit-scrollbar-corner,.gmenu-in::-webkit-scrollbar-corner,.add-in::-webkit-scrollbar-corner{background:transparent}
 @supports not selector(::-webkit-scrollbar){
-  html,.tab-pane,#qres,.gmenu-in,#addCard{scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.18) transparent}
+  html,.tab-pane,#qres,.gmenu-in,.add-in{scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.18) transparent}
 }
 
 html{background:var(--ink);-webkit-text-size-adjust:100%;scroll-padding-bottom:120px;
@@ -942,9 +942,15 @@ input[type="date"],input[type="time"]{
 body.kb-open .tabbar{opacity:0;transform:translateX(-50%) translate3d(0,40px,0);pointer-events:none}
 body.kb-open .sheet{padding-bottom:calc(10px + var(--kb,0px))}
 body.kb-open .card{height:auto;max-height:calc(100dvh - var(--kb,0px) - 40px)}
-/* 追加の画面は中身の高さに合わせ、キーボードが出たらその上に収めて、会社名の候補を見えるようにする。
-   縦に並べる flex のままだと、高さが足りないときに候補の欄（中でスクロールする）が高さ0に潰れるので、ふつうの並びにする */
-#addCard{display:block;height:auto;max-height:88dvh;overflow-y:auto}
+/*
+ * 追加の画面は中身の高さに合わせ、キーボードが出たらその上に収めて、会社名の候補を見えるようにする。
+ * スクロールは中の箱（.add-in）でする。板そのものをスクロールさせると、ガラス（板の子の canvas）が中身と一緒に上へ動き、
+ * 枠の下の端が途中の欄に来て、その下とボタンが枠の外に出る。中の箱は左右と下に少しはみ出させて、
+ * スクロールバーを板の端の近くに置き、ボタンの影が箱の端で切れないようにする
+ */
+#addCard{height:auto;max-height:88dvh}
+#addCard > .add-in{flex:1 1 auto;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;
+  margin:0 -12px -8px;padding:0 12px 8px}
 body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 /* 詳細などを開いても、後ろの一覧は縮めない（暗幕で暗くするだけ）。影の付いたタイルが並ぶ一覧全体を毎フレーム縮めると、
    スマホでは出てくる動きがカクつき、一覧の左右の端が内側へ動くので、詳細が横から出てくるようにも見えるため */
