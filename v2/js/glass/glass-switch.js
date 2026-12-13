@@ -5,6 +5,9 @@
 // （data-change での保存・ラベルを押したとき・キーボードは今までどおり input が受ける）。
 // MIT License — Copyright (c) 2026 Bilal Abdullah Gürşen — https://github.com/bilalgursen/liquid-glass
 // 全文は js/glass/LICENSE にある。
+// 2か所だけ足した（「就活ボード：」の印）：
+// 1. canvas に data-glass-clean を付ける。ほかのガラスが後ろを撮るとき（dom-snapshot.js の isClean）、汚れないと分かっている絵で読み戻しを起こさないため。
+// 2. 外すときに canvas の大きさを 0 にする。iPhone の Safari は Canvas2D のメモリの上限がきつく、開け閉めを繰り返すと溜まるため。
 
 import { drawTrack, scaleOptics } from './controls/draw.js'
 import { PRESS, pressedLens, saturate, sliderOptics, stepSpring } from './controls/physics.js'
@@ -36,6 +39,8 @@ export function glassSwitch(input, { lensScale = 1.55, refraction = 26, knobBoun
   wrap.appendChild(input)
   const canvas = document.createElement('canvas')
   canvas.setAttribute('aria-hidden', 'true')
+  // 就活ボード：自分で描いた絵なので汚れない。後ろを撮るほかのガラスに読み戻しの確かめを省かせる
+  canvas.dataset.glassClean = ''
   canvas.style.cssText = `position:absolute;pointer-events:none;left:${-MARGIN.x * unit}px;top:${-MARGIN.top * unit}px;width:${(TRACK.w + MARGIN.x * 2) * unit}px;height:${(TRACK.h + MARGIN.top + MARGIN.bottom) * unit}px`
   wrap.appendChild(canvas)
 
@@ -176,6 +181,8 @@ export function glassSwitch(input, { lensScale = 1.55, refraction = 26, knobBoun
       disposed = true
       handle?.dispose()
       handle = null
+      // 就活ボード：外すときに canvas のメモリをすぐ手放す（iPhone の Safari は上限がきつい）
+      canvas.width = canvas.height = 0
       input.removeEventListener('pointerdown', onDown)
       input.removeEventListener('pointermove', onMove)
       input.removeEventListener('pointerup', onUp)

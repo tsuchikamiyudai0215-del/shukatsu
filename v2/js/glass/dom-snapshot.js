@@ -1,6 +1,8 @@
-// 就活ボードへの移植：Liquid Glass UI（https://github.com/bilalgursen/liquid-glass）の dom-snapshot.ts から型を外しただけのもの。
-// 中身は1文字も変えていない（import の行き先に .js を付けたのと、行末の空白を落としたのを除く）。
 // MIT License — Copyright (c) 2026 Bilal Abdullah Gürşen。全文は js/glass/LICENSE にある。
+// 就活ボードへの移植：Liquid Glass UI（https://github.com/bilalgursen/liquid-glass）の dom-snapshot.ts から型を外したもの。
+// 2か所だけ足した（「就活ボード：」の印）：
+// 1. isClean で自前の非汚染ガラス canvas（data-glass-clean）と同一オリジン／CORS確認済みの非SVG画像は getImageData を省き、プローブ用 1×1 canvas も使い回す。drawSvg のブラウザ対応確認も初回1回だけにする。
+// 2. drawChildren・drawText・paintBox のホットパスを軽量化（skip/非表示の早期除外、!found 時の矩形先判定、単一子ノードの layerOf/sort 省略、フォントメトリクスキャッシュと1行テキスト高速経路、角丸の遅延取得）。
 
 // dom-snapshot — paints a DOM subtree into a Canvas2D context at its on-screen position.
 //
@@ -90,6 +92,9 @@ function placeOf(position        , freeX        , freeY        )                
 // ── Sources: loading, and keeping the canvas readable ────────────────────────
 
 const verdicts = new WeakMap                                        ()
+// 就活ボード：1×1 プローブ用 canvas を使い回し、汚染時のみ作り直す
+let cleanCtx = null
+const isSvgSrc = (src) => /\.svg(?:$|[?#])|^data:image\/svg/i.test(src)
 
 /**
  * Is this source safe to draw? One image without CORS (or an SVG, in some browsers)
@@ -97,19 +102,34 @@ const verdicts = new WeakMap                                        ()
  * tried once on a 1×1 canvas first. `key` is whatever makes it a different picture.
  */
 function isClean(source          , key = '') {
+  // 就活ボード：自前のガラス canvas（WebGL2 由来で汚染されない）は GPU 読み戻しを起こさず即 true にする
+  if (source instanceof HTMLCanvasElement && source.dataset && 'glassClean' in source.dataset) return true
   const known = verdicts.get(source)
   if (known && known.key === key) return known.ok
+  // 就活ボード：同一オリジンまたは CORS 検証済みの非 SVG 画像は仕様上キャンバスを汚染しないため getImageData を省く
+  if (source instanceof HTMLImageElement && source.complete && source.naturalWidth > 0) {
+    const src = key || source.currentSrc || source.src
+    if (src && !isSvgSrc(src) && (isSameOrigin(src) || !!source.crossOrigin)) {
+      verdicts.set(source, { key, ok: true })
+      return true
+    }
+  }
   let ok = false
   try {
-    const probe = document.createElement('canvas')
-    probe.width = probe.height = 1
-    const ctx = probe.getContext('2d', { willReadFrequently: true })
-    if (ctx) {
-      ctx.drawImage(source, 0, 0, 1, 1)
-      ctx.getImageData(0, 0, 1, 1)
+    if (!cleanCtx) {
+      const probe = document.createElement('canvas')
+      probe.width = probe.height = 1
+      cleanCtx = probe.getContext('2d', { willReadFrequently: true })
+    }
+    if (cleanCtx) {
+      cleanCtx.clearRect(0, 0, 1, 1)
+      cleanCtx.drawImage(source, 0, 0, 1, 1)
+      cleanCtx.getImageData(0, 0, 1, 1)
       ok = true
     }
   } catch {
+    // 汚染したプローブ canvas は再利用できないので破棄して次回作り直す
+    cleanCtx = null
     // SecurityError: another origin without CORS. InvalidStateError: a broken image.
   }
   verdicts.set(source, { key, ok })
@@ -190,6 +210,8 @@ function drawFitted(ctx                          , source          , sw        ,
 const svgCache = new WeakMap                                                   ()
 /** Set when this browser treats an SVG image as unreadable: icons are then left out. */
 let svgTaints = false
+// 就活ボード：SVG がキャンバスを汚染するかはブラウザ固有の挙動なので、初回1回だけ確認して以降は getImageData を省く
+let svgClean = false
 
 /**
  * Draws an inline SVG as an image. Colours that come from classes are inlined first.
@@ -222,8 +244,11 @@ function drawSvg(ctx                          , svg               , color       
     svgCache.set(svg, entry)
   }
   if (!isLoaded(entry.image, onStale)) return
-  if (isClean(entry.image)) ctx.drawImage(entry.image, box.x, box.y, box.w, box.h)
-  else svgTaints = true
+  if (!svgClean) {
+    if (isClean(entry.image)) svgClean = true
+    else { svgTaints = true; return }
+  }
+  ctx.drawImage(entry.image, box.x, box.y, box.w, box.h)
 }
 
 // ── Backgrounds: gradients and images ────────────────────────────────────────
@@ -492,6 +517,9 @@ function paintBackgrounds(ctx                          , style                  
 
 // ── Text and backdrop blur ───────────────────────────────────────────────────
 
+// 就活ボード：フォントごとの ascent / descent / 空白幅をキャッシュして毎テキストノードの measureText を省く
+const fontMetricsCache = new Map()
+
 /** Draws one text node line by line, where the page laid it out and in its own font. */
 function drawText(
   ctx                          ,
@@ -507,9 +535,28 @@ function drawText(
   let text = raw.replace(/\s+/g, ' ').trim()
   if (!text) return
   range.selectNodeContents(node)
-  const lines = [...range.getClientRects()].filter((rect) => rect.width > 0.5)
-  // No line of it shows: its font is not set up and nothing is measured.
-  if (!lines.some(isVisible)) return
+  const rects = range.getClientRects()
+  const nRects = rects.length
+  if (!nRects) return
+  // 就活ボード：大半のラベル・数字は1行なので配列確保や単語分割を省く
+  let single = null
+  let lines = null
+  if (nRects === 1) {
+    const r0 = rects[0]
+    if (r0.width <= 0.5 || !isVisible(r0)) return
+    single = r0
+  } else {
+    let anyVisible = false
+    lines = []
+    for (let i = 0; i < nRects; i++) {
+      const r = rects[i]
+      if (r.width <= 0.5) continue
+      lines.push(r)
+      if (!anyVisible && isVisible(r)) anyVisible = true
+    }
+    if (!anyVisible) return
+    if (lines.length === 1) single = lines[0]
+  }
   // The page shows the transformed text. Upper and lower case follow the page's
   // language (Turkish i → İ); browsers capitalise without it.
   const transform = style.textTransform
@@ -517,20 +564,34 @@ function drawText(
   else if (transform === 'lowercase') text = text.toLocaleLowerCase(lang)
   else if (transform === 'capitalize') text = text.replace(/(^|\s)(\S)/g, (_, gap        , letter        ) => gap + letter.toUpperCase())
   const rtl = style.direction === 'rtl'
-  ctx.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
-  if ('letterSpacing' in ctx) ctx.letterSpacing = style.letterSpacing === 'normal' ? '0px' : style.letterSpacing
+  const font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
+  const spacing = style.letterSpacing === 'normal' ? '0px' : style.letterSpacing
+  ctx.font = font
+  if ('letterSpacing' in ctx) ctx.letterSpacing = spacing
   ctx.direction = rtl ? 'rtl' : 'ltr'
   ctx.textAlign = 'left'
   ctx.fillStyle = style.color
   ctx.textBaseline = 'alphabetic'
-  const metrics = ctx.measureText('Hgİş')
-  const ascent = metrics.fontBoundingBoxAscent
-  const descent = metrics.fontBoundingBoxDescent
-  const space = ctx.measureText(' ').width
+  const mKey = `${font}|${spacing}`
+  let fm = fontMetricsCache.get(mKey)
+  if (!fm) {
+    if (fontMetricsCache.size > 200) fontMetricsCache.clear()
+    const metrics = ctx.measureText('Hgİş')
+    fm = { ascent: metrics.fontBoundingBoxAscent, descent: metrics.fontBoundingBoxDescent, space: ctx.measureText(' ').width }
+    fontMetricsCache.set(mKey, fm)
+  }
+  const { ascent, descent, space } = fm
+  if (single) {
+    const lead = !rtl && /^\s/.test(raw) && single.width - ctx.measureText(text).width > space * 0.5 ? space : 0
+    const baseline = single.top - originY + (single.height - (ascent + descent)) / 2 + ascent
+    ctx.fillText(text, single.left - originX + lead, baseline)
+    return
+  }
   // Fill each line with as many words as fit (a single line takes them all).
   const words = text.split(' ')
   let next = 0
-  lines.forEach((rect, i) => {
+  for (let i = 0; i < lines.length; i++) {
+    const rect = lines[i]
     let line = ''
     if (i === lines.length - 1) line = words.slice(next).join(' ')
     else {
@@ -541,13 +602,13 @@ function drawText(
         next++
       }
     }
-    if (!line || !isVisible(rect)) return
+    if (!line || !isVisible(rect)) continue
     // A leading space takes room only after an inline neighbour (not at the start of a
     // block): then the line box is wider than its words, and the text starts further in.
     const lead = i === 0 && !rtl && /^\s/.test(raw) && rect.width - ctx.measureText(line).width > space * 0.5 ? space : 0
     const baseline = rect.top - originY + (rect.height - (ascent + descent)) / 2 + ascent
     ctx.fillText(line, rect.left - originX + lead, baseline)
-  })
+  }
 }
 
 let scratch
@@ -801,37 +862,98 @@ export function drawDom(ctx                          , root         , options   
       return
     }
     const drawChildren = () => {
-      const inFlexOrGrid = /flex|grid/.test(style.display)
-      const children                                                                                                          = []
       // What `content-visibility: hidden` or a closed <details> keeps out of sight still has its boxes:
       // none of it is painted (of a closed <details>, only its summary shows).
       if (style.contentVisibility === 'hidden') return
+      const childNodes = element.childNodes
+      const count = childNodes.length
+      if (!count) return
       const summary = element instanceof HTMLDetailsElement && !element.open ? element.querySelector(':scope > summary') : undefined
-      for (const node of element.childNodes) {
+      // 就活ボード：子ノードが1つだけの要素は layerOf（7プロパティ読取）と sort・配列確保を省く
+      if (count === 1 && summary === undefined) {
+        const only = childNodes[0]
+        if (only instanceof Element) {
+          if (skip?.(only)) return
+          if (!found && region) {
+            const rect = only.getBoundingClientRect()
+            if (!isEmpty(rect)) {
+              if (!intersects(rect)) return
+              walk(only, opacity, false, getComputedStyle(only), rect)
+              return
+            }
+            const cs = getComputedStyle(only)
+            if (cs.display === 'contents') walk(only, opacity, false, cs)
+            return
+          }
+          walk(only, opacity, false)
+        } else if (only.nodeType === Node.TEXT_NODE && only.nodeValue && only.nodeValue.trim()) {
+          ctx.globalAlpha = opacity
+          drawText(ctx, only, style, originX, originY, lang, intersects, range)
+        }
+        return
+      }
+      const inFlexOrGrid = /flex|grid/.test(style.display)
+      const children                                                                                                          = []
+      for (let i = 0; i < count; i++) {
+        const node = childNodes[i]
         if (summary !== undefined && node !== summary) continue
         if (!(node instanceof Element)) {
-          children.push({ node, childStyle: null, layer: 1, z: 0 })
+          // 就活ボード：コメントや空白だけのテキストノードは children に入れない
+          if (node.nodeType === Node.TEXT_NODE && node.nodeValue && node.nodeValue.trim()) {
+            children.push({ node, childStyle: null, layer: 1, z: 0 })
+          }
           continue
         }
-        const childStyle = getComputedStyle(node)
-        // Most siblings on the way down to the region lie outside it, and nothing of such a box is
-        // painted (see `walk`): it is left out here, before its place among its siblings is worked
-        // out, which takes most of what is read of an element. Kept whatever its box: an element
-        // pinned to the viewport (it is met again at the end, and reported in `found`) and one
-        // without a box of its own (`display: contents`).
+        // 就活ボード：skip 対象は getComputedStyle / getBoundingClientRect より先に弾く
+        if (skip?.(node)) continue
+        let childStyle
         let rect
-        if (childStyle.position !== 'fixed' && childStyle.position !== 'sticky' && childStyle.display !== 'contents') {
+        if (!found && region) {
+          // 就活ボード：drawAround（!found）では領域外要素を getComputedStyle より先に矩形で除外する
           rect = node.getBoundingClientRect()
-          if (isEmpty(rect) || !intersects(rect)) continue
+          if (!isEmpty(rect)) {
+            if (!intersects(rect)) continue
+            childStyle = getComputedStyle(node)
+            if (childStyle.display === 'none' || childStyle.visibility === 'hidden' || childStyle.contentVisibility === 'hidden') continue
+          } else {
+            childStyle = getComputedStyle(node)
+            if (childStyle.display !== 'contents') continue
+            rect = undefined
+          }
+        } else {
+          childStyle = getComputedStyle(node)
+          if (childStyle.display === 'none' || childStyle.visibility === 'hidden' || childStyle.contentVisibility === 'hidden') continue
+          // Most siblings on the way down to the region lie outside it, and nothing of such a box is
+          // painted (see `walk`): it is left out here, before its place among its siblings is worked
+          // out, which takes most of what is read of an element. Kept whatever its box: an element
+          // pinned to the viewport (it is met again at the end, and reported in `found`) and one
+          // without a box of its own (`display: contents`).
+          if (childStyle.position !== 'fixed' && childStyle.position !== 'sticky' && childStyle.display !== 'contents') {
+            rect = node.getBoundingClientRect()
+            if (isEmpty(rect) || !intersects(rect)) continue
+          }
         }
-        const [layer, z] = layerOf(childStyle, inFlexOrGrid)
-        children.push({ node, childStyle, layer, z, rect })
+        children.push({ node, childStyle, layer: 0, z: 0, rect })
       }
-      // The sort is stable: within a layer, document order.
-      children.sort((a, b) => a.layer - b.layer || a.z - b.z)
-      for (const { node, childStyle, rect } of children) {
+      if (!children.length) return
+      if (children.length > 1) {
+        for (let i = 0; i < children.length; i++) {
+          const item = children[i]
+          if (item.childStyle) {
+            const [layer, z] = layerOf(item.childStyle, inFlexOrGrid)
+            item.layer = layer
+            item.z = z
+          } else {
+            item.layer = 1
+          }
+        }
+        // The sort is stable: within a layer, document order.
+        children.sort((a, b) => a.layer - b.layer || a.z - b.z)
+      }
+      for (let i = 0; i < children.length; i++) {
+        const { node, childStyle, rect } = children[i]
         if (childStyle) walk(node           , opacity, false, childStyle, rect)
-        else if (node.nodeType === Node.TEXT_NODE) {
+        else {
           ctx.globalAlpha = opacity
           drawText(ctx, node        , style, originX, originY, lang, intersects, range)
         }
@@ -874,17 +996,20 @@ export function drawDom(ctx                          , root         , options   
     }
   }
   const paintBox = (element         , style                     , rect         , box     , opacity        , drawChildren            ) => {
-    const radius = radiusOf(style, rect.width, rect.height)
+    // 就活ボード：背景・枠線・クリップのいずれも無い要素では border-radius 4隅の読取を省く
+    let radiusCache
+    const radiusOfBox = () => (radiusCache ??= radiusOf(style, rect.width, rect.height))
     // Frosted veil (backdrop-filter: blur): blur what is already painted beneath it first,
     // otherwise text behind a translucent veil shows up sharp in the glass.
-    const backdropBlur = /blur\(([\d.]+)px\)/.exec(style.backdropFilter)
-    if (backdropBlur) blurBackdrop(ctx, box, radius, Number(backdropBlur[1]))
+    const bf = style.backdropFilter
+    const backdropBlur = bf && bf !== 'none' ? /blur\(([\d.]+)px\)/.exec(bf) : null
+    if (backdropBlur) blurBackdrop(ctx, box, radiusOfBox(), Number(backdropBlur[1]))
     ctx.globalAlpha = opacity
     // `background-clip: text` paints the background inside the letters only: no box.
     const hasBox = style.backgroundClip !== 'text'
     if (hasBox && isVisibleColor(style.backgroundColor)) {
       ctx.beginPath()
-      ctx.roundRect(box.x, box.y, box.w, box.h, radius)
+      ctx.roundRect(box.x, box.y, box.w, box.h, radiusOfBox())
       ctx.fillStyle = style.backgroundColor
       ctx.fill()
     }
@@ -901,7 +1026,7 @@ export function drawDom(ctx                          , root         , options   
       const area      = style.backgroundAttachment.includes('fixed') ? { x: -originX, y: -originY, w: innerWidth, h: innerHeight } : box
       ctx.save()
       ctx.beginPath()
-      ctx.roundRect(box.x, box.y, box.w, box.h, radius)
+      ctx.roundRect(box.x, box.y, box.w, box.h, radiusOfBox())
       ctx.clip()
       paintBackgrounds(ctx, style, area, bounds, onStale)
       ctx.restore()
@@ -909,6 +1034,7 @@ export function drawDom(ctx                          , root         , options   
     // Each side has its own width, style and colour: a divider is a box with one side.
     // (Most boxes have no border: one read of the four widths together says so.)
     if (style.borderWidth !== '0px') {
+      const radius = radiusOfBox()
       const sides = SIDES.map((side) => ({ width: parseFloat(style[`border${side}Width`]) || 0, line: style[`border${side}Style`], color: style[`border${side}Color`] }))
       const [top, right, bottom, left] = sides.map((side) => side.width)
       const even = sides.every((side) => side.width === top && side.line === sides[0].line && side.color === sides[0].color)
@@ -959,19 +1085,19 @@ export function drawDom(ctx                          , root         , options   
       if (!src) return
       // The element itself when the canvas stays readable, otherwise our own CORS copy.
       const image = element.complete && element.naturalWidth && isClean(element, src) ? element : imageCopy(src)
-      if (isLoaded(image, onStale) && isClean(image, src)) drawFitted(ctx, image, image.naturalWidth, image.naturalHeight, box, radius, style)
+      if (isLoaded(image, onStale) && isClean(image, src)) drawFitted(ctx, image, image.naturalWidth, image.naturalHeight, box, radiusOfBox(), style)
       return
     }
     if (element instanceof HTMLVideoElement) {
       // The current frame; `live` glass follows the playback.
-      if (element.readyState >= 2 && element.videoWidth && isClean(element, element.currentSrc)) drawFitted(ctx, element, element.videoWidth, element.videoHeight, box, radius, style)
+      if (element.readyState >= 2 && element.videoWidth && isClean(element, element.currentSrc)) drawFitted(ctx, element, element.videoWidth, element.videoHeight, box, radiusOfBox(), style)
       return
     }
     const clips = element !== root && style.overflow !== 'visible' && element !== document.body && element !== document.documentElement
     if (clips) {
       ctx.save()
       ctx.beginPath()
-      ctx.roundRect(box.x, box.y, box.w, box.h, radius)
+      ctx.roundRect(box.x, box.y, box.w, box.h, radiusOfBox())
       ctx.clip()
     }
     drawChildren()

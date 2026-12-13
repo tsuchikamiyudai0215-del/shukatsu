@@ -1,12 +1,14 @@
 /* eslint-disable */
 // MIT License — Copyright (c) 2026 Bilal Abdullah Gürşen — https://github.com/bilalgursen/liquid-glass 全文は同じフォルダの LICENSE にある。
 // 就活ボードへの移植：Liquid Glass UI の glass-lens.tsx を React 抜きで動くようにしたもの。
-// 5か所だけ足した（2つ目からは「就活ボード：」の印）：
+// 7か所だけ足した（2つ目からは「就活ボード：」の印）：
 // root の data-glass-touch があれば、それを touch-action にする（横に送るチップの列で、指の横の動きをスクロールに渡すため）。
 // root の CSS の --glass-track があれば、それを溝の色にする（溝がガラスで背景が透明だと、動くつまみが黒い塊になるため）。
 // 測った位置と大きさを、root に付いた拡大（外枠のガラスが押される・乗るとふくらむ）で割り戻す。そのままだと行き先がずれて、つまみが外枠から飛び出す。
 // canvas の位置から root の枠の太さを引く。canvas は padding-box に置かれ、つまみは border-box から測るので、そのままだと 1px 右下にずれる。
 // root の CSS の --glass-lens-inset があれば、ふくらんでも外枠の内側にその分残す（溝がガラスの枠のとき、押したつまみが枠からはみ出さないため）。
+// 移動中に選択肢の見た目が変わっていないコマは paintOptions とテクスチャ転送を省き（false を返す）、options() の座標計測と Range/フォント計測も使い回す。
+// 初回計測は ResizeObserver に任せ、選択切替の sync() も同一フレームの engine.frame（step 先頭）で測ることで、DOM 変更直後の強制レイアウト（117〜150ms）を防ぐ。
 // useEffect の本体はそのまま使い、React の殻だけを glassLens() に置き換えた。型を外しただけで、数字は変えていない。
 //
 // 元の説明：
@@ -88,6 +90,20 @@ function drawSvg(ctx                          , el               , color        
 
 const visible = (c        ) => !!c && c !== 'transparent' && !/rgba\(.*,\s*0\)$/.test(c) && !/\/\s*0\)$/.test(c)
 
+// 就活ボード：documentElement.lang からロケールを毎回計算し直さない
+let cachedLangOf
+let cachedLangVal
+function langOf(raw) {
+  if (cachedLangOf === raw) return cachedLangVal
+  cachedLangOf = raw
+  try {
+    cachedLangVal = Intl.getCanonicalLocales(raw)[0]
+  } catch {
+    cachedLangVal = undefined
+  }
+  return cachedLangVal
+}
+
 /**
  * Paints the container into `back` (everything beneath the lens) and the labels into `front` in
  * the selected colour. `through` is the colour a label has beneath the clear lens.
@@ -101,37 +117,49 @@ function paintOptions(
   redraw            ,
 ) {
   const o = root.getBoundingClientRect()
-  let lang
-  try {
-    lang = Intl.getCanonicalLocales(document.documentElement.lang)[0]
-  } catch {
-    // Not a language tag: the default locale's rules apply.
+  // 就活ボード：root のふくらみ拡大を割り戻し、拡大率の変化で描画内容がずれないようにする
+  const k = o.width / Math.max(root.offsetWidth, 1) || 1
+  const lang = langOf(document.documentElement.lang)
+  // 就活ボード：テキスト計測の Range と色判定を使い回す
+  const range = document.createRange()
+  const throughCache = new Map()
+  const throughOf = (c) => {
+    let v = throughCache.get(c)
+    if (v === undefined) {
+      v = through(c)
+      throughCache.set(c, v)
+    }
+    return v
   }
+  let lastFont = ''
+  let lastSpacing = ''
   const walk = (el         ) => {
     if (el instanceof HTMLCanvasElement || el.hasAttribute('data-glass-highlight')) return
     const st = getComputedStyle(el)
     if (st.display === 'none' || st.visibility === 'hidden') return
     const r = el.getBoundingClientRect()
-    const x = r.left - o.left
-    const y = r.top - o.top
+    const x = (r.left - o.left) / k
+    const y = (r.top - o.top) / k
+    const rw = r.width / k
+    const rh = r.height / k
     if (el instanceof SVGSVGElement) {
-      if (r.width < 1 || r.height < 1) return
-      drawSvg(back, el, through(st.color), x, y, r.width, r.height, redraw)
-      drawSvg(front, el, selectedColor, x, y, r.width, r.height, redraw)
+      if (rw < 1 || rh < 1) return
+      drawSvg(back, el, throughOf(st.color), x, y, rw, rh, redraw)
+      drawSvg(front, el, selectedColor, x, y, rw, rh, redraw)
       return
     }
-    if (st.display !== 'contents' && r.width > 1 && r.height > 1) {
-      const radius = Math.min(parseFloat(st.borderTopLeftRadius) || 0, r.width / 2, r.height / 2)
+    if (st.display !== 'contents' && rw > 1 && rh > 1) {
+      const radius = Math.min(parseFloat(st.borderTopLeftRadius) || 0, rw / 2, rh / 2)
       if (visible(st.backgroundColor)) {
         back.beginPath()
-        back.roundRect(x, y, r.width, r.height, radius)
+        back.roundRect(x, y, rw, rh, radius)
         back.fillStyle = st.backgroundColor
         back.fill()
       }
       const bw = parseFloat(st.borderTopWidth) || 0
       if (bw > 0 && st.borderTopStyle !== 'none' && visible(st.borderTopColor)) {
         back.beginPath()
-        back.roundRect(x + bw / 2, y + bw / 2, r.width - bw, r.height - bw, Math.max(0, radius - bw / 2))
+        back.roundRect(x + bw / 2, y + bw / 2, rw - bw, rh - bw, Math.max(0, radius - bw / 2))
         back.lineWidth = bw
         back.strokeStyle = st.borderTopColor
         back.stroke()
@@ -140,25 +168,30 @@ function paintOptions(
     for (const n of el.childNodes) {
       if (n instanceof Element) walk(n)
       else if (n.nodeType === Node.TEXT_NODE && n.textContent?.trim()) {
-        const range = document.createRange()
         range.selectNodeContents(n)
         const m = range.getBoundingClientRect()
         if (m.width < 1) continue
         // Labels are drawn as the page shows them (`uppercase` tabs).
         const raw = n.textContent.trim()
         const text = st.textTransform === 'uppercase' ? raw.toLocaleUpperCase(lang) : st.textTransform === 'lowercase' ? raw.toLocaleLowerCase(lang) : raw
-        for (const [ctx, color] of [
-          [back, through(st.color)],
-          [front, selectedColor],
-        ]         ) {
-          ctx.font = `${st.fontStyle} ${st.fontWeight} ${st.fontSize} ${st.fontFamily}`
-          ctx.letterSpacing = st.letterSpacing === 'normal' ? '0px' : st.letterSpacing
-          ctx.textAlign = 'left'
-          ctx.textBaseline = 'alphabetic'
-          const mt = ctx.measureText(text)
-          ctx.fillStyle = color
-          ctx.fillText(text, m.left - o.left, m.top - o.top + (m.height - mt.fontBoundingBoxAscent - mt.fontBoundingBoxDescent) / 2 + mt.fontBoundingBoxAscent)
+        const font = `${st.fontStyle} ${st.fontWeight} ${st.fontSize} ${st.fontFamily}`
+        const spacing = st.letterSpacing === 'normal' ? '0px' : st.letterSpacing
+        if (font !== lastFont || spacing !== lastSpacing) {
+          back.font = front.font = font
+          back.letterSpacing = front.letterSpacing = spacing
+          back.textAlign = front.textAlign = 'left'
+          back.textBaseline = front.textBaseline = 'alphabetic'
+          lastFont = font
+          lastSpacing = spacing
         }
+        // 就活ボード：back と front は同じフォント・文字なので measureText は1回で済ませる
+        const mt = back.measureText(text)
+        const tx = (m.left - o.left) / k
+        const ty = (m.top - o.top) / k + (m.height / k - mt.fontBoundingBoxAscent - mt.fontBoundingBoxDescent) / 2 + mt.fontBoundingBoxAscent
+        back.fillStyle = throughOf(st.color)
+        back.fillText(text, tx, ty)
+        front.fillStyle = selectedColor
+        front.fillText(text, tx, ty)
       }
     }
   }
@@ -174,6 +207,7 @@ function paintOptions(
 export function glassLens(root0, { orientation, disabled = false } = {}) {
   const canvas = document.createElement('canvas')
   canvas.setAttribute('aria-hidden', 'true')
+  canvas.dataset.glassClean = ''
   canvas.style.cssText = 'position:absolute;z-index:30;max-width:none;pointer-events:none;width:0;height:0'
   root0.insertBefore(canvas, root0.firstChild)
   const canvasRef = { current: canvas }
@@ -245,14 +279,16 @@ export function glassLens(root0, { orientation, disabled = false } = {}) {
       mr.x = b.r ?? Math.min(b.w, b.h) / 2
       mx.v = my.v = mw.v = mh.v = mr.v = 0
     }
-    const options = () =>
-      [...root.querySelectorAll             ('[role="radio"], [role="tab"]')].map((el) => {
-        const a = root.getBoundingClientRect()
+    // 就活ボード：root の getBoundingClientRect はループの外で1回だけ測る
+    const options = () => {
+      const a = root.getBoundingClientRect()
+      const k = zoomOf(a)
+      return [...root.querySelectorAll('[role="radio"], [role="tab"]')].map((el) => {
         const b = el.getBoundingClientRect()
         // 就活ボード：拡大を割り戻して、root 自身の大きさで測る
-        const k = zoomOf(a)
         return { el, x: (b.left - a.left + b.width / 2) / k, y: (b.top - a.top + b.height / 2) / k, w: b.width / k, h: b.height / k }
       })
+    }
     const isColumn = (list                            ) =>
       list.length >= 2 &&
       Math.min(...list.map((o) => o.x + o.w / 2)) > Math.max(...list.map((o) => o.x - o.w / 2)) &&
@@ -288,8 +324,11 @@ export function glassLens(root0, { orientation, disabled = false } = {}) {
       }
       return best
     }
+    // 就活ボード：移動中の選択肢テクスチャを使い回す鍵（見た目が変わったコマだけ paintOptions と転送を走らせる）
+    let lastPaintKey = ''
     const stop = () => {
       active = false
+      lastPaintKey = ''
       press.x = press.v = 0
       apart = leaving = false
       bud.x = 1
@@ -308,16 +347,23 @@ export function glassLens(root0, { orientation, disabled = false } = {}) {
     let wasTraveling = false
     const start = () => {
       if (active || !target) return
+      lastPaintKey = ''
       place(target)
       active = true
     }
 
+    // 就活ボード：DOM 挿入直後のマイクロタスクで同期 getBoundingClientRect を起こさず、同一フレームの step 先頭で測る
+    let pendingSync = false
     const view            = {
       canvas,
       ctx,
       dirty: false,
       visible: false,
       step: (dt, still) => {
+        if (pendingSync) {
+          pendingSync = false
+          sync(true)
+        }
         if (!active || !target) return false
         if (still) {
           stop()
@@ -359,8 +405,9 @@ export function glassLens(root0, { orientation, disabled = false } = {}) {
         if (!moving && !pressed && !apart && !engine.lit(view)) stop()
         return moving
       },
-      lens: () => {
+      lens: (refresh) => {
         if (!active || !target) return null
+        if (refresh) lastPaintKey = ''
         // Glass that appears apart from the selection grows out of the press, whole and already
         // clear: the open lens, scaled about its centre.
         const s = clamp(bud.x, 0, 1.15)
@@ -423,9 +470,17 @@ export function glassLens(root0, { orientation, disabled = false } = {}) {
           edgeClear: 0,
           refraction: {
             paint: (back, front) => {
+              // 就活ボード：移動中（約60コマ）に選択肢の見た目が変わっていなければ、GPU 上の前回テクスチャを再利用する
+              const key = `${back.canvas.width}x${back.canvas.height}|${padX}|${padTop}|${selectedColor}|${track[0]},${track[1]},${track[2]}|${'glassMoving' in root.dataset ? 1 : 0}|${'glassTraveling' in root.dataset ? 1 : 0}|${target.x.toFixed(1)},${target.y.toFixed(1)},${target.w.toFixed(1)},${target.h.toFixed(1)}`
+              if (key === lastPaintKey) return false
+              lastPaintKey = key
+              // 就活ボード：selectedColor のコントラストは1回の描画で1度だけ求める
+              const selReads = reads(selectedColor)
+              const fastThrough = (own) => (selReads >= reads(own) ? selectedColor : own)
               back.translate(padX, padTop)
               front.translate(padX, padTop)
-              paintOptions(back, front, root, selectedColor, through, () => {
+              paintOptions(back, front, root, selectedColor, fastThrough, () => {
+                lastPaintKey = ''
                 view.dirty = true
                 engine.wake()
               })
@@ -526,16 +581,21 @@ export function glassLens(root0, { orientation, disabled = false } = {}) {
       }
       if (!slide || byKey || !next || !old || !view.visible || reduced.matches) {
         target = next
+        lastPaintKey = ''
         if (active && !pressed) stop()
         return
       }
       selectedColor = keepColor
+      lastPaintKey = ''
       start()
       target = next
       engine.wake()
     }
-    syncRef.current = sync
-    sync(false)
+    // 就活ボード：マイクロタスク内で強制レイアウトを起こさず、同一フレームの engine.frame（step 先頭）で計測と開始を行う
+    syncRef.current = () => {
+      pendingSync = true
+      engine.wake()
+    }
 
     // Press, drag, release. The pointer is not captured: a tap still clicks the option.
     let downX = 0
@@ -617,6 +677,10 @@ export function glassLens(root0, { orientation, disabled = false } = {}) {
     }
     const onDown = (e              ) => {
       byKey = false
+      if (!target) {
+        syncOrientation()
+        sync(false)
+      }
       if (e.button !== 0 || finger !== -1 || reduced.matches || !target || !view.visible) return
       const option = e.target instanceof Element ? e.target.closest('[role="radio"], [role="tab"]') : null
       if (!option) return
@@ -651,7 +715,9 @@ export function glassLens(root0, { orientation, disabled = false } = {}) {
     root.addEventListener('keydown', onKey, { capture: true })
     root.addEventListener('dragstart', onDragStart)
     const touchAction = root.style.touchAction
-    syncOrientation()
+    // 就活ボード：初回計測（syncOrientation / sync(false)）はレイアウト確定直後の ResizeObserver に任せ、
+    // DOM 挿入直後の同期 getBoundingClientRect（詳細を開くで 117ms）を防ぐ。data-glass-touch があれば先に適用する
+    if (root.dataset.glassTouch) root.style.touchAction = root.dataset.glassTouch
     const mo = new MutationObserver(() => syncOrientation())
     mo.observe(root, { attributes: true, attributeFilter: ['aria-orientation', 'data-orientation'] })
     const io = new IntersectionObserver(([entry]) => {
@@ -668,6 +734,8 @@ export function glassLens(root0, { orientation, disabled = false } = {}) {
     return () => {
       engine.remove(view)
       ctx.clearRect(0, 0, canvas.width, canvas.height)
+      // 就活ボード：破棄時に Canvas2D バッキングストアを即時解放する
+      canvas.width = canvas.height = 0
       io.disconnect()
       ro.disconnect()
       mo.disconnect()

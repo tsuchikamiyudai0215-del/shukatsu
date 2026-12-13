@@ -494,3 +494,122 @@ test('スクロールバー：縦は細い丸いつまみ、横はどこでも�
     assert.match(m[0], /scrollbar-width:none/, m[1].trim() + ' に横のバーが出る');
   }
 });
+
+test('軽量化：閉じた details の中身にはガラスを付けず、開いたとき（toggle）に遅延で付ける', async () => {
+  const w = page();
+  const G = await mod('js/ui/glass.js');
+  G.stopGlass();
+  const { log, mods } = fakes();
+  document.getElementById('sheet').insertAdjacentHTML('beforeend',
+    '<div class="sheet"><div class="card"><details id="setwrap"><summary>設定</summary>' +
+    '<button class="gh" id="inDet">保存</button><input type="checkbox" class="sw" id="swDet"></details>' +
+    '<button class="gh" id="outDet">外</button></div></div>');
+  G.startGlassWith(mods);
+  try {
+    assert.ok(log.layer.some((l) => l.host.id === 'outDet'));
+    assert.equal(log.layer.some((l) => l.host.id === 'inDet'), false);
+    assert.equal(log.sw.some((el) => el.id === 'swDet'), false);
+    /* 開いたら toggle で中身にガラスが付く */
+    const det = document.getElementById('setwrap');
+    det.open = true;
+    det.dispatchEvent(new w.Event('toggle'));
+    assert.ok(log.layer.some((l) => l.host.id === 'inDet'));
+    assert.ok(log.sw.some((el) => el.id === 'swDet'));
+  } finally {
+    G.stopGlass();
+  }
+});
+
+test('軽量化：L2 の slack・上層 except と L3 の単色背景（plainBackdrop）がルールどおりに渡る', async () => {
+  page();
+  const G = await mod('js/ui/glass.js');
+  G.stopGlass();
+  const { log, mods } = fakes();
+  document.getElementById('app').insertAdjacentHTML('beforeend',
+    '<div class="hero" id="h1"></div><div class="pcard po1" id="p1"></div>');
+  document.getElementById('side').insertAdjacentHTML('beforeend', '<div class="card" id="sideCard"></div>');
+  document.getElementById('sheet').insertAdjacentHTML('beforeend',
+    '<div class="sheet"><div class="card" id="mobCard"><button class="gh" id="mobBtn">A</button></div></div>' +
+    '<div class="sheet spot"><div class="spotbox" id="spotCard"></div></div>');
+  document.body.insertAdjacentHTML('beforeend',
+    '<div class="dlgwrap"><div class="dlg" id="dl"><button class="big dlg-no" id="dlBtn">閉じる</button></div></div>');
+  G.startGlassWith(mods);
+  try {
+    const propsOf = (id) => log.layer.find((l) => l.host.id === id).props;
+    /* モバイルシートだけ viewportSlack を持ち、縦に動かない右パネル・検索箱・確認ダイアログは slack 0 */
+    assert.equal(propsOf('mobCard').slack.viewport, true);
+    assert.ok(propsOf('mobCard').slack.y > 0);
+    assert.equal(propsOf('sideCard').slack, 0);
+    assert.equal(propsOf('spotCard').slack, 0);
+    assert.equal(propsOf('dl').slack, 0);
+    /* ダイアログ内のボタンは自身の祖先 .dlgwrap を except に含めない（背景が消えない） */
+    assert.equal(propsOf('dlBtn').except.includes('.dlgwrap'), false);
+    assert.ok(propsOf('mobBtn').except.includes('.gmenu'));
+    /* L3 カードは単色背景省略（plainBackdrop）を使う */
+    assert.equal(propsOf('h1').plainBackdrop, true);
+    assert.equal(propsOf('p1').plainBackdrop, true);
+  } finally {
+    G.stopGlass();
+  }
+});
+
+/*
+ * engine.js のシェーダーは、このアプリで使わない機能（溶け合い・複数しずく・bezel・blob）を定数 0 にしている。
+ * 使う部品を足してもエラーにならず、黙って描かれないだけなので、使っていないことをここで見張る
+ */
+test('軽量化：シェーダーで止めた機能（溶け合い・複数しずく・bezel・blob）を部品が使っていない', async () => {
+  page();
+  const G = await mod('js/ui/glass.js');
+  G.stopGlass();
+  const { log, mods } = fakes();
+  document.getElementById('app').insertAdjacentHTML('beforeend',
+    '<div class="seg" id="seg"><button>A</button><button>B</button></div>' +
+    '<div class="hero"></div><div class="stripitem"></div><div class="pcard"></div>' +
+    '<button class="big">A</button><button class="big actbtn">進む<span data-glass-drop>→</span></button>' +
+    '<button class="gh">B</button><button class="sideclose">×</button><div class="btngroup"><button>C</button></div>');
+  document.getElementById('side').insertAdjacentHTML('beforeend', '<div class="card"></div>');
+  document.getElementById('sheet').insertAdjacentHTML('beforeend',
+    '<div class="sheet"><div class="card"><div class="tabs"><div class="tabseg"><button data-act="tab">T</button></div></div></div></div>' +
+    '<div class="sheet spot"><div class="spotbox"></div></div>');
+  document.body.insertAdjacentHTML('beforeend',
+    '<div class="gmenu"></div><div class="dlgwrap"><div class="dlg"><div class="slide-knob"></div></div></div>');
+  G.startGlassWith(mods);
+  try {
+    const layered = new Set(log.layer.map((l) => l.host));
+    /* RULES のガラスの板（layer）が、この並びにすべて付いていること（新しい規則を足したら上の並びにも足す） */
+    const src = fs.readFileSync(path.join(__dirname, '../js/ui/glass.js'), 'utf8');
+    const layerRules = [...src.matchAll(/\{ sel: '([^']+)', kind: 'layer'/g)].map((m) => m[1]);
+    for (const sel of layerRules) assert.ok([...document.querySelectorAll(sel)].some((el) => layered.has(el)), `${sel} に付いていない`);
+    /* ふくらむガラス（エンジンがボタンとみなすもの）は、すべて alone。溶け合いはシェーダーで止めている */
+    for (const { host, props } of log.layer) {
+      if (props.swell !== false) assert.ok(host.hasAttribute('data-glass-alone'), `${host.className || host.id} が alone でない`);
+    }
+    /* bezel の曲げ方は使わない（radial だけ） */
+    for (const { props } of log.layer) assert.notEqual(props.optics?.bendMode, 'bezel');
+  } finally {
+    G.stopGlass();
+  }
+  /* しずくはボタン1つに1個まで。2個以上だと複数しずく（uDropCount）になる。blob（GlassPopup）は持ってこない */
+  for (const dir of ['../js/views', '../js/ui']) {
+    for (const f of fs.readdirSync(path.join(__dirname, dir)).filter((n) => n.endsWith('.js'))) {
+      const text = fs.readFileSync(path.join(__dirname, dir, f), 'utf8');
+      for (const line of text.split('\n')) assert.ok((line.match(/data-glass-drop/g) || []).length <= 1, `${f}：しずくが2個以上`);
+      assert.equal(/\bblob\s*:/.test(text), false, `${f}：blob を使っている`);
+    }
+  }
+});
+
+test('軽量化：onScroll・restyle・resolveColor 高速化・非同期シェーダーの実装制約が保たれている', () => {
+  const engineSrc = fs.readFileSync(path.join(__dirname, '../js/glass/engine.js'), 'utf8');
+  const layerSrc = fs.readFileSync(path.join(__dirname, '../js/glass/glass-layer.js'), 'utf8');
+  const domSrc = fs.readFileSync(path.join(__dirname, '../js/glass/dom-snapshot.js'), 'utf8');
+  const uiGlassSrc = fs.readFileSync(path.join(__dirname, '../js/ui/glass.js'), 'utf8');
+  assert.match(engineSrc, /KHR_parallel_shader_compile/);
+  assert.match(engineSrc, /const float uNearCount = 0\.0;/);
+  assert.match(engineSrc, /const fastColor = /);
+  assert.equal(/glanceOf\(around\.canvas\)/.test(engineSrc), false);
+  assert.match(uiGlassSrc, /await eng\.ready\(\)/);
+  assert.match(layerSrc, /host\.contains\(box\)/);
+  assert.match(layerSrc, /restyleRef/);
+  assert.match(domSrc, /glassClean/);
+});

@@ -1,6 +1,8 @@
-// 就活ボードへの移植：Liquid Glass UI（https://github.com/bilalgursen/liquid-glass）の controls/glass/runtime.ts から型を外しただけのもの。
-// 中身は1文字も変えていない（import の行き先に .js を付けたのと、行末の空白を落としたのを除く）。
 // MIT License — Copyright (c) 2026 Bilal Abdullah Gürşen。全文は js/glass/LICENSE にある。
+// 就活ボードへの移植：Liquid Glass UI（https://github.com/bilalgursen/liquid-glass）の controls/glass/runtime.ts から型を外したもの。
+// 2か所だけ足した（「就活ボード：」の印）：
+// 1. KHR_parallel_shader_compile が使える環境では、スイッチ用シェーダーのリンクを非同期で待ち、設定を開いた瞬間のブロックを防ぐ。
+// 2. 表示中のスイッチが 0 件のときはスクロールやポインタ移動で空の rAF を起こさない。
 
 // One shared WebGL2 context draws every glass control and copies the result into each control's
 // own <canvas>, so a page full of controls never runs into the browser's GPU context limit.
@@ -388,6 +390,8 @@ async function createRuntime() {
   const context = glCanvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false })
   if (!context) throw new Error('WebGL2 is not available')
   const gl = context
+  // 就活ボード：並列シェーダーコンパイルでスイッチ初回起動のブロックを防ぐ
+  const parallel = gl.getExtension('KHR_parallel_shader_compile')
   let glW = 0
   let glH = 0
   /** Where each member of the Lens block starts, in floats, and the block as it is sent. */
@@ -395,23 +399,10 @@ async function createRuntime() {
   let block = new Float32Array(0)
   /** False between a lost context and its return: nothing is drawn. */
   let alive = false
+  let pending = null
 
-  /** The program, the quad and the state every draw shares. Again after a lost context comes back. */
-  function setUp() {
-    const compile = (type        , src        ) => {
-      const sh = gl.createShader(type)
-      gl.shaderSource(sh, src)
-      gl.compileShader(sh)
-      return sh
-    }
-    const vs = compile(gl.VERTEX_SHADER, VERTEX)
-    const fs = compile(gl.FRAGMENT_SHADER, FRAGMENT)
-    const program = gl.createProgram()
-    gl.attachShader(program, vs)
-    gl.attachShader(program, fs)
-    gl.bindAttribLocation(program, 0, 'aPos')
-    gl.bindAttribLocation(program, 1, 'aUv')
-    gl.linkProgram(program)
+  function finishSetUp(p) {
+    const { program, vs, fs } = p
     // A shader's own status is asked for only when linking fails (as in engine.ts).
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
       if (gl.isContextLost()) return false
@@ -443,6 +434,30 @@ async function createRuntime() {
     gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE)
     return true
   }
+
+  /** The program, the quad and the state every draw shares. Again after a lost context comes back. */
+  function setUp() {
+    const compile = (type        , src        ) => {
+      const sh = gl.createShader(type)
+      gl.shaderSource(sh, src)
+      gl.compileShader(sh)
+      return sh
+    }
+    const vs = compile(gl.VERTEX_SHADER, VERTEX)
+    const fs = compile(gl.FRAGMENT_SHADER, FRAGMENT)
+    const program = gl.createProgram()
+    gl.attachShader(program, vs)
+    gl.attachShader(program, fs)
+    gl.bindAttribLocation(program, 0, 'aPos')
+    gl.bindAttribLocation(program, 1, 'aUv')
+    gl.linkProgram(program)
+    if (parallel) {
+      pending = { program, vs, fs }
+      if (!gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR)) return false
+      pending = null
+    }
+    return finishSetUp({ program, vs, fs })
+  }
   alive = setUp()
 
   /** Uploads a layer into its texture (made on first use), the backdrop with its mipmaps for the blur. */
@@ -468,7 +483,8 @@ async function createRuntime() {
   // at rest it stops completely, and whatever can change a control wakes it.
   let raf = 0
   const wake = () => {
-    if (!raf) raf = requestAnimationFrame(tick)
+    // 就活ボード：スイッチが1つも無いときは rAF を起こさない
+    if (!raf && views.size) raf = requestAnimationFrame(tick)
   }
 
   // A lost context takes the program and every texture with it. When it comes back they are
@@ -476,6 +492,7 @@ async function createRuntime() {
   glCanvas.addEventListener('webglcontextlost', (e) => {
     e.preventDefault()
     alive = false
+    pending = null
   })
   glCanvas.addEventListener('webglcontextrestored', () => {
     for (const v of views) {
@@ -801,6 +818,25 @@ async function createRuntime() {
   let last = 0
   function tick(now        ) {
     raf = 0
+    if (!views.size) {
+      last = 0
+      return
+    }
+    // 就活ボード：並列シェーダーリンクが終わるまで描画を待ち、完了フレームで初回描画へ進む
+    if (pending) {
+      if (!gl.getProgramParameter(pending.program, parallel.COMPLETION_STATUS_KHR)) {
+        raf = requestAnimationFrame(tick)
+        return
+      }
+      const p = pending
+      pending = null
+      try {
+        alive = finishSetUp(p)
+      } catch (e) {
+        console.warn('[liquid-glass] control shader failed', e)
+        alive = false
+      }
+    }
     const dt = last ? Math.min((now - last) / 1000, 1 / 30) : 1 / 60
     last = now
     const mixTarget = pointer.active ? 1 : 0
@@ -877,6 +913,9 @@ async function createRuntime() {
           io.unobserve(canvas)
           gl.deleteTexture(view.bgTex)
           gl.deleteTexture(view.fgTex)
+          // 就活ボード：破棄時に作業用 Canvas2D バッキングストアを即時解放する
+          view.bgCanvas.width = view.bgCanvas.height = 0
+          view.fgCanvas.width = view.fgCanvas.height = 0
         },
       }
     },

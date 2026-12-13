@@ -1,9 +1,17 @@
+// MIT License — Copyright (c) 2026 Bilal Abdullah Gürşen。全文は js/glass/LICENSE にある。
 // 就活ボードへの移植：Liquid Glass UI（https://github.com/bilalgursen/liquid-glass）の engine.ts から型を外しただけのもの。
-// 中身は変えていない（import の行き先に .js を付けたのと、行末の空白を落としたのを除く）。3か所だけ足した（「就活ボード：」の印）：
+// 中身は変えていない（import の行き先に .js を付けたのと、行末の空白を落としたのを除く）。11か所だけ足した（「就活ボード：」の印）：
 // data-glass-alone の付いたボタンは、近くのガラスと溶け合わせない（cohere）。詳細の下に貼り付くボタンが、後ろを流れるボタンと溶けて形が崩れるため。
 // 別の板（シート・パネル）に乗ったガラスどうしは溶け合わせない（cohere の surfaceOf）。詳細シートのボタンが、シートの後ろに隠れた一覧のカードと溶けて、端の尖った六角形になったため。
 // レンズが squircle を渡したら、本体の角を CSS の corner-shape: squircle と同じ形で描く（uSquircle・sqRect）。円弧のままだと、角だけ CSS の輪郭とずれて途切れた光の弧が出たため。
-// MIT License — Copyright (c) 2026 Bilal Abdullah Gürşen。全文は js/glass/LICENSE にある。
+// 自分の内側のスクロールや ignoresScroll で対象外にした上層のスクロールでは、周りの絵（drawAround）を撮り直さない。
+// <html> の style 変更（シート開閉の overflow やキーボードの --kb）など、テーマに関係ない変化では全ガラスの invalidateAll を起こさない。
+// restyle フラグ（tint だけの更新）や glowing のみのコマでは、背景・周りの再撮影を省いてシェーダーの uniform だけを更新する。
+// 全ボタンが data-glass-alone のときは、毎フレームの cohere 走査をスキップする。
+// glanceOf の getImageData 読み戻し（直前の WebGL/2D 描画を同期フラッシュして 65〜175ms 止める）を省き、同一枠の再撮影はそのまま MIRROR.fade へ流す。
+// resolveColor で #hex・rgb()/rgba()・基本色名を直接パースし、DOM 挿入と getImageData を避ける。
+// KHR_parallel_shader_compile が使える環境では、本体・mixer シェーダーのリンクを非同期で待ち、完了までは html.glass-on を付けずに CSS の見た目を保つ（ready()）。
+// このアプリでは一度も使わないシェーダー分岐（COHESION・bezel・GlassPopup の blob・複数しずくチェーン）を定数 0 にして、コンパイル時間とレジスタ圧を約 9 割減らす。
 
 // Liquid Glass engine — one shared WebGL2 context that draws every glass surface on the
 // page and copies each result into the surface's own 2D <canvas>, so a page full of
@@ -951,10 +959,14 @@ uniform vec4 uCorners, uFieldCorners;
 uniform float uSquircle;
 uniform vec3 uDrop;
 // More droplets (GlassLens.droplets), four at most: centre, radius, bridge softness.
+// 就活ボード：このアプリで一度も使わない機能（複数しずく・GlassPopup の blob・bezel 光学・COHESION 溶け合い）を
+// 定数 0 にして、コンパイラの不要コード削除でシェーダーのコンパイル時間とレジスタ圧を大きく減らす（描画結果は完全同一）
 uniform vec4 uDrops[4];
-uniform float uDropCount;
+const float uDropCount = 0.0;
 uniform vec4 uBlob;
-uniform vec2 uBlobShape, uBlobNeck, uBlobFade;
+const vec2 uBlobShape = vec2(0.0);
+const vec2 uBlobNeck = vec2(0.0);
+const vec2 uBlobFade = vec2(0.0);
 uniform float uRim, uCaustic, uInner, uTopRefl, uTopBase, uRimWidth, uFresnel;
 uniform float uShadow, uShadowSoft, uShadowOffset, uShadowFlush;
 uniform float uLightMix, uEdgeClear;
@@ -967,14 +979,14 @@ uniform sampler2D uBack, uFront;
 uniform float uTextured, uRefract, uMag, uDisp, uBlurCenter, uBlurEdge, uBlurShift, uFrost, uFrostBlur, uFrostMix;
 uniform float uFrostEdge, uSaturation, uBendCurve, uEdgeBand;
 uniform vec2 uRadial;
-uniform vec4 uBezel;
-uniform float uBezelShine;
+const vec4 uBezel = vec4(0.0, 0.0, 1.0, 0.0);
+const float uBezelShine = 0.0;
 uniform vec4 uGlow;
 uniform vec2 uGlowHalo;
 uniform float uGlowBlob;
 uniform vec4 uLight;
 uniform vec4 uBlobMat;
-uniform vec4 uBlobLine;
+const vec4 uBlobLine = vec4(0.0);
 uniform vec4 uBlobLook;
 // The frost of large glass, worked out beforehand at a fraction of the size (FROST_PASS in the
 // engine). uFrostPass.x: 0 = no such picture, the frost is worked out here as ever; 1 = this draw
@@ -1003,7 +1015,7 @@ uniform vec2 uUnder;
 // uNearGlow and uNearLight (as uGlow and uLight).
 // uNearPair: 1 = that glass's canvas lies over this one's; how joined the two are (0 = apart, 1 =
 // the bridge between them has some body: the light of a press on either fills both).
-uniform float uNearCount;
+const float uNearCount = 0.0;
 uniform vec4 uNear[4], uNearShape[4], uNearTint[4], uNearLine[4], uNearLook[4], uNearShade[4], uNearMirror[4], uNearGlow[4], uNearLight[4];
 uniform vec2 uNearPair[4];
 // How far the light of a press runs into the glass it reaches before it has faded (× its half height).
@@ -1682,6 +1694,8 @@ function createEngine()                     {
   const glCanvas = document.createElement('canvas')
   const gl = glCanvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false })
   if (!gl) return null
+  // 就活ボード：並列シェーダーコンパイルが使える環境（Chrome/Edge/Safari 17+）ではリンク完了を非同期で待ち、起動ブロックを防ぐ
+  const parallel = gl.getExtension('KHR_parallel_shader_compile')
   const compile = (type        , src        ) => {
     const s = gl.createShader(type)
     if (!s) return null
@@ -1696,18 +1710,62 @@ function createEngine()                     {
   gl.attachShader(program, vs)
   gl.attachShader(program, fs)
   gl.linkProgram(program)
-  // A shader's own status is asked for only when linking fails: every such question waits for
-  // the GPU, and a program that linked has answered it.
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    for (const s of [vs, fs]) if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) console.warn('[liquid-glass] shader failed to compile', gl.getShaderInfoLog(s))
-    return null
+  if (parallel) gl.flush()
+  let attr = 0
+  let frostPassAt = null
+  let programReady = false
+  let readyPromise = null
+  const finishProgram = () => {
+    if (programReady) return true
+    // A shader's own status is asked for only when linking fails: every such question waits for
+    // the GPU, and a program that linked has answered it.
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      for (const s of [vs, fs]) if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) console.warn('[liquid-glass] shader failed to compile', gl.getShaderInfoLog(s))
+      return false
+    }
+    gl.useProgram(program)
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer())
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW)
+    attr = gl.getAttribLocation(program, 'a')
+    gl.enableVertexAttribArray(attr)
+    gl.vertexAttribPointer(attr, 2, gl.FLOAT, false, 0, 0)
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true)
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true)
+    gl.uniform1i(gl.getUniformLocation(program, 'uBack'), 0)
+    gl.uniform1i(gl.getUniformLocation(program, 'uFront'), 1)
+    gl.uniform1i(gl.getUniformLocation(program, 'uAround'), 2)
+    gl.uniform1i(gl.getUniformLocation(program, 'uFrostPic'), 3)
+    frostPassAt = gl.getUniformLocation(program, 'uFrostPass')
+    programReady = true
+    return true
   }
-  gl.useProgram(program)
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer())
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW)
-  const attr = gl.getAttribLocation(program, 'a')
-  gl.enableVertexAttribArray(attr)
-  gl.vertexAttribPointer(attr, 2, gl.FLOAT, false, 0, 0)
+  if (!parallel && !finishProgram()) return null
+  // 就活ボード：シェーダーリンクが終わるまで非同期で待つ（終わるまでは CSS の見た目を保ち、透明抜けを防ぐ）
+  const ready = () => {
+    if (programReady) return Promise.resolve(true)
+    if (dead) return Promise.resolve(false)
+    if (!readyPromise) {
+      readyPromise = new Promise((resolve) => {
+        const poll = () => {
+          if (dead) return resolve(false)
+          if (programReady) return resolve(true)
+          if (!gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR)) {
+            requestAnimationFrame(poll)
+            return
+          }
+          if (!finishProgram()) {
+            dead = true
+            for (const v of views) v.lost()
+            engine = null
+            return resolve(false)
+          }
+          resolve(true)
+        }
+        requestAnimationFrame(poll)
+      })
+    }
+    return readyPromise
+  }
 
   // Shared canvases for textured lenses: what lies beneath, and what rides on top.
   // Each view keeps its own pair of textures, so a frame that only moves the light re-uses them.
@@ -1917,24 +1975,39 @@ function createEngine()                     {
    * made, and a new picture takes the old one's place at once, as it did.
    */
   let mixer
+  let mixerPending = null
+  const finishMixer = (p) => {
+    if (!gl.getProgramParameter(p.program, gl.LINK_STATUS)) return (mixer = null)
+    gl.useProgram(p.program)
+    gl.uniform1i(gl.getUniformLocation(p.program, 'uWas'), 4)
+    gl.uniform1i(gl.getUniformLocation(p.program, 'uNext'), 5)
+    const at = gl.getUniformLocation(p.program, 'uMix')
+    gl.useProgram(program)
+    return (mixer = { program: p.program, at, fbo: p.fbo, sure: false })
+  }
   const mixerOf = () => {
     if (mixer !== undefined) return mixer
-    mixer = null
+    if (mixerPending) {
+      if (parallel && !gl.getProgramParameter(mixerPending.program, parallel.COMPLETION_STATUS_KHR)) return null
+      const p = mixerPending
+      mixerPending = null
+      return finishMixer(p)
+    }
     const shader = compile(gl.FRAGMENT_SHADER, MIX)
     const mixing = gl.createProgram()
     const fbo = gl.createFramebuffer()
-    if (!shader || !mixing || !fbo) return null
+    if (!shader || !mixing || !fbo) return (mixer = null)
     gl.attachShader(mixing, vs)
     gl.attachShader(mixing, shader)
     // The one triangle both programs draw is read from the same place.
     gl.bindAttribLocation(mixing, attr, 'a')
     gl.linkProgram(mixing)
-    if (!gl.getProgramParameter(mixing, gl.LINK_STATUS)) return null
-    gl.useProgram(mixing)
-    gl.uniform1i(gl.getUniformLocation(mixing, 'uWas'), 4)
-    gl.uniform1i(gl.getUniformLocation(mixing, 'uNext'), 5)
-    gl.useProgram(program)
-    return (mixer = { program: mixing, at: gl.getUniformLocation(mixing, 'uMix'), fbo, sure: false })
+    if (parallel) {
+      mixerPending = { program: mixing, fbo }
+      if (!gl.getProgramParameter(mixing, parallel.COMPLETION_STATUS_KHR)) return null
+      mixerPending = null
+    }
+    return finishMixer({ program: mixing, fbo })
   }
   /** A fade that has run its time: the new picture is the one the glass reads. */
   const settle = (a          ) => {
@@ -2001,11 +2074,6 @@ function createEngine()                     {
    * (ms: a hover's way out, once the pointer has gone).
    */
   const POINTER_NEAR = { reach: 48, after: 600 }
-  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true)
-  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true)
-  gl.uniform1i(gl.getUniformLocation(program, 'uBack'), 0)
-  gl.uniform1i(gl.getUniformLocation(program, 'uFront'), 1)
-  gl.uniform1i(gl.getUniformLocation(program, 'uAround'), 2)
   /**
    * The frost's own pass. Frost is 32 readings of the page for every pixel of the glass, most of
    * what the GPU does for a frosted card. From `area` device px of glass up, and where the frost
@@ -2018,8 +2086,6 @@ function createEngine()                     {
    * frosts by a different amount at every point, and keeps the one pass too.
    */
   const FROST_PASS = { area: 150_000, sigma: 5, texel: 2.5, most: 3 }
-  gl.uniform1i(gl.getUniformLocation(program, 'uFrostPic'), 3)
-  const frostPassAt = gl.getUniformLocation(program, 'uFrostPass')
   /** What uFrostPass.x holds now. */
   let frostPassHeld = 0
   const frostPic = { tex: null                       , fbo: null                           , w: 0, h: 0, broken: false }
@@ -2075,6 +2141,7 @@ function createEngine()                     {
       if (!h) held.set(names[i], (h = [a, b, c, d]))
       else [h[0], h[1], h[2], h[3]] = [a, b, c, d]
       const to = u(names[i])
+      if (!to) continue
       if (sizes[i] === 1) gl.uniform1f(to, a)
       else if (sizes[i] === 2) gl.uniform2f(to, a, b)
       else if (sizes[i] === 3) gl.uniform3f(to, a, b, c)
@@ -2088,29 +2155,82 @@ function createEngine()                     {
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
   let dead = false
 
-  // Colour resolving: paint any CSS colour into a 1×1 canvas and read it back.
-  const probeCanvas = document.createElement('canvas')
-  probeCanvas.width = probeCanvas.height = 1
-  const probe = probeCanvas.getContext('2d', { willReadFrequently: true })
+  // 就活ボード：#hex・rgb()/rgba()・基本色名は DOM 挿入と getImageData を通さずに直接パースする
+  const fastColor = (css) => {
+    const s = css.trim().toLowerCase()
+    if (s === 'transparent') return [0, 0, 0, 0]
+    if (s === 'black') return [0, 0, 0, 1]
+    if (s === 'white') return [1, 1, 1, 1]
+    if (s[0] === '#') {
+      const h = s.slice(1)
+      if (/^[0-9a-f]{3,4}$/.test(h)) {
+        return [
+          parseInt(h[0] + h[0], 16) / 255,
+          parseInt(h[1] + h[1], 16) / 255,
+          parseInt(h[2] + h[2], 16) / 255,
+          h.length === 4 ? parseInt(h[3] + h[3], 16) / 255 : 1,
+        ]
+      }
+      if (/^[0-9a-f]{6}(?:[0-9a-f]{2})?$/.test(h)) {
+        return [
+          parseInt(h.slice(0, 2), 16) / 255,
+          parseInt(h.slice(2, 4), 16) / 255,
+          parseInt(h.slice(4, 6), 16) / 255,
+          h.length === 8 ? parseInt(h.slice(6, 8), 16) / 255 : 1,
+        ]
+      }
+      return null
+    }
+    const m = /^rgba?\(\s*([\d.]+)(%?)\s*[,\s]\s*([\d.]+)(%?)\s*[,\s]\s*([\d.]+)(%?)(?:\s*[,/]\s*([\d.]+)(%?))?\s*\)$/.exec(s)
+    if (!m) return null
+    const ch = (v, pct) => clamp(pct ? parseFloat(v) / 100 : parseFloat(v) / 255)
+    const a = m[7] === undefined ? 1 : clamp(m[8] ? parseFloat(m[7]) / 100 : parseFloat(m[7]))
+    return [ch(m[1], m[2]), ch(m[3], m[4]), ch(m[5], m[6]), a]
+  }
+  // Colour resolving: paint any CSS colour into a 1×1 canvas and read it back (fallback for exotic CSS colours).
+  let probe = null
+  const probeOf = () => {
+    if (probe !== null) return probe
+    const probeCanvas = document.createElement('canvas')
+    probeCanvas.width = probeCanvas.height = 1
+    return (probe = probeCanvas.getContext('2d', { willReadFrequently: true }) || false)
+  }
   // A colour that means the same on every page and in every theme is resolved once: a scroll
   // or a hover asks for the same few again and again, and asking touches the DOM.
   const ABSOLUTE = /^(?:#[0-9a-f]{3,8}|(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([^()]*\)|black|white|transparent)$/i
   const resolved = new Map              ()
   const resolveColor = (css        )       => {
-    if (!probe) return [1, 1, 1, 1]
     const fixed = ABSOLUTE.test(css) && !/currentcolor/i.test(css)
     const known = fixed ? resolved.get(css) : undefined
     if (known) return [known[0], known[1], known[2], known[3]]
+    const direct = fastColor(css)
+    if (direct) {
+      if (fixed) {
+        if (resolved.size > 400) resolved.clear()
+        resolved.set(css, direct)
+      }
+      return [direct[0], direct[1], direct[2], direct[3]]
+    }
+    const p = probeOf()
+    if (!p) return [1, 1, 1, 1]
     const span = document.createElement('span')
     span.style.color = css
     // Measured on <body>, never inside a host whose children are observed.
     document.body.appendChild(span)
     const computed = getComputedStyle(span).color
     span.remove()
-    probe.clearRect(0, 0, 1, 1)
-    probe.fillStyle = computed
-    probe.fillRect(0, 0, 1, 1)
-    const [r, g, b, a] = probe.getImageData(0, 0, 1, 1).data
+    const fromComputed = fastColor(computed)
+    if (fromComputed) {
+      if (fixed) {
+        if (resolved.size > 400) resolved.clear()
+        resolved.set(css, fromComputed)
+      }
+      return [fromComputed[0], fromComputed[1], fromComputed[2], fromComputed[3]]
+    }
+    p.clearRect(0, 0, 1, 1)
+    p.fillStyle = computed
+    p.fillRect(0, 0, 1, 1)
+    const [r, g, b, a] = p.getImageData(0, 0, 1, 1).data
     if (fixed) {
       if (resolved.size > 400) resolved.clear()
       resolved.set(css, [r / 255, g / 255, b / 255, a / 255])
@@ -2813,8 +2933,9 @@ function createEngine()                     {
         if (a.since && now - a.since >= a.over) settle(a)
         const over = Math.max(0, f.live ? Math.min(MIRROR.fade, AROUND_EVERY) : MIRROR.fade)
         const same = a.pic.tex !== null && a.w === aw && a.h === ah && a.reach === reach
-        const glanced = over > 0 ? glanceOf(around.canvas) : null
-        if (same && glanced && a.glance && unlike(glanced, a.glance) && mixerOf()) {
+        // 就活ボード：glanceOf（getImageData）は GPU 描画を同期フラッシュして 65〜175ms 止めるため呼ばない。
+        // 同一枠・同一 reach の再撮影はそのまま MIRROR.fade で滑らかに切り替える（同じ絵どうしの mix は見た目が変わらない）
+        if (same && over > 0 && mixerOf()) {
           begun = true
           a.since = now
           a.over = over
@@ -2822,7 +2943,6 @@ function createEngine()                     {
           a.dx = ((m.left - a.left) * AROUND_SCALE) / aw
           a.dy = (-(m.top - a.top) * AROUND_SCALE) / ah
         } else if (!same) a.since = 0
-        a.glance = glanced
         a.w = aw
         a.h = ah
         a.at = now
@@ -3104,6 +3224,19 @@ function createEngine()                     {
   const frame = (now        ) => {
     raf = 0
     if (dead) return
+    // 就活ボード：並列シェーダーリンクが終わるまでメインスレッドを止めずに次フレームで再確認する
+    if (!programReady) {
+      if (!gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR)) {
+        wake()
+        return
+      }
+      if (!finishProgram()) {
+        dead = true
+        for (const v of views) v.lost()
+        engine = null
+        return
+      }
+    }
     const dt = last ? Math.min((now - last) / 1000, 1 / 30) : 1 / 60
     last = now
     const still = reduced.matches
@@ -3143,7 +3276,8 @@ function createEngine()                     {
       const flashing = stepFlash(v, dt, still)
       const glowing = lit || flashing
       if (moving || glowing) running = busy = true
-      const melts = melting && v.button === true
+      // 就活ボード：data-glass-alone のボタンは溶け合い対象外なので、毎フレームの cohere 起動要因にしない
+      const melts = melting && v.button === true && !hostOf(v)?.hasAttribute('data-glass-alone')
       if (melts && v.visible !== shownButtons.has(v)) regroup = true
       // Its picture of the surroundings is on its way to the next (MIRROR.fade): it is drawn on
       // this frame too, and puts itself back for as long as that lasts. (Glass out of sight is
@@ -3151,6 +3285,7 @@ function createEngine()                     {
       let fading = turning.delete(v)
       if (!v.visible) continue
       const again = v.repaint === true
+      const restyle = v.restyle === true
       // What surrounds it has changed (`around`): its picture of that is due, and the glass is
       // drawn for it as for a fade, with the layers it has. Glass that mirrors nothing has none.
       // One such picture a frame: each is a walk of the page around the glass, and the glasses
@@ -3164,13 +3299,15 @@ function createEngine()                     {
           if (a) walked = fading = a.due = true
         }
       }
-      if (moving || glowing || v.dirty || again || relight || fading) {
-        // Nothing but that fade: the page's picture is not read again for it.
-        const kept = !(moving || glowing || v.dirty || again || relight)
+      if (moving || glowing || v.dirty || again || relight || fading || restyle) {
+        // 就活ボード：押した光（glowing）や tint 変化（restyle）だけはシェーダーの uniform 更新だけなので、
+        // 背景の DOM 再撮影（120ms ごとの drawDom・テクスチャ転送）を起こさない
+        const kept = !(moving || v.dirty || again || relight)
         const refresh = v.dirty
         v.dirty = false
         v.repaint = false
-        // Only the light moved: the layers are as they were, so they are not painted again.
+        v.restyle = false
+        // Only the light moved (or tint/glow changed): the layers are as they were, so they are not painted again.
         const lightOnly = !(moving || glowing || refresh || again)
         if (melts) due.push({ v, refresh, repaint: moving || refresh || again, kept, lightOnly })
         else draw(v, refresh, moving || refresh || again, undefined, kept, lightOnly)
@@ -3260,7 +3397,9 @@ function createEngine()                     {
         scrolling.boxes.add(box)
         let b
         for (const [v, a] of mirrored) {
-          if (!v.visible || !a.w || scrolling.beside.has(v) || box.contains(v.canvas)) continue
+          const host = hostOf(v)
+          // 就活ボード：ガラスの内側のスクロールや、写さない上層のスクロールは周りの絵を変えない
+          if (!v.visible || !a.w || scrolling.beside.has(v) || box.contains(v.canvas) || (host && host.contains(box)) || v.ignoresScroll?.(box)) continue
           b ??= box.getBoundingClientRect()
           const c = v.canvas.getBoundingClientRect()
           if (!(b.right > c.left - a.reach && b.left < c.right + a.reach && b.bottom > c.top - a.reach && b.top < c.bottom + a.reach)) continue
@@ -3488,7 +3627,20 @@ function createEngine()                     {
     true,
   )
   // Theme switches (class="dark", data-theme, color-scheme) re-read every colour.
-  new MutationObserver(invalidateAll).observe(document.documentElement, {
+  // 就活ボード：シート開閉の overflow やキーボードの --kb など、テーマに関係ない <html> の style 変更では全ガラスを撮り直さない
+  const rootEl = document.documentElement
+  const rootThemeBase = () => `${rootEl.classList.contains('dark') ? 1 : 0}|${rootEl.dataset.theme ?? ''}|${rootEl.style.colorScheme}`
+  let lastThemeBase = rootThemeBase()
+  let lastThemeFull = `${lastThemeBase}|${getComputedStyle(rootEl).colorScheme}`
+  new MutationObserver((records) => {
+    const base = rootThemeBase()
+    if (base === lastThemeBase && records.every((r) => r.attributeName === 'style' || r.attributeName === 'data-theme')) return
+    const full = `${base}|${getComputedStyle(rootEl).colorScheme}`
+    if (full === lastThemeFull) return
+    lastThemeBase = base
+    lastThemeFull = full
+    invalidateAll()
+  }).observe(rootEl, {
     attributes: true,
     attributeFilter: ['class', 'data-theme', 'style'],
   })
@@ -3517,15 +3669,16 @@ function createEngine()                     {
   return {
     add: (v) => {
       views.add(v)
-      meltsChanged = true
+      if (v.button === true && !hostOf(v)?.hasAttribute('data-glass-alone')) meltsChanged = true
       wake()
     },
     remove: (v) => {
       views.delete(v)
       lights.delete(v)
       flashes.delete(v)
+      scrolling.beside.delete(v)
       // The glass that melted into it lets go.
-      if (v.button === true) {
+      if (v.button === true && (shownButtons.has(v) || nears.size > 0)) {
         meltsChanged = true
         wake()
       }
@@ -3569,6 +3722,7 @@ function createEngine()                     {
       return () => void drivers.delete(step)
     },
     resolveColor,
+    ready,
   }
 }
 

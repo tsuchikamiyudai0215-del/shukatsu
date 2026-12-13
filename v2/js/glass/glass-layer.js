@@ -3,8 +3,14 @@
 // 就活ボードへの移植：Liquid Glass UI の glass-layer.tsx を React 抜きで動くようにしたもの。
 // useEffect の本体はそのまま使い、React の殻（props・ref・<canvas>）だけを glassLayer() に置き換えた。
 // 型は Node の stripTypeScriptTypes で外しただけ。見た目の数字は1つも変えていない。
-// 1か所だけ足した（「就活ボード：」の印）：host の CSS の corner-shape が squircle なら、エンジンに squircle を渡す
-// （engine.js の uSquircle）。描けたあとの角を、描ける前の CSS の角と同じ連続曲線にするため。
+// 6か所だけ足した（「就活ボード：」の印）：
+// 1. host の CSS の corner-shape が squircle なら、エンジンに squircle を渡す
+//    （engine.js の uSquircle）。描けたあとの角を、描ける前の CSS の角と同じ連続曲線にするため。
+// 2. 自分の内側のスクロールや except に含まれる上層のスクロール・画面外のガラスでは、背景の撮り直しを起こさない（onScroll / ignoresScroll）。
+// 3. opacity: 0 で静止している非表示のガラス（#toast・#stale・シート下の #tabbar など）や .view-stash 配下は休止し、表示に戻ったときだけ起こす。
+// 4. handle.set({ tint }) のように濃さだけ変える更新は、背景の再撮影・テクスチャ再転送を起こさずシェーダーの uniform だけを更新する（restyle）。
+// 5. slack.viewport で固定シートの背景撮影をビューポート内に収め（772×4864 → 772×1728）、plainBackdrop で単色背景のみの L3 カードの drawDom を省略する。
+// 6. 破棄時に canvas と page.canvas のサイズを 0 にして Canvas2D バッキングストアを即時解放し、tinted / plainBackdrop では page.canvas を作らない。
 //
 // 元の説明：
 // GlassLayer — turns any positioned element (a button, a link, a pill) into liquid glass.
@@ -184,10 +190,11 @@ ${TEMPO_CSS}
 export function glassLayer(host, props = {}) {
   const {
     material = 'clear', droplet = 'none', tint = 0.6, blur = 0, backdrop, live = false, slack = 0, except, trigger,
-    disabled = false, swell = true, pulse, pulseHold, pull = true, restHeight, optics,
+    disabled = false, swell = true, pulse, pulseHold, pull = true, restHeight, optics, plainBackdrop = false,
   } = props
   const canvas = document.createElement('canvas')
   canvas.setAttribute('aria-hidden', 'true')
+  canvas.dataset.glassClean = ''
   canvas.style.cssText = 'position:absolute;z-index:-1;max-width:none;pointer-events:none;width:0;height:0'
   host.insertBefore(canvas, host.firstChild)
   const canvasRef = { current: canvas }
@@ -195,8 +202,10 @@ export function glassLayer(host, props = {}) {
   const roomX = Math.max(0, typeof slack === 'number' ? slack : (slack.x ?? 0))
   const roomY = Math.max(0, typeof slack === 'number' ? slack : (slack.y ?? 0))
   const fixedWidth = typeof slack === 'object' && !!slack.fixedWidth
+  const viewportSlack = typeof slack === 'object' && !!slack.viewport
   const tuneRef = { current: { tint, blur, optics, restHeight } }
   const pokeRef = { current: null }
+  const restyleRef = { current: null }
   const pulseRef = { current: null }
   const pulseHoldRef = { current: pulseHold }
   const nodRef = { current: null }
@@ -239,7 +248,8 @@ export function glassLayer(host, props = {}) {
     let hovered = false
     let ready = false
     const page = {
-      canvas: document.createElement('canvas'),
+      // 就活ボード：背景撮影しない tinted や plainBackdrop では不要な Canvas2D バッファを作らない
+      canvas: clear && !plainBackdrop ? document.createElement('canvas') : null,
       ctx: null                                   ,
       key: '',
       at: 0,
@@ -262,6 +272,8 @@ export function glassLayer(host, props = {}) {
       // it was drawn at, and the part of the page it holds, measured from where the glass was.
       ex: 0,
       ey: 0,
+      capTop: 0,
+      capBot: 0,
       a: 1,
       d: 1,
       e: 0,
@@ -401,6 +413,8 @@ export function glassLayer(host, props = {}) {
         return a || b || c || d || e || greeting || nodding || nodDue || bend > 0 || fading || (clear && live && view.visible)
       },
       lens: (refresh) => {
+        // 就活ボード：.view-stash（content-visibility: hidden）直下の要素は IO 更新前の1コマ目でも描画・計測しない
+        if (host.closest('.view-stash')) return null
         if (refresh) {
           w = host.offsetWidth
           h = host.offsetHeight
@@ -442,7 +456,7 @@ export function glassLayer(host, props = {}) {
             const o = tuneRef.current.optics
             const luminance = 0.2126 * surface[0] + 0.7152 * surface[1] + 0.0722 * surface[2]
             // Yours first; on a dark page, the dark glass's own colour before plain black.
-            const custom = o?.tintColor || getComputedStyle(host).getPropertyValue('--glass-tint').trim() || (luminance > 0.5 ? '' : (o?.dark?.tintColor ?? ''))
+            const custom = o?.tintColor || style.getPropertyValue('--glass-tint').trim() || (luminance > 0.5 ? '' : (o?.dark?.tintColor ?? ''))
             const t = custom ? engine.resolveColor(custom) : null
             const tc      = t ? [t[0], t[1], t[2]] : luminance > 0.5 ? [1, 1, 1] : [0, 0, 0]
             // Light or dark glass: lets the host pick a readable text colour (data-[glass-tone=…]:).
@@ -666,11 +680,18 @@ export function glassLayer(host, props = {}) {
                   page.fill = fill
                   back.fillStyle = fill
                   back.fillRect(-padX, -padTop, w + 2 * padX + spare, h + padTop + padBottom)
+                  const target = back.canvas
+                  // 就活ボード：背後にページの地しか残らないカード（L3）は単色塗りだけで完結させ、drawDom と page.canvas を省く
+                  if (plainBackdrop) {
+                    const read = `${target.width}:${target.height}`
+                    const resized = read !== page.read
+                    page.read = read
+                    return recoloured || resized
+                  }
                   const root = (backdrop ? host.closest(backdrop) : null) ?? document.body
                   const r = host.getBoundingClientRect()
                   const lx = r.left + (r.width - w) / 2
                   const ly = r.top + (r.height - h) / 2
-                  const target = back.canvas
                   const key = `${target.width}:${target.height}:${Math.round(lx * 2)}:${Math.round(ly * 2)}:${Math.round(scrollX)}:${Math.round(scrollY)}`
                   const now = performance.now()
                   if (!page.ctx) page.ctx = page.canvas.getContext('2d')
@@ -686,6 +707,9 @@ export function glassLayer(host, props = {}) {
                   // picture is only short of a pinned element the glass has come to since (it holds
                   // those the glass touched when it was taken, and no other).
                   const touching = page.pinned.filter((el) => {
+                    // 就活ボード：画面から抜けた・退避中（.view-stash）の固定要素に getBoundingClientRect を呼ぶと
+                    // content-visibility: hidden の裏枠まで再レイアウトが走る（記録タブで 35.5ms）ため除外する
+                    if (!el.isConnected || el.closest('.view-stash')) return false
                     const b = el.getBoundingClientRect()
                     return b.width > 0 && b.height > 0 && b.right > region.left && b.left < region.right && b.bottom > region.top && b.top < region.bottom
                   })
@@ -701,17 +725,23 @@ export function glassLayer(host, props = {}) {
                   // against it: glass asked to draw again where it already was reads the one it has.
                   const at = back.getTransform()
                   const moved = key !== page.key
+                  const vh = window.innerHeight || 900
+                  // 就活ボード：viewportSlack では画面内に見えている範囲だけ page.canvas に収まっていれば再利用できる
+                  const holdsY = viewportSlack
+                    ? page.capBot > page.capTop &&
+                      Math.max(region.top, -padTop) >= page.capTop - (scrollY - page.sy) - 0.05 &&
+                      Math.min(region.bottom, vh + padBottom) <= page.capBot - (scrollY - page.sy) + 0.05
+                    : dy - padTop > page.box.top - 0.05 && dy + h + padBottom < page.box.bottom + 0.05
                   // (A twentieth of a px either way, as a scroll is given: glass with no room one way has not moved that way.)
                   const holds =
                     !live &&
-                    page.ex + page.ey > 0 &&
+                    (viewportSlack ? page.capBot > page.capTop : page.ex + page.ey > 0) &&
                     still &&
                     at.a === page.a &&
                     at.d === page.d &&
                     dx - padX > page.box.left - 0.05 &&
-                    dy - padTop > page.box.top - 0.05 &&
                     dx + w + padX < page.box.right + 0.05 &&
-                    dy + h + padBottom < page.box.bottom + 0.05
+                    holdsY
                   const byScroll = page.scrolled
                   page.scrolled = false
                   // Glass this one melts into (COHESION) is the same body now: the picture leaves it out.
@@ -742,19 +772,25 @@ export function glassLayer(host, props = {}) {
                     page.sy = scrollY
                     const rx = live ? 0 : roomX
                     const ry = live ? 0 : roomY
+                    const capTop = viewportSlack ? Math.max(region.top - ry, -padTop) : region.top - ry
+                    const capBot = viewportSlack ? Math.min(region.bottom + ry, vh + padBottom) : region.bottom + ry
                     const ex = Math.round(rx * at.a)
-                    const ey = Math.round(ry * at.d)
+                    const ey = Math.round((region.top - capTop) * at.d)
                     page.ex = ex
                     page.ey = ey
+                    page.capTop = capTop
+                    page.capBot = capBot
                     page.a = at.a
                     page.d = at.d
                     page.e = at.e
                     page.f = at.f
                     page.box = { left: -padX - rx, top: -padTop - ry, right: w + padX + rx, bottom: h + padBottom + ry }
-                    const reach = { left: region.left - rx, top: region.top - ry, right: region.right + rx, bottom: region.bottom + ry }
-                    if (page.canvas.width !== target.width + 2 * ex || page.canvas.height !== target.height + 2 * ey) {
-                      page.canvas.width = target.width + 2 * ex
-                      page.canvas.height = target.height + 2 * ey
+                    const reach = { left: region.left - rx, top: capTop, right: region.right + rx, bottom: capBot }
+                    const pw = target.width + 2 * ex
+                    const ph = viewportSlack ? Math.max(2, Math.round((capBot - capTop) * at.d)) : target.height + 2 * ey
+                    if (page.canvas.width !== pw || page.canvas.height !== ph) {
+                      page.canvas.width = pw
+                      page.canvas.height = ph
                     }
                     const pc2 = page.ctx
                     pc2.setTransform(1, 0, 0, 1, 0, 0)
@@ -764,8 +800,8 @@ export function glassLayer(host, props = {}) {
                     drawDom(pc2, root, {
                       origin: { left: lx, top: ly },
                       region: reach,
-                      // (What is pinned to the viewport is pictured where the glass itself is, not in the room around it.)
-                      pinnedIn: region,
+                      // 就活ボード：viewportSlack では画面内の固定・sticky 要素もまとめて写し込み、スライド中に still が外れないようにする
+                      pinnedIn: viewportSlack ? reach : region,
                       skip: (el) => el === host || el.hasAttribute('data-glass-skip') || !!view.near?.includes(el) || (!!except && el.matches(except)),
                       onStale: () => {
                         page.stale = true
@@ -778,9 +814,10 @@ export function glassLayer(host, props = {}) {
                     page.rigid = !found.loose
                     page.painted = []
                     page.pins = []
+                    const pinArea = viewportSlack ? reach : region
                     for (const el of found.touched ? found.pinned : []) {
                       const b = el.getBoundingClientRect()
-                      if (!(b.width > 0 && b.height > 0 && b.right > region.left && b.left < region.right && b.bottom > region.top && b.top < region.bottom)) continue
+                      if (!(b.width > 0 && b.height > 0 && b.right > pinArea.left && b.left < pinArea.right && b.bottom > pinArea.top && b.top < pinArea.bottom)) continue
                       page.painted.push(el)
                       page.pins.push({ left: b.left - lx, top: b.top - ly, right: b.right - lx, bottom: b.bottom - ly })
                     }
@@ -790,7 +827,11 @@ export function glassLayer(host, props = {}) {
                   // Whole device pixels: the picture is not resampled on the way.
                   const kept = holds && !again
                   const ox = kept ? -Math.round(page.ex + page.a * dx + page.e - at.e) : -page.ex
-                  const oy = kept ? -Math.round(page.ey + page.d * dy + page.f - at.f) : -page.ey
+                  const oy = kept
+                    ? viewportSlack
+                      ? Math.round((page.capTop - region.top - (scrollY - page.sy)) * at.d)
+                      : -Math.round(page.ey + page.d * dy + page.f - at.f)
+                    : -page.ey
                   back.drawImage(page.canvas, ox, oy)
                   back.restore()
                   // Away from where the picture was taken, or asked to draw again with one that has
@@ -842,14 +883,46 @@ export function glassLayer(host, props = {}) {
         delete host.dataset.glassReady
         view.grow = 1
       },
+      // 就活ボード：このガラスが写さない上層（except）のスクロールを engine.js 側（drawAround）でも無視できるようにする
+      ignoresScroll: except ? (box) => box.matches(except) || !!box.closest(except) : undefined,
     }
 
     const isDisabled = () => host.matches(":disabled, [aria-disabled='true']")
+    // 就活ボード：opacity: 0 で静止している非表示ガラス（#toast・#stale・シート下の #tabbar など）は
+    // 見えていない間に drawDom や drawAround を回さない。クラス変化やアニメーション終了で復帰・休止する
+    let inView = false
+    const isHidden = () => {
+      if (host.closest('.view-stash')) return true
+      const st = getComputedStyle(host)
+      if (st.display === 'none' || st.visibility === 'hidden') return true
+      if (parseFloat(st.opacity) < 0.005) {
+        if (st.animationName !== 'none') return false
+        const anims = typeof host.getAnimations === 'function' ? host.getAnimations() : []
+        // transform や filter の遷移だけで opacity が 0 のままなら休止を維持する（起動時の #toast など）
+        if (!anims.some((a) => a.playState === 'running' && (!a.transitionProperty || a.transitionProperty === 'opacity'))) return true
+      }
+      return false
+    }
+    const syncVisible = () => {
+      const next = inView && !isHidden()
+      if (next === view.visible) return false
+      view.visible = next
+      return true
+    }
     const dirty = () => {
+      if (!view.visible) return
       view.dirty = true
       engine.wake()
     }
+    // 就活ボード：tint のみ変更する更新（deepenOnPress など）は背景や周りの絵を撮り直さず、シェーダーの uniform だけ描き直す
+    const restyle = () => {
+      if (!view.visible) return
+      if (!sampled) return dirty()
+      view.restyle = true
+      engine.wake()
+    }
     pokeRef.current = dirty
+    restyleRef.current = restyle
     // The nod: a hover's swell alone, for PULSE seconds. A droplet melting in swells once it is
     // in: pushed while it is still out, its end would stick out past the body's.
     nodRef.current = () => {
@@ -904,21 +977,68 @@ export function glassLayer(host, props = {}) {
     target.addEventListener('pointerenter', onEnter)
     target.addEventListener('pointerleave', onLeave)
     const io = new IntersectionObserver(([entry]) => {
-      view.visible = entry.isIntersecting
+      inView = entry.isIntersecting
+      syncVisible()
       dirty()
     })
     io.observe(host)
-    const ro = new ResizeObserver(dirty)
+    const ro = new ResizeObserver(([entry]) => {
+      // 就活ボード：幅高さ 0 のときは getComputedStyle を呼ばずに休止する。
+      // WebKit では position: fixed が display: none → 表示 に戻ったとき IO が再発火しない場合があるため、
+      // サイズ復帰時にビューポート内なら inView も同期して復帰させる
+      if (entry && entry.contentRect.width < 1 && entry.contentRect.height < 1) {
+        view.visible = false
+        return
+      }
+      if (!inView) {
+        const r = host.getBoundingClientRect()
+        if (r.width > 0 && r.height > 0 && r.right > 0 && r.left < (window.innerWidth || 9999) && r.bottom > 0 && r.top < (window.innerHeight || 9999)) {
+          inView = true
+        }
+      }
+      syncVisible()
+      dirty()
+    })
     ro.observe(host)
     // The host's owner resized it by hand and says so (see the top of this file).
-    host.addEventListener('glass-measure', dirty)
+    const onMeasure = () => {
+      syncVisible()
+      dirty()
+    }
+    host.addEventListener('glass-measure', onMeasure)
     // Content changes (label, selected state) re-check the droplet and colours.
-    const mo = new MutationObserver(dirty)
+    const mo = new MutationObserver((records) => {
+      // 就活ボード：すでに表示中で子ノード追加・削除だけなら opacity は変わらないので getComputedStyle を省く
+      if (!view.visible || records.some((r) => r.type === 'attributes')) syncVisible()
+      dirty()
+    })
     mo.observe(host, {
       childList: true,
       attributes: true,
       attributeFilter: ['class', 'disabled', 'aria-pressed', 'aria-checked', 'aria-selected', 'aria-expanded', 'data-state'],
     })
+    // 就活ボード：フェードアウト完了時に非表示ガラスを休止させ、transform 移動完了時は最終位置の背景に合わせる。
+    // また祖先クラス（body.kb-open 等）解除による opacity 復帰は transitionstart で即座に起こす
+    const onFadeStart = (e) => {
+      if (e.target !== host || view.visible) return
+      if (e.propertyName === 'opacity' && syncVisible() && view.visible) dirty()
+    }
+    const onFadeEnd = (e) => {
+      if (e.target !== host) return
+      if (syncVisible() && view.visible) {
+        dirty()
+        return
+      }
+      if (view.visible && clear && !plainBackdrop && (e.type === 'animationend' || e.propertyName === 'transform' || e.propertyName === 'translate')) {
+        view.repaint = true
+        engine.wake()
+      }
+    }
+    host.addEventListener('transitionstart', onFadeStart)
+    host.addEventListener('transitionend', onFadeEnd)
+    host.addEventListener('transitioncancel', onFadeEnd)
+    host.addEventListener('animationend', onFadeEnd)
+    host.addEventListener('animationcancel', onFadeEnd)
     // A scroll never changes the glass: sizes and colours are not read again. When it is the page
     // that scrolls, the glass and what lies behind it go by together (`scrolled`). A box that
     // scrolls with the glass inside it is another matter: the glass has moved in the window and
@@ -928,8 +1048,12 @@ export function glassLayer(host, props = {}) {
     // elsewhere on the page is nothing to the glass: it draws nothing. (What the rim mirrors of a
     // box that scrolls beside it is the engine's to take again: see `around` on GlassView.)
     const onScroll = (e       ) => {
+      // 就活ボード：画面外のガラスや、自分の内側のスクロール・写さない上層（except）のスクロールは背景を変えない
+      if (!view.visible) return
       const box = e.target instanceof Element ? e.target : null
       if (!box) page.scrolled = true
+      else if (box === host || host.contains(box)) return
+      else if (except && (box.matches(except) || box.closest(except))) return
       else if (box.contains(host)) page.stale = true
       else {
         const a = box.getBoundingClientRect()
@@ -939,17 +1063,27 @@ export function glassLayer(host, props = {}) {
       view.repaint = true
       engine.wake()
     }
-    if (clear) addEventListener('scroll', onScroll, { passive: true, capture: true })
+    if (clear && !plainBackdrop) addEventListener('scroll', onScroll, { passive: true, capture: true })
     engine.add(view)
 
     return () => {
       engine.remove(view)
       clearTimeout(page.timer)
       ctx.clearRect(0, 0, canvas.width, canvas.height)
+      // 就活ボード：iOS Safari の Canvas2D メモリ上限（384MB）対策として破棄時にバッキングストアを即時解放する
+      canvas.width = canvas.height = 0
+      if (page.canvas) page.canvas.width = page.canvas.height = 0
+      page.pinned.length = page.painted.length = page.pins.length = 0
+      page.near = undefined
       io.disconnect()
       ro.disconnect()
-      host.removeEventListener('glass-measure', dirty)
+      host.removeEventListener('glass-measure', onMeasure)
       mo.disconnect()
+      host.removeEventListener('transitionstart', onFadeStart)
+      host.removeEventListener('transitionend', onFadeEnd)
+      host.removeEventListener('transitioncancel', onFadeEnd)
+      host.removeEventListener('animationend', onFadeEnd)
+      host.removeEventListener('animationcancel', onFadeEnd)
       removeEventListener('scroll', onScroll, { capture: true })
       target.removeEventListener('pointerdown', onDown)
       target.removeEventListener('pointerup', onUp)
@@ -962,6 +1096,7 @@ export function glassLayer(host, props = {}) {
       for (const b of buds) for (const name of ['--glass-drop-x', '--glass-drop-size', '--glass-drop-out']) b.el.style.removeProperty(name)
       canvas.style.scale = ''
       pokeRef.current = null
+      restyleRef.current = null
       pulseRef.current = null
       nodRef.current = null
       unlit()
@@ -971,8 +1106,23 @@ export function glassLayer(host, props = {}) {
     canvas,
     set(next) {
       const t = tuneRef.current
+      const nextTint = 'tint' in next ? next.tint ?? 0.6 : t.tint
+      const tintOnly =
+        'tint' in next &&
+        !('blur' in next) &&
+        !('optics' in next) &&
+        !('restHeight' in next) &&
+        !('droplet' in next) &&
+        !('pulse' in next) &&
+        !('pulseHold' in next)
+      if (tintOnly) {
+        if (nextTint === t.tint) return
+        t.tint = nextTint
+        restyleRef.current?.()
+        return
+      }
       tuneRef.current = {
-        tint: 'tint' in next ? next.tint ?? 0.6 : t.tint,
+        tint: nextTint,
         blur: 'blur' in next ? next.blur ?? 0 : t.blur,
         optics: 'optics' in next ? next.optics : t.optics,
         restHeight: 'restHeight' in next ? next.restHeight : t.restHeight,
