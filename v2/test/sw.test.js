@@ -108,8 +108,8 @@ test('入れ替え：コードは全部そろえる。部品は1つ欠けても�
   await E.fire('install', {});
   assert.ok(await (await E.cache(CODE)).match('./index.html'));
   assert.ok(await (await E.cache(CODE)).match('./js/main.js'));
-  assert.ok(await (await E.cache(ASSET)).match('../icon-192.png'));
-  assert.equal(await (await E.cache(ASSET)).match('../favicon-32.png'), undefined);
+  assert.ok(await (await E.cache(ASSET)).match('./icons/icon-192.png'));
+  assert.equal(await (await E.cache(ASSET)).match('./icons/favicon-32.png'), undefined);
 });
 
 test('入れ替え：コードが1つでも取れなければ入れ替えない', async () => {

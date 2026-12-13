@@ -13,15 +13,16 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="就活">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="theme-color" content="#020204">
+<meta name="theme-color" content="#050505">
 <meta name="referrer" content="no-referrer">
-<link rel="apple-touch-icon" href="../icon-180.png">
-<link rel="icon" type="image/png" sizes="32x32" href="../favicon-32.png">
-<link rel="icon" type="image/png" sizes="192x192" href="../icon-192.png">
+<!-- アイコンは v2 だけの置き場（icons/）。一番上の画像は旧版と共用なので使わない -->
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
 <link rel="manifest" href="manifest.json">
 <meta name="color-scheme" content="dark">
 <!-- CSS がネットから届くまでの間も暗い色で出す（書かないと、開いた直後にブラウザの初めの色の白が一瞬出る） -->
-<style>html,body{background:#04040A}</style>
+<style>html,body{background:#050505}</style>
 <link rel="stylesheet" href="css/app.css">
 <!-- 状態の変わり方。GAS と同じファイルで、グローバルに Domain を置く。defer にすると画面の読み込みを止めず、module より先に動く -->
 <script defer src="shared/domain.js"></script>
@@ -39,6 +40,7 @@
 <link rel="modulepreload" href="js/ui/notice.js">
 <link rel="modulepreload" href="js/ui/sheet.js">
 <link rel="modulepreload" href="js/ui/liquid.js">
+<link rel="modulepreload" href="js/ui/glow.js">
 <link rel="modulepreload" href="js/views/list.js">
 <link rel="modulepreload" href="js/views/passport.js">
 <link rel="modulepreload" href="js/views/fields.js">

@@ -1,8 +1,12 @@
 /* eslint-disable */
 // MIT License — Copyright (c) 2026 Bilal Abdullah Gürşen — https://github.com/bilalgursen/liquid-glass 全文は同じフォルダの LICENSE にある。
 // 就活ボードへの移植：Liquid Glass UI の glass-lens.tsx を React 抜きで動くようにしたもの。
-// 2か所だけ足した：root の data-glass-touch があれば、それを touch-action にする（横に送るチップの列で、指の横の動きをスクロールに渡すため）。
-// root の CSS の --glass-track があれば、それを溝の色にする（「就活ボード：」の印。溝がガラスで背景が透明だと、動くつまみが黒い塊になるため）。
+// 5か所だけ足した（2つ目からは「就活ボード：」の印）：
+// root の data-glass-touch があれば、それを touch-action にする（横に送るチップの列で、指の横の動きをスクロールに渡すため）。
+// root の CSS の --glass-track があれば、それを溝の色にする（溝がガラスで背景が透明だと、動くつまみが黒い塊になるため）。
+// 測った位置と大きさを、root に付いた拡大（外枠のガラスが押される・乗るとふくらむ）で割り戻す。そのままだと行き先がずれて、つまみが外枠から飛び出す。
+// canvas の位置から root の枠の太さを引く。canvas は padding-box に置かれ、つまみは border-box から測るので、そのままだと 1px 右下にずれる。
+// root の CSS の --glass-lens-inset があれば、ふくらんでも外枠の内側にその分残す（溝がガラスの枠のとき、押したつまみが枠からはみ出さないため）。
 // useEffect の本体はそのまま使い、React の殻だけを glassLens() に置き換えた。型を外しただけで、数字は変えていない。
 //
 // 元の説明：
@@ -206,6 +210,10 @@ export function glassLens(root0, { orientation, disabled = false } = {}) {
     let selectedColor = 'white'
     /** The track the options sit on, as the clear lens shows it. */
     let track      = [1, 1, 1]
+    // 就活ボード：外枠の内側に残す余白（--glass-lens-inset）。毎フレーム getComputedStyle しないよう、measure で読んでおく
+    let inset                = null
+    // 就活ボード：root に付いた拡大（外枠のガラスが押される・乗ると host ごとふくらむ）。画面の大きさを root 自身の大きさに戻すのに使う
+    const zoomOf = (a     ) => a.width / Math.max(root.offsetWidth, 1) || 1
     const luminance = (c                   ) => {
       const [r, g, b] = c.map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
       return 0.2126 * r + 0.7152 * g + 0.0722 * b
@@ -241,7 +249,9 @@ export function glassLens(root0, { orientation, disabled = false } = {}) {
       [...root.querySelectorAll             ('[role="radio"], [role="tab"]')].map((el) => {
         const a = root.getBoundingClientRect()
         const b = el.getBoundingClientRect()
-        return { el, x: b.left - a.left + b.width / 2, y: b.top - a.top + b.height / 2, w: b.width, h: b.height }
+        // 就活ボード：拡大を割り戻して、root 自身の大きさで測る
+        const k = zoomOf(a)
+        return { el, x: (b.left - a.left + b.width / 2) / k, y: (b.top - a.top + b.height / 2) / k, w: b.width / k, h: b.height / k }
       })
     const isColumn = (list                            ) =>
       list.length >= 2 &&
@@ -365,21 +375,36 @@ export function glassLens(root0, { orientation, disabled = false } = {}) {
         const padBottom = Math.round(tall * 1.1 + 8)
         const box = root.getBoundingClientRect()
         // The optics follow the lens's own height, so they scale as it changes size.
-        const unit = (mh.x / OPTION_UNITS) * s
+        let unit = (mh.x / OPTION_UNITS) * s
         const swell = 1 + TRAVEL_H * p
-        const hx = (mw.x / 2) * (1 + TRAVEL_W * p) * s
-        const hy = (mh.x / 2) * swell * s
+        let hx = (mw.x / 2) * (1 + TRAVEL_W * p) * s
+        let hy = (mh.x / 2) * swell * s
+        const hyRaw = hy
+        let cxIn = mx.x
+        // 就活ボード：溝がガラスの枠のときは、ふくらんでも枠の内側に inset px 残す。行き過ぎ（p>1）も含めて上限で止め、端では中心を内へ寄せる。
+        // 光の大きさも縮めた分だけ小さくする（そのままだと縁の屈折が自分の文字を拾って、虹色のかけらが出る）
+        if (inset !== null) {
+          const W = root.offsetWidth
+          const H = root.offsetHeight
+          hy = Math.max(1, Math.min(hy, H / 2 - inset - Math.abs(my.x - H / 2)))
+          hx = Math.max(hy, Math.min(hx, W / 2 - inset))
+          cxIn = clamp(mx.x, inset + hx, W - inset - hx)
+          unit *= Math.min(1, hy / hyRaw)
+        }
+        const squeeze = Math.min(1, hy / hyRaw)
         const bevel = lerp(OPTION_UNITS * 0.42, 62 * OPTICS, pc)
         const pill = target.r === null
         // The highlight's corners, growing with the glass; a pill stays a pill.
         const radius = pill ? 999 : Math.min(mr.x * swell * s, hx, hy)
+        // 就活ボード：canvas は padding-box に置かれ、つまみの位置は border-box から測るので、枠の太さぶん戻す
+        const k = zoomOf(box)
         return {
-          left: -padX,
-          top: -padTop,
+          left: -padX - root.clientLeft,
+          top: -padTop - root.clientTop,
           width: root.offsetWidth + 2 * padX,
           height: root.offsetHeight + padTop + padBottom,
           unit,
-          cx: padX + mx.x,
+          cx: padX + cxIn,
           cy: padTop + my.x,
           hx,
           hy,
@@ -405,7 +430,8 @@ export function glassLens(root0, { orientation, disabled = false } = {}) {
                 engine.wake()
               })
             },
-            refract: lerp(6, 37, pc) * OPTICS * lerp(0.06, 1, pc),
+            // 就活ボード：枠に収めて縮めた分だけ、曲げも弱める（squeeze は収めないとき 1）
+            refract: lerp(6, 37, pc) * OPTICS * lerp(0.06, 1, pc) * squeeze,
             magnify: 0.12 * pc,
             dispersion: 0.12 * pc,
             blurCenter: lerp(0.35, 4, frost),
@@ -427,8 +453,8 @@ export function glassLens(root0, { orientation, disabled = false } = {}) {
               })
             },
           },
-          screenX: box.left + mx.x,
-          screenY: box.top + my.x,
+          screenX: box.left + cxIn * k,
+          screenY: box.top + my.x * k,
         }
       },
       // The flat highlight hides only once the lens has drawn its first frame.
@@ -454,6 +480,8 @@ export function glassLens(root0, { orientation, disabled = false } = {}) {
       const a = root.getBoundingClientRect()
       const b = el.getBoundingClientRect()
       if (b.width < 2 || b.height < 2) return null
+      // 就活ボード：拡大を割り戻して、root 自身の大きさで測る（指を離した直後はまだ外枠がふくらんでいて、行き先がずれる）
+      const k = zoomOf(a)
       const c = engine.resolveColor(getComputedStyle(hl).backgroundColor)
       color = [c[0], c[1], c[2]]
       // 就活ボード：溝がガラス（背景は透明）のときは、CSS の --glass-track で溝の色を渡せる。動くつまみはこの色を透かして描くので、
@@ -463,15 +491,18 @@ export function glassLens(root0, { orientation, disabled = false } = {}) {
       const s = engine.resolveColor(given || surfaceColorOf(root.parentElement))
       surface = [s[0], s[1], s[2]]
       const t = engine.resolveColor(given || rs.backgroundColor)
+      // 就活ボード：外枠の内側に残す余白
+      const ins = parseFloat(rs.getPropertyValue('--glass-lens-inset'))
+      inset = Number.isFinite(ins) ? ins : null
       track = [lerp(s[0], t[0], t[3]), lerp(s[1], t[1], t[3]), lerp(s[2], t[2], t[3])]
       const st = getComputedStyle(el)
       if (!active) selectedColor = st.color
       // The corners the highlight shows: its own, or its option's when the option clips it.
-      let r = cornerOf(hl, b.width, b.height)
-      if (st.overflowX !== 'visible' || st.overflowY !== 'visible') r = Math.max(r, cornerOf(el, b.width, b.height))
-      const w = b.width
-      const h = b.height
-      return { x: b.left - a.left + w / 2, y: b.top - a.top + h / 2, w, h, r: r >= Math.min(w, h) / 2 - 0.5 ? null : r }
+      const w = b.width / k
+      const h = b.height / k
+      let r = cornerOf(hl, w, h)
+      if (st.overflowX !== 'visible' || st.overflowY !== 'visible') r = Math.max(r, cornerOf(el, w, h))
+      return { x: (b.left - a.left) / k + w / 2, y: (b.top - a.top) / k + h / 2, w, h, r: r >= Math.min(w, h) / 2 - 0.5 ? null : r }
     }
     const sync = (slide         ) => {
       const keepColor = selectedColor
@@ -510,8 +541,9 @@ export function glassLens(root0, { orientation, disabled = false } = {}) {
     let downX = 0
     let downY = 0
     let moved = false
-    const localX = (e              ) => e.clientX - root.getBoundingClientRect().left
-    const localY = (e              ) => e.clientY - root.getBoundingClientRect().top
+    // 就活ボード：指の位置も拡大を割り戻す（つまみの行き先と同じ物差しにする）
+    const localX = (e              ) => { const a = root.getBoundingClientRect(); return (e.clientX - a.left) / zoomOf(a) }
+    const localY = (e              ) => { const a = root.getBoundingClientRect(); return (e.clientY - a.top) / zoomOf(a) }
     // Glass appears under a press held on another option: it grows out of the press, already
     // clear, while the selected highlight fades. Nothing is chosen until the press is let go.
     const appear = () => {

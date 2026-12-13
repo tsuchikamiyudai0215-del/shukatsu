@@ -40,11 +40,11 @@ export function renderPassport() {
   /* スマホでは1画面に入る先頭のカードだけを浮かせる（画面外の大きなカードまで動かすと全面の塗り直しが増える）。
      CSS 変数でなく animation-delay を直接書いて、カード内の多数のセルへ Style 計算が広がるのを防ぐ */
   const two = isTwoCol();
-  const cardAttr = (visOrd, extraStyle) => {
+  /* 色付きのカードの色は CSS（app.css の --stat）にだけ書く。ガラスの色も同じ値から取るので、ガラスが付く瞬間に色が跳ばない */
+  const cardAttr = (visOrd) => {
     const still = !two && visOrd >= 4;
     const delay = still ? '' : 'animation-delay:' + (Math.min(visOrd, 12) * 18) + 'ms';
-    const st = [extraStyle, delay].filter(Boolean).join(';');
-    return html`${st ? html` style="${st}"` : ''}${still ? html` data-still` : ''}`;
+    return html`${delay ? html` style="${delay}"` : ''}${still ? html` data-still` : ''}`;
   };
   let ord = 0;
   const o1 = ord++;
@@ -56,16 +56,16 @@ export function renderPassport() {
   const o6 = t.industries.length ? ord++ : -1;
   const o7 = t.industryStages.length ? ord++ : -1;
 
-  A.push(html`<div class="pcard po1"${cardAttr(o1, 'background:linear-gradient(155deg,rgba(88,74,220,.5) 0%,rgba(48,102,214,.5) 55%,rgba(46,142,224,.5) 100%);color:#EEF3FF')}><div class="ttl">${ui.term} パスポート</div><div class="pgrid"><div><b>${t.entered}</b><span>エントリー社数</span></div><div><b>${t.passes}</b><span>通過した選考</span></div></div><div class="pmini"><span>進行中 <b>${t.live}</b></span><span>終了 <b>${t.failed}</b></span><span>見送り <b>${t.skipped}</b></span></div><div class="pfoot">最も進んだ段階 ${t.deepest ? t.deepest.stage + '（進み具合 ' + t.deepest.rate + '％）' : '—'}</div></div>`);
+  A.push(html`<div class="pcard po1"${cardAttr(o1)}><div class="ttl">${ui.term} パスポート</div><div class="pgrid"><div><b>${t.entered}</b><span>エントリー社数</span></div><div><b>${t.passes}</b><span>通過した選考</span></div></div><div class="pmini"><span>進行中 <b>${t.live}</b></span><span>終了 <b>${t.failed}</b></span><span>見送り <b>${t.skipped}</b></span></div><div class="pfoot">最も進んだ段階 ${t.deepest ? t.deepest.stage + '（進み具合 ' + t.deepest.rate + '％）' : '—'}</div></div>`);
 
   if (t.worst) {
-    A.push(html`<div class="pcard po2"${cardAttr(o2, 'background:linear-gradient(155deg,rgba(226,66,86,.46) 0%,rgba(150,32,48,.5) 100%);color:#FFEEF0')}><div style="display:flex;align-items:baseline;gap:12px"><div class="num">${t.worst.count}</div><div style="font-size:15px;font-weight:600">社が${t.worst.stage}で終了</div></div><div class="pfoot">終了${t.failed}社のうち${t.worst.share}％がこの段階です。</div></div>`);
+    A.push(html`<div class="pcard po2"${cardAttr(o2)}><div style="display:flex;align-items:baseline;gap:12px"><div class="num">${t.worst.count}</div><div style="font-size:15px;font-weight:600">社が${t.worst.stage}で終了</div></div><div class="pfoot">終了${t.failed}社のうち${t.worst.share}％がこの段階です。</div></div>`);
   }
 
   B.push(html`<div class="pcard po3 flat"${cardAttr(o3)}><div class="ttl">段階別の通過率</div><div style="margin-top:14px">${t.stages.map((s) => html`<div class="rateRow"><div class="rateHead"><span>${s.stage}</span><span class="rateNum" style="color:${rateColor(s.rate)}">${s.rate === null ? '—' : s.rate + '%'}<i>${s.pass}/${s.pass + s.fail}</i></span></div><div class="bar" style="width:${Math.max(18, (s.pass + s.fail + s.wait) / max * 100)}%">${s.pass > 0 && html`<div style="flex:${s.pass};background:var(--go)"></div>`}${s.fail > 0 && html`<div style="flex:${s.fail};background:var(--fail)"></div>`}${s.wait > 0 && html`<div style="flex:${s.wait};background:var(--line)"></div>`}</div></div>`)}</div><div class="legend"><span><i style="background:var(--go)"></i>通過</span><span><i style="background:var(--fail)"></i>終了</span><span><i style="background:var(--line)"></i>進行中</span></div></div>`);
 
   if (t.waiting.count) {
-    B.push(html`<div class="pcard po4"${cardAttr(o4w, 'background:linear-gradient(155deg,rgba(52,116,190,.44) 0%,rgba(28,62,108,.5) 100%);color:#E4EFFF')}><div class="ttl">結果待ち</div><div class="pgrid"><div><b>${t.waiting.count}</b><span>社</span></div><div><b>${t.waiting.avg}</b><span>平均経過日数</span></div><div><b>${t.waiting.longest.days}</b><span>最長</span></div></div><div class="pfoot">最も長いのは${t.waiting.longest.name}です。</div></div>`);
+    B.push(html`<div class="pcard po4"${cardAttr(o4w)}><div class="ttl">結果待ち</div><div class="pgrid"><div><b>${t.waiting.count}</b><span>社</span></div><div><b>${t.waiting.avg}</b><span>平均経過日数</span></div><div><b>${t.waiting.longest.days}</b><span>最長</span></div></div><div class="pfoot">最も長いのは${t.waiting.longest.name}です。</div></div>`);
   }
 
   /* 締切（無ければ提出）から結果までの日数。結果の履歴から数える */
@@ -103,7 +103,7 @@ export function renderPassport() {
   const logHtml = html`<details class="netlog"${was && was.open ? html` open` : ''}><summary>通信の記録（直近${log.length}件）</summary>${log.length ? html`<div class="netrows">${log.map((x) => html`<div class="${/^ok|^控え/.test(x.result) ? '' : 'ng'}"><span>${x.t}</span><span>${x.what}${x.bg ? '（裏）' : ''}</span><span>${x.result}</span><span>${x.ms == null ? '' : (x.ms / 1000).toFixed(1) + '秒'}</span></div>`)}</div>` : html`<div class="netrows">まだありません。</div>`}</details>`;
 
   /* 接続先を変えるのは、本番へ切り替える日くらいなので、目立たない下の方に置く */
-  const out = html`<div class="ptitle">${ui.term} 記録</div><div class="pwrap"><div class="pcol">${A}</div><div class="pcol">${B}</div></div><div style="text-align:center;margin:28px 0 8px"><button class="gh" data-act="swap-terms">${TERMS[1]}を先に並べる</button><button class="gh" style="margin-left:8px" data-act="setup-open">接続先を変える</button></div>${logHtml}`;
+  const out = html`<div class="ptitle">${ui.term} 記録</div><div class="pwrap"><div class="pcol">${A}</div><div class="pcol">${B}</div></div><div class="pacts"><div class="btngroup" role="group" aria-label="記録の操作"><button type="button" data-act="swap-terms">${TERMS[1]}を先に並べる</button><span class="gsep" aria-hidden="true"></span><button type="button" data-act="setup-open">接続先を変える</button></div></div>${logHtml}`;
   if (!(view === lastPassView && out.s === lastPassHtml && view.querySelector('.pwrap'))) {
     /* 一覧から切り替えるとき、一覧のロゴの画像を取っておく（記録タブ自体にはロゴが無いので差し戻しは不要） */
     collectLogos(view);

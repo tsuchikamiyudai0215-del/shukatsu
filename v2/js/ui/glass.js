@@ -21,26 +21,18 @@ export function glassAllowed() {
 
 /*
  * ライブラリの部品ごとの値（数字は各部品のファイルのまま）。
- * CARD は glass-card.tsx、PANE は glass-dialog.tsx（Card のガラスをさらに曇らせたもの）、
- * FIELD は glass-input.tsx、STACKED は glass-button-group.tsx
+ * CARD は glass-card.tsx、PANE は glass-dialog.tsx（Card のガラスをさらに曇らせたもの）、FIELD は glass-input.tsx
  */
 const CARD_OPTICS = {
   bendMode: 'radial', borderColor: '#000000', borderAlpha: 0, borderWidth: 0.95, outlineColor: '#000000', outlineAlpha: 0,
   outlineWidth: 0.1, frostMix: 1, frostEdge: 1, saturation: 1.5, refraction: 1, bendDepth: 0.7, bendCurve: 12, dispersion: 0,
   magnify: 0, light: 0, cursorLight: false, shadow: 0
 };
-const CARD_DARK = { tintColor: '#282828', tint: 0.62, borderColor: '#ffffff', borderAlpha: 0.45, outlineColor: '#000000', outlineAlpha: 0.17 };
+const CARD_DARK = { tintColor: '#262626', tint: 0.62, borderColor: '#ffffff', borderAlpha: 0.45, outlineColor: '#000000', outlineAlpha: 0.17 };
 const PANE = { borderColor: '#000000', borderAlpha: 0.08, borderWidth: 0.3, frostMix: 0.89, frostEdge: 1.15, bendDepth: 0.7, bendCurve: 12 };
 const PANE_DARK = { tintColor: '#000000', borderColor: '#ffffff', borderAlpha: 0.79 };
 const PANE_TINT = 0.6;
 const PANE_BLUR = 10.25;
-/*
- * シートは画面のほとんどをおおうので、Dialog の値のままだと後ろが透けすぎる。参加決定の緑のタイルが
- * 色を強める設定（saturation 1.5）で濃くなり、シート全体が緑がかって見えた。後ろは気配だけにして、色は足さない
- */
-const SHEET_TINT = 0.84;
-const SHEET_BLUR = 18;
-const sheetOptics = () => { const o = paneOptics(); return { ...o, saturation: 1, dark: { ...o.dark, tint: SHEET_TINT } }; };
 /** GlassCard が Dialog の値をまとめる形（glass-card.tsx の useMemo と同じ順で重ねる） */
 const paneOptics = () => ({
   ...CARD_OPTICS, ...PANE,
@@ -54,44 +46,90 @@ const FIELD = {
   mirror: 0.25, saturation: 2, shadow: 1.74, shadowSoftness: 4.17, shadowOffset: 1.82, shadowFlush: true
 };
 /*
- * タイルのガラスが写さないもの。画面に貼り付く部品（上のチップの列・下のタブバーなど）はタイルより手前にあるので、
- * 後ろとして写すのは見え方としても違う。写すと、スクロールでタイルがその下をくぐるたびに撮り直しになり、スクロールが重くなる。
- * 隣のタイルも写さない。ガラスのタイルは押すとふくらむので大きさが直に書き込まれ、ライブラリは「動くかもしれない」と見て
- * スクロールのたびに撮り直す。タイルの間は 9px あき、縁で曲がって映るのはわずかなので、外しても見た目はほぼ変わらない。
- * 詳細などのシートも写さない。写すと、シートを閉じたあともタイルの中にシートの数字や明るさがしばらく残って、残像に見える
+ * タブバーのふだんの濃さ・ぼかしと、押した時の濃さ（deepenOnPress）。
+ * ふだんは 0.32 まで薄くして、軽くぼかす。0.6 だと真ん中が横長の黒い帯に見え、ぼかし無しでは下をくぐる文字がアイコンと重なって読みにくかった。
+ * 0.94 は、記録の灰色のカードの上でも、ガラスの下の色を区分の切り替え（黒 0.6 ＋ 地の色）と同じくらいの暗い青にする値。
+ * 押した光は色を足さずに下の色を明るくするだけなので、ここが明るいと電気のような青に光る
  */
-const TILE_EXCEPT = '.row, .stripitem, .pcard, .chips, #tabbar, #ptr, #stale, #toast, #busy, #sheet, #side, .sheet';
-/* タイルの縁。Card の白い縁（.45）は1枚なら映えるが、タイルが縦に何十枚も並ぶと白い線ばかりが目立つので、うっすらにする */
-const TILE_EDGE = { borderAlpha: 0.12 };
+const REST_TINT = 0.32;
+const REST_BLUR = 4;
+const PRESS_TINT = 0.94;
+/** 離してから光が消えるまで濃さを保つ時間・元に戻すのにかける時間・離した知らせが来ないときにあきらめて戻す時間 */
+const PRESS_HOLD_MS = 900;
+const PRESS_FADE_MS = 700;
+const PRESS_GIVE_UP_MS = 3000;
+/** L1 の板の縁の線。暗いガラスでは optics.dark が上に重なるので、dark にも同じ値を入れる */
+const BAR_RIM = { borderColor: '#ffffff', borderAlpha: 0.22, borderWidth: 0.8, dark: { borderColor: '#ffffff', borderAlpha: 0.22 } };
+/** トーストは glass-toast.tsx の SLACK */
+const TOAST_SLACK = { x: 96, y: 240, fixedWidth: true };
+
 /*
- * 塗っていないボタン。ライブラリの clear はぼかし無しなので、後ろの縁や線（カードの下の端・タイルのロゴ）が
- * くっきり曲がって映り、置き場所しだいでボタンの上と下で色が割れて見えた。すりガラスにして、どこに置いても同じ灰色にそろえる
+ * 光の段（L1 / L2 / L3）。部品ごとに数字を書かず、どれかの段に乗せる。
+ *   L1：いちばん手前の操作とナビゲーション（タブバー・区分・チップ・詳細のタブ・スイッチ・ボタン・お知らせ・札）。
+ *       透け・曲がり・光・溶け合い・ばねを全部効かせる
+ *   L2：シート・パネル・検索・確認（Phase 2）の土台。よく曇らせて暗くし、色は足さない（saturation 1）。
+ *       中の文字と L1 の部品が映える舞台にする
+ *   L3：主役のカード（次の締切・上の帯・記録のカード）。縁と曲がりを L1 より1段弱めて、ガラスの上にガラスが重なってもうるさくならないようにする
+ * 繰り返し並ぶ一覧の行（.row・.coRow）はガラスにしない（CSS の平らな材質。app.css）
  */
-const PLAIN_BUTTON = { material: 'clear', tint: 0.82, blur: 8 };
-/** タイルのガラスの色。ふだんは Card の暗い色、参加決定・内定は緑、締切間近は赤に寄せる */
-function tileTint(el) {
-  const c = el.classList;
-  if (c.contains('is-offer')) return '#1E4A2E';
-  if (c.contains('is-fixed')) return '#1A3D27';
-  if (c.contains('is-hot')) return '#4A2024';
-  return CARD_DARK.tintColor;
-}
-/** 記録のカードのガラスの色。パスポートは青紫、いちばん多い終わり方は赤、結果待ちは青。ほかはタイルと同じ灰色 */
-function statTint(el) {
-  const c = el.classList;
-  if (c.contains('flat')) return CARD_DARK.tintColor;
-  if (c.contains('po1')) return '#2A2C78';
-  if (c.contains('po2')) return '#5A1C28';
-  if (c.contains('po4')) return '#1C3558';
-  return CARD_DARK.tintColor;
-}
+const L1 = {
+  /*
+   * 塗っていないボタン。ライブラリの clear はぼかし無しなので、後ろの縁や線（カードの下の端・タイルのロゴ）が
+   * くっきり曲がって映り、置き場所しだいでボタンの上と下で色が割れて見えた。すりガラスにして、どこに置いても同じ灰色にそろえる
+   */
+  button: () => ({ material: 'clear', tint: 0.82, blur: 8 }),
+  /** 塗ったボタン（青など）。色をそのまま見せる */
+  accent: () => ({ material: 'tinted' }),
+  /*
+   * 溝やまとまった操作の板（タブバー・区分・詳細のタブ）。指で引っぱられて伸びないようにする。
+   * ガラスの縁の光は上向きに当たらないので、黒い地の上だと上の辺が消えて見える。光の向きに頼らない細い線を1本入れる
+   */
+  bar: (extra) => ({ material: 'clear', pull: false, optics: BAR_RIM, ...extra }),
+  /** お知らせ（Toast）。ライブラリの Toast のまま */
+  toast: () => ({ material: 'clear', tint: PANE_TINT, blur: PANE_BLUR, swell: false, slack: TOAST_SLACK, optics: paneOptics() }),
+  /** 止まった小さな札（「更新中…」） */
+  badge: () => ({ material: 'clear', swell: false, optics: FIELD })
+};
+
+/*
+ * L2。シートは画面のほとんどをおおうので、Dialog の値のままだと後ろが透けすぎる。参加決定の緑のタイルが
+ * 色を強める設定（saturation 1.5）で濃くなり、シート全体が緑がかって見えた。後ろは気配だけにして、色は足さない。
+ * slackY は上下にどれだけ余裕を持って絵を撮るか（下から上がってくる・指で引かれるシートは画面の高さぶん）
+ */
+const L2_TINT = 0.84;
+const L2_BLUR = 18;
+const L2 = (slackY) => {
+  const o = paneOptics();
+  return { material: 'clear', tint: L2_TINT, blur: L2_BLUR, swell: false, slack: { y: slackY },
+    optics: { ...o, saturation: 1, dark: { ...o.dark, tint: L2_TINT } } };
+};
+/** シートが上がってくる・引かれる分の余裕。画面の高さ（多くても 900px） */
+const sheetSlack = () => Math.round(Math.min(window.innerHeight || 800, 900));
+
+/*
+ * L3 のガラスが写さないもの。画面に貼り付く部品（上のチップの列・下のタブバーなど）はカードより手前にあるので、
+ * 後ろとして写すのは見え方としても違う。写すと、スクロールでカードがその下をくぐるたびに撮り直しになり、スクロールが重くなる。
+ * 一覧の行と隣のカードも写さない。行は押すと縮み、カードは押すとふくらむので、そのたびに近くのカードが撮り直しになる。
+ * 詳細などのシートも写さない。写すと、シートを閉じたあともカードの中にシートの数字や明るさがしばらく残って、残像に見える
+ */
+const CARD_EXCEPT = '.row, .hero, .stripitem, .pcard, .chips, #tabbar, #ptr, #stale, #toast, #busy, #sheet, #side, .sheet';
+/*
+ * L3 の縁と曲がり。Card の白い縁（.45）は1枚なら映えるが、カードが何枚も並ぶと白い線ばかりが目立つので、うっすらにする。
+ * 曲がり（refraction・bendDepth）も L1 より弱めて、手前の操作の部品が主役に見えるようにする
+ */
+const L3_DARK = { ...CARD_DARK, borderAlpha: 0.12 };
+const L3 = () => ({
+  material: 'clear', tint: CARD_DARK.tint, blur: 3, pull: false, swell: false, except: CARD_EXCEPT,
+  optics: { ...CARD_OPTICS, refraction: 0.7, bendDepth: 0.55, saturation: 1.2, dark: L3_DARK }
+});
+/** 押せる L3（次の締切）。押すと少しふくらんで光る。近くのガラスとは溶け合わせない（RULES で alone） */
+const L3_PRESS = () => ({ ...L3(), swell: true });
+
 /*
  * 押したときだけガラスを濃くする。光（GLOW）は押してすぐ立ち上がり、0.2 秒ほど保ってから 1 秒ほどで消えるので、
  * 押した瞬間に濃くし、離してから光が消えるまで保ってから、ゆっくり元に戻す。速く戻すと、光が残っているうちに
  * 後ろが透けて白っぽくなる。濃さは毎フレーム読まれるだけなので、変えても撮り直しは起きない
  */
-const REST_TINT = 0.6;
-const PRESS_TINT = 0.9;
 function deepenOnPress(el, handle) {
   let tint = REST_TINT, raf = 0, timer = 0;
   const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - ((-2 * t + 2) ** 2) / 2);
@@ -100,28 +138,56 @@ function deepenOnPress(el, handle) {
     const from = tint, t0 = performance.now();
     const step = (now) => {
       const k = Math.min(1, (now - t0) / ms);
-      tint = from + (to - from) * ease(k);
+      /* 終わりは目標の値をそのまま入れる。計算だと小数の誤差が残り、元の薄さに戻ったかの比べ（vis）が外れる */
+      tint = k < 1 ? from + (to - from) * ease(k) : to;
       handle.set({ tint });
       if (k < 1) raf = requestAnimationFrame(step);
     };
     raf = requestAnimationFrame(step);
   };
+  /*
+   * 離した知らせは window で受ける（capture）。el だけで待つと、押したまま外へずらして離したときや、
+   * 途中の要素が知らせを止めたときに届かず、濃いまま残る。窓を離れたときも戻す
+   */
+  let held = false;
+  const unlisten = () => {
+    window.removeEventListener('pointerup', up, true);
+    window.removeEventListener('pointercancel', up, true);
+    window.removeEventListener('blur', up);
+  };
+  function up() {
+    if (!held) return;
+    held = false;
+    unlisten();
+    clearTimeout(timer);
+    timer = setTimeout(() => tween(REST_TINT, PRESS_FADE_MS), PRESS_HOLD_MS);
+  }
   /* 濃くするのは一気に。光は押したフレームから立ち上がるので、間に合わないと最初の一瞬だけ白っぽく光る */
-  const down = () => { clearTimeout(timer); cancelAnimationFrame(raf); tint = PRESS_TINT; handle.set({ tint }); };
-  const up = () => { clearTimeout(timer); timer = setTimeout(() => tween(REST_TINT, 700), 900); };
+  const down = () => {
+    clearTimeout(timer); cancelAnimationFrame(raf); tint = PRESS_TINT; handle.set({ tint });
+    /* 離した知らせがどこからも来なくても、しばらくしたら戻す */
+    timer = setTimeout(up, PRESS_GIVE_UP_MS);
+    if (held) return;
+    held = true;
+    window.addEventListener('pointerup', up, true);
+    window.addEventListener('pointercancel', up, true);
+    window.addEventListener('blur', up);
+  };
+  /* 裏に回ると rAF が止まり、戻す途中の濃さで残る。表に戻ったら一気に元の薄さにする */
+  const vis = () => {
+    if (document.hidden || held || tint === REST_TINT) return;
+    clearTimeout(timer); cancelAnimationFrame(raf); tint = REST_TINT; handle.set({ tint });
+  };
   el.addEventListener('pointerdown', down);
-  el.addEventListener('pointerup', up);
-  el.addEventListener('pointercancel', up);
+  el.addEventListener('lostpointercapture', up);
+  document.addEventListener('visibilitychange', vis);
   return () => {
-    clearTimeout(timer); cancelAnimationFrame(raf);
+    clearTimeout(timer); cancelAnimationFrame(raf); unlisten();
     el.removeEventListener('pointerdown', down);
-    el.removeEventListener('pointerup', up);
-    el.removeEventListener('pointercancel', up);
+    el.removeEventListener('lostpointercapture', up);
+    document.removeEventListener('visibilitychange', vis);
   };
 }
-/** トーストは glass-toast.tsx の OPTICS（Dialog と同じ材質）と SLACK */
-const TOAST_SLACK = { x: 96, y: 240, fixedWidth: true };
-
 /**
  * 色の付いた（青など）不透明なボタンだけ tinted にする。白や灰色の塗りは clear にそろえる。
  * iPhone の「探す」も、色付きは「再生」のような要のボタンだけで、ほかは透けたガラス。白い板が1枚だけ光ると浮いて見える
@@ -143,38 +209,53 @@ export function isAccent(el) {
 const RULES = [
   /* 下のタブバー：まとまった操作を1枚のガラスに（Button Group）。選考／記録のつまみは Tabs のレンズ */
   /* 押したときの光は、色を足さずにガラスの下の色を明るくする。タブバーは記録の灰色のカードの上にあると白っぽく光り、
-     その中を黒いつまみが動いて見えた。ふだんは下が透けてゆがむ 0.6 のまま、光っている間だけ紺（CSS の --glass-tint）を
+     その中を黒いつまみが動いて見えた。ふだんは薄く透けて後ろがにじむまま、光っている間だけ紺（CSS の --glass-tint）を
      濃くして、区分の切り替えと同じ青紫に光らせる（deepenOnPress） */
   /* レンズを先に付ける。GlassLayer の canvas は host の最初の子でないといけないので、あとから付けて先頭に置く */
+  /*
+   * 下のタブバーは画面に貼り付く一番手前の操作なので、下をくぐるカードとは溶け合わせない（alone）。
+   * 溶け合うと、下の層は重なった所を空けて描くので、その穴をタブバーが写して中に黒い帯が出る
+   */
   { sel: '#tabbar', kind: 'lens', options: '#tb-list,#tb-pass' },
-  { sel: '#tabbar', kind: 'layer', look: 'bar', wire: deepenOnPress, props: () => ({ material: 'clear', pull: false, tint: REST_TINT }) },
+  { sel: '#tabbar', kind: 'layer', look: 'bar', alone: true, wire: deepenOnPress, props: () => L1.bar({ tint: REST_TINT, blur: REST_BLUR }) },
   /* 区分の切り替え（Tabs）。下のタブバーと同じ形にそろえるため、溝もガラス1枚にする（レンズが先、理由はタブバーと同じ） */
   { sel: '#seg', kind: 'lens', options: 'button' },
-  { sel: '#seg', kind: 'layer', look: 'bar', alone: true, props: () => ({ material: 'clear', pull: false }) },
+  { sel: '#seg', kind: 'layer', look: 'bar', alone: true, props: () => L1.bar() },
   /* 絞り込みチップ（Tabs）。横に送れるよう、指の横の動きはスクロールに渡す */
   /* 横に流れる箱（.chiprow）ではなく、その中の列（.chiptrack）に付ける。箱に付けると、送ったときにつまみが元の位置に残る */
   { sel: '.chiptrack', kind: 'lens', options: 'button[data-v]', role: 'radio', touch: 'pan-x' },
-  /* 詳細のタブ（Tabs） */
+  /*
+   * 詳細のタブ（Tabs）。区分の切り替えと同じく溝もガラス1枚にする（レンズが先）。
+   * シートの中なので、すぐ上の会社名や下の日付が強い屈折で枠の中に引き込まれて写る。すりガラスにして色だけ拾う
+   */
   { sel: '.tabs .tabseg', kind: 'lens', options: '[data-act="tab"]' },
-  /* シート（詳細・追加・設定・検索）：Dialog のガラス。下から上がってくる・指で引かれるので、縦に余裕を持った絵を使う */
-  { sel: '.sheet > .card, #side > .card, .sheet .spotbox', kind: 'layer', look: 'pane',
-    props: () => ({ material: 'clear', tint: SHEET_TINT, blur: SHEET_BLUR, swell: false, slack: { y: Math.round(Math.min(window.innerHeight || 800, 900)) }, optics: sheetOptics() }) },
-  /* ライブラリは近くのガラスのボタンどうしを溶け合わせる。タイルは下をくぐるタブバーとだけ溶け合わせ、タイルどうしはくっつけない
-     （apart：何十枚もつながって形が崩れるため）。タブバーは z-index が上なので、溶け合っても自分の地と縁を保つ（engine.js） */
-  /* 一覧のタイルと上の帯（Card のガラス）。押すと光り、少しふくらむ。参加決定・内定・締切間近は、その色のガラスにする */
-  { sel: '.row, .stripitem', kind: 'layer', look: 'tile', apart: 'tile',
-    props: (el) => ({ material: 'clear', tint: CARD_DARK.tint, blur: 3, pull: false, except: TILE_EXCEPT, optics: { ...CARD_OPTICS, dark: { ...CARD_DARK, ...TILE_EDGE, tintColor: tileTint(el) } } }) },
-  /* 記録のカード：一覧のタイルと同じ Card のガラスにそろえる。押せないので、ふくらみも光も無し */
-  { sel: '.pcard', kind: 'layer', look: 'tile',
-    props: (el) => ({ material: 'clear', tint: CARD_DARK.tint, blur: 3, pull: false, swell: false, except: TILE_EXCEPT, optics: { ...CARD_OPTICS, dark: { ...CARD_DARK, ...TILE_EDGE, tintColor: statTint(el) } } }) },
-  /* ボタン（Button）：塗ったものは tinted、ほかは clear */
-  { sel: '.big', kind: 'layer', look: 'button', props: (el) => (isAccent(el) ? { material: 'tinted' } : { ...PLAIN_BUTTON }) },
-  { sel: '.sideclose, .gh', kind: 'layer', look: 'button', props: () => ({ ...PLAIN_BUTTON }) },
-  /* 「取り消す」などのお知らせ（Toast のガラス） */
-  { sel: '#toast', kind: 'layer', look: 'toast',
-    props: () => ({ material: 'clear', tint: PANE_TINT, blur: PANE_BLUR, swell: false, slack: TOAST_SLACK, optics: paneOptics() }) },
-  /* 「更新中…」の札（止まったガラスの小さな板） */
-  { sel: '#stale', kind: 'layer', look: 'capsule', props: () => ({ material: 'clear', swell: false, optics: FIELD }) },
+  { sel: '.tabs .tabseg', kind: 'layer', look: 'bar', alone: true, props: () => L1.bar({ tint: 0.82, blur: 8 }) },
+  /* L2：シート（詳細・追加・設定・検索）。下から上がってくる・指で引かれるので、縦に余裕を持った絵を使う */
+  { sel: '.sheet > .card, #side > .card, .sheet .spotbox', kind: 'layer', look: 'pane', props: () => L2(sheetSlack()) },
+  /* L3：次の締切。押すと光り、少しふくらむ。近くのガラス（下をくぐるタブバーなど）とは溶け合わせない */
+  { sel: '.hero', kind: 'layer', look: 'card', alone: true, props: () => L3_PRESS() },
+  /*
+   * L3：上の帯。ライブラリの Card と同じく、指やマウスの下でふくらませない。ふくらんだガラスは当たり判定より大きく、
+   * PC でカードの端にマウスを乗せると出たり入ったりして引っかかって見えた。押した手ごたえは CSS の縮みで返す
+   */
+  { sel: '.stripitem', kind: 'layer', look: 'card', alone: true, props: () => L3() },
+  /* L3：記録のカード。押せないので、ふくらみも光も無し。色付きのカードの色は CSS の --glass-tint（app.css の --stat）から取る */
+  { sel: '.pcard', kind: 'layer', look: 'card', alone: true, props: () => L3() },
+  /*
+   * L1：ボタン（Button）。塗ったものは tinted、ほかは clear。
+   * ひとつで立つボタンは、近くのガラスと溶け合わせない（alone）。溶け合うと端が尖って形が崩れる。
+   * いくつかを1枚にまとめたいときは .btngroup（Button Group）を使う
+   */
+  { sel: '.big', kind: 'layer', look: 'button', alone: true, props: (el) => (isAccent(el) ? L1.accent() : L1.button()) },
+  { sel: '.sideclose, .gh', kind: 'layer', look: 'button', alone: true, props: () => L1.button() },
+  /* L1：まとまった操作はガラス1枚に（Button Group）。中のボタンは素のまま並べ、どれを押しても全体がふくらむ */
+  { sel: '.btngroup', kind: 'layer', look: 'button', alone: true, props: () => L1.button() },
+  /*
+   * L1：「取り消す」などのお知らせ（Toast のガラス）と「更新中…」の札（止まったガラスの小さな板）。
+   * 今はふくらまない設定なので溶け合いの対象外だが、ふくらむ設定に戻してもほかのガラスと溶けないように alone にしておく
+   */
+  { sel: '#toast', kind: 'layer', look: 'toast', alone: true, props: () => L1.toast() },
+  { sel: '#stale', kind: 'layer', look: 'capsule', alone: true, props: () => L1.badge() },
   /* 切り替えスイッチ（Switch） */
   { sel: 'input.sw', kind: 'switch' }
 ];
@@ -184,6 +265,50 @@ let started = false;
 let mo = null;
 /** 付けたもの：要素 → [{ rule, handle, undo }] */
 const mounted = new Map();
+
+/*
+ * 画面に貼り付いたガラス（下のタブバー）は、ライブラリの作りでは自分が動いたり大きさが変わったりしたときしか
+ * 後ろを撮り直さない。絞り込みや区分・記録の切り替えで後ろが入れ替わっても前の絵のままになり、消えた緑のタイルが
+ * 縁に残ったり、記録に替えたのに一覧の黒い地のままで真っ黒に見えたりした。出入りの動きが終わってひと息ついた所で、
+ * 一度だけ撮り直しを頼む（glass-measure はライブラリが用意している頼み方）。
+ * 毎秒変わるカウントダウンでは頼まない（タブバーの後ろには無く、頼むと毎秒描き直すため）
+ */
+const PINNED = ['#tabbar'];
+const PIN_SETTLE_MS = 160;
+let pinTimer = 0;
+let appMo = null;
+function refreshPinned() {
+  clearTimeout(pinTimer);
+  pinTimer = setTimeout(() => {
+    pinTimer = 0;
+    for (const sel of PINNED) {
+      const el = document.querySelector(sel);
+      if (el && mounted.has(el)) el.dispatchEvent(new Event('glass-measure'));
+    }
+  }, PIN_SETTLE_MS);
+}
+function inApp(n) {
+  const e = n && (n.nodeType === 1 ? n : n.parentElement);
+  return !!e && !!e.closest('#app') && !e.closest('.cd,[data-hero]');
+}
+function onSettleEvent(e) { if (inApp(e.target)) refreshPinned(); }
+function watchPinned() {
+  appMo = new MutationObserver((rs) => { for (const r of rs) if (inApp(r.target)) { refreshPinned(); return; } });
+  appMo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+  document.addEventListener('animationend', onSettleEvent, true);
+  document.addEventListener('transitionend', onSettleEvent, true);
+  /* スクロールは止まって 160ms たったところで1回だけ、縁に写す周りの絵を撮り直す */
+  window.addEventListener('scroll', refreshPinned, { passive: true });
+}
+function unwatchPinned() {
+  if (appMo) appMo.disconnect();
+  appMo = null;
+  document.removeEventListener('animationend', onSettleEvent, true);
+  document.removeEventListener('transitionend', onSettleEvent, true);
+  window.removeEventListener('scroll', refreshPinned);
+  clearTimeout(pinTimer);
+  pinTimer = 0;
+}
 
 /** 選んでいる子（.on）の中へ、つまみの元になる板（data-glass-highlight）を移す。動いたら true */
 function placeHighlight(root, rule) {
@@ -242,16 +367,15 @@ function mountOne(el, rule) {
   let m = null;
   if (rule.kind === 'layer') {
     el.setAttribute('data-glass-host', '');
-    /* 板の下に貼り付くボタンや alone の部品は、近くのガラスと溶け合わせない（engine.js の cohere） */
-    if (rule.alone || el.closest('.primary')) el.setAttribute('data-glass-alone', '');
-    if (rule.apart) el.dataset.glassApart = rule.apart;
+    /* alone の部品は、近くのガラスと溶け合わせない（engine.js の cohere） */
+    if (rule.alone) el.setAttribute('data-glass-alone', '');
     if (rule.look) el.dataset.glassLook = rule.look;
     /* clear にしたボタンは、元の塗りに合わせた文字色（白い板の黒など）だと読めないので、CSS で白にそろえる。
        data-glass-tone はライブラリが自分で書き換えるので、別の印を使う */
     if (rule.look === 'button' && !isAccent(el)) el.setAttribute('data-glass-plain', '');
     const handle = mods.layer.glassLayer(el, rule.props(el));
     const unwire = rule.wire ? rule.wire(el, handle) : null;
-    m = { rule, handle, undo() { if (unwire) unwire(); handle.destroy(); el.removeAttribute('data-glass-host'); el.removeAttribute('data-glass-alone'); delete el.dataset.glassApart; delete el.dataset.glassLook; el.removeAttribute('data-glass-plain'); } };
+    m = { rule, handle, undo() { if (unwire) unwire(); handle.destroy(); el.removeAttribute('data-glass-host'); el.removeAttribute('data-glass-alone'); delete el.dataset.glassLook; el.removeAttribute('data-glass-plain'); } };
   } else if (rule.kind === 'lens') {
     m = { rule, ...mountLens(el, rule) };
   } else if (rule.kind === 'switch') {
@@ -314,6 +438,7 @@ function begin(m) {
   mountGlass(document.body);
   mo = new MutationObserver(onMutations);
   mo.observe(document.body, { childList: true, subtree: true });
+  watchPinned();
 }
 
 /** テスト用：WebGL2 の無い所で、偽の部品（layer・lens・sw）を使って付け外しを確かめる */
@@ -351,6 +476,7 @@ export function startGlass() {
 export function stopGlass() {
   if (mo) mo.disconnect();
   mo = null;
+  unwatchPinned();
   for (const [, list] of mounted) for (const m of list) { try { m.undo(); } catch (e) { /* 何もしない */ } }
   mounted.clear();
   document.documentElement.classList.remove('glass-on');

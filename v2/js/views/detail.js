@@ -160,7 +160,7 @@ function historyHtml(c) {
     const f = Domain.resultFrom(e);
     return html`<div class="ig-row hist"><span class="hs">${e.stage}</span><span class="hd">${f ? (f.by === 'due' ? '締切' : '') + fdate(f.date) + ' → ' : ''}${fdate(e.resultAt)}</span><span class="ho ${e.outcome}">${OUTCOME[e.outcome] || e.outcome}${d != null ? '（' + d + '日）' : ''}</span></div>`;
   }) : html`<div class="ig-body inote">まだありません。</div>`;
-  return section('due', '#8E8E93', '結果の履歴', rows);
+  return section('due', 'var(--n-8)', '結果の履歴', rows);
 }
 
 /* 面接などの締切は、予定タブの予定とつながる（Domain.syncLinked）。どうなるかを締切の下に一言で書く */
@@ -209,7 +209,7 @@ function infoTopHtml(c, now, nowDate, st, evs) {
 
   /* 開いてすぐ使うものを上に。スクロールせずに届く位置に置く */
   if (c.url || c.folderUrl) {
-    parts.push(html`<div style="display:flex;gap:10px;margin-top:14px">${c.url && html`${myPageLink(c.url)}`}${c.folderUrl && html`<a class="big" style="flex:1;margin:0;background:var(--ios-fill);color:var(--text);font-weight:500" target="_blank" rel="noopener noreferrer" href="${safeUrl(c.folderUrl)}">書類フォルダ</a>`}</div>`);
+    parts.push(html`<div class="golinks">${c.url && html`${myPageLink(c.url)}`}${c.folderUrl && html`<a class="big" style="flex:1;margin:0;background:var(--ios-fill);color:var(--text);font-weight:500" target="_blank" rel="noopener noreferrer" href="${safeUrl(c.folderUrl)}">書類フォルダ</a>`}</div>`);
   }
   /* ログインID・パスワード・結果日は、1つのまとまりに入れる */
   const kvs = [];
@@ -217,7 +217,7 @@ function infoTopHtml(c, now, nowDate, st, evs) {
   /* パスワードは押したときだけ取りに行く。画面には伏せ字しか出さない */
   kvs.push(html`<button class="kv idrow" data-act="copy-pw"><span>パスワード</span><span class="idval">••••••<i>コピー</i></span></button>`);
   if (c.resultAt && ['offer', 'joined', 'failed'].includes(st)) kvs.push(html`<div class="kv"><span>結果日</span><span>${fdate(c.resultAt)}</span></div>`);
-  parts.push(section('key', '#8E8E93', 'ログイン', kvs));
+  parts.push(section('key', 'var(--n-8)', 'ログイン', kvs));
 
   /* よく押すものは、まとまりの外に大きなボタンで置く */
   /* 「次とまとめて結果が出る」段階は、結果待ちを通らずに次の段階へ進む */
@@ -235,12 +235,14 @@ function infoTopHtml(c, now, nowDate, st, evs) {
     more.push(html`<a class="irow blue" target="_blank" rel="noopener noreferrer" href="${safeUrl(gcalUrl(c.name + ' ' + c.stage + ' 締切', c.dueAt, c.url, !c.dueHasTime))}">Googleカレンダーに追加</a>`);
   }
   if (st === 'todo' || st === 'waiting') more.push(rowBtn('skip', '見送りにする', 'red'));
-  if (more.length) parts.push(section('more', '#636366', 'そのほか', more));
+  if (more.length) parts.push(section('more', 'var(--n-7)', 'そのほか', more));
   return join(parts);
 }
 
+/* Chrome で開くかどうかは鍵に入れない。入れると切り替えのたびに設定欄ごと作り直され、スイッチのつまみが滑らずに飛ぶ。
+   input の checked は押した時点で正しく、マイページのリンクは上半分の差し替えで直る */
 function settingsKeyOf(c) {
-  return c.id + '\n' + (c.kind || '') + '\n' + c.name + '\n' + (c.url || '') + '\n' + (c.loginId || '') + '\n' + (c.industry || '') + '\n' + manualValue(c) + '\n' + (ui.openInChrome ? 1 : 0);
+  return c.id + '\n' + (c.kind || '') + '\n' + c.name + '\n' + (c.url || '') + '\n' + (c.loginId || '') + '\n' + (c.industry || '') + '\n' + manualValue(c);
 }
 
 /* 業種はプルダウンから選ぶ。スマホでは文字の欄に付けた候補がプルダウンにならず、キーボードの上にしか出ないため。
@@ -258,7 +260,7 @@ function settingsHtml(c) {
   const names = industryChoices();
   const row = (id, value, act, label, placeholder) => html`<div style="display:flex;gap:8px"><input class="f" style="flex:1 1 0;min-width:0;margin:0" id="${id}" value="${value}" placeholder="${placeholder || ''}"><button class="gh" style="padding:0 14px;color:var(--text)" data-act="${act}">${label}</button></div>`;
   /* 中身は概要と同じ「探す」の形のまとまり。押すものは青い文字の行、消すものは赤い文字の行にする */
-  const mypage = section('key', '#8E8E93', 'マイページの登録', html`<div class="ig-body"><input class="f" id="coUrl" placeholder="https://…（マイページのURL）" value="${c.url}" style="margin:0"><input class="f" id="coId" placeholder="ログインID" value="${c.loginId}"></div>${rowBtn('set-info', 'マイページを保存する', 'blue')}<div class="ig-body"><div style="display:flex;gap:8px"><input class="f" style="flex:1 1 0;min-width:0;margin:0" id="coPw" type="password" autocomplete="new-password" placeholder="パスワード（変えるときだけ入力）"><button class="gh" style="padding:0 14px;color:var(--text)" data-act="set-pw">保存</button></div></div><label class="ig-row ichk"><span>マイページを Chrome で開く</span><input type="checkbox" class="sw" id="chromeSw" data-change="chrome"${ui.openInChrome ? html` checked` : ''}></label>`);
+  const mypage = section('key', 'var(--n-8)', 'マイページの登録', html`<div class="ig-body"><input class="f" id="coUrl" placeholder="https://…（マイページのURL）" value="${c.url}" style="margin:0"><input class="f" id="coId" placeholder="ログインID" value="${c.loginId}"></div>${rowBtn('set-info', 'マイページを保存する', 'blue')}<div class="ig-body"><div style="display:flex;gap:8px"><input class="f" style="flex:1 1 0;min-width:0;margin:0" id="coPw" type="password" autocomplete="new-password" placeholder="パスワード（変えるときだけ入力）"><button class="gh" style="padding:0 14px;color:var(--text)" data-act="set-pw">保存</button></div></div><label class="ig-row ichk"><span>マイページを Chrome で開く</span><input type="checkbox" class="sw" id="chromeSw" data-change="chrome"${ui.openInChrome ? html` checked` : ''}></label>`);
   const company = isCo && html`${section('tag', 'var(--wait)', '業種', html`<div class="ig-body">${industryField(c, names, row)}</div>`)}${section('pencil', 'var(--blue)', '会社名', html`<div class="ig-body">${row('renName', c.name, 'rename', '変更')}</div>`)}${section('split', '#5E5CE6', '同じマイページで別の選考を追加', html`<div class="ig-body">${row('splitName', '', 'split', '追加', '例：' + Domain.shortName(c.name) + '（業務企画職）')}</div>`)}`;
   const logoSec = section('photo', '#FF375F', 'ロゴ', html`<div class="ig-body">${row('logoUrl', manualValue(c), 'logo-set', '適用', '画像URLを貼って上書き')}</div>${rowBtn('logo-get', '自動で取り直す', 'blue')}<label class="irow blue">画像ファイルから選ぶ<input type="file" accept="image/*" style="display:none" data-change="logo-file"></label>`);
   const del = section('trash', 'var(--hot)', 'この会社を削除', html`${rowBtn('delete-company', '削除する', 'red')}`);
@@ -302,7 +304,7 @@ function routeTab(c) {
     return html`${box}${gi < all.length - 1 && joint(start - 1)}`;
   });
   const add = html`<div class="ig-body"><div class="ilab">よくある段階から選ぶ</div><div style="display:flex;gap:8px"><select class="f" style="flex:1 1 0;min-width:0;margin:0" id="addStage">${stageOptionsHtml()}</select><button class="gh" style="padding:0 18px;color:var(--text)" data-act="route-add">追加</button></div><div class="ilab" style="margin-top:14px">自分で名前を付けて追加</div><div style="display:flex;gap:8px"><input class="f" style="flex:1 1 0;min-width:0;margin:0" id="newStage" placeholder="例：リクルーター面談" data-enter="route-custom"><button class="gh" style="padding:0 18px;color:var(--text)" data-act="route-custom">追加</button></div></div>`;
-  return html`${section('flag', 'var(--go)', '進み具合', html`<div class="ig-body">${railHtml(c)}</div>`)}${section('list', 'var(--blue)', '選考ルート', html`<div class="ig-body"><div class="rlist">${gates}</div></div>`)}${historyHtml(c)}${section('plus', '#636366', '段階を追加', add)}`;
+  return html`${section('flag', 'var(--go)', '進み具合', html`<div class="ig-body">${railHtml(c)}</div>`)}${section('list', 'var(--blue)', '選考ルート', html`<div class="ig-body"><div class="rlist">${gates}</div></div>`)}${historyHtml(c)}${section('plus', 'var(--n-7)', '段階を追加', add)}`;
 }
 
 function tabParts(c, now, nowDate, st, evs, skipSettings) {
@@ -345,6 +347,18 @@ function fullParts(c, canKeepSet, prevSetKey) {
     skipSet,
     full: tp.pane ? html`<div class="card-head">${head}</div><div class="tab-pane">${tp.pane}</div>` : null
   };
+}
+
+/* 中身は .dbody にだけ書く。カードそのものに書くと、ガラス（js/ui/glass.js）が先頭に置いた canvas まで消えて、
+   2社目から板が透明になるため。.dbody は display:contents なので並びは同じ */
+function detailBody(card) {
+  let b = card.querySelector(':scope > .dbody');
+  if (!b) {
+    b = document.createElement('div');
+    b.className = 'dbody';
+    card.appendChild(b);
+  }
+  return b;
 }
 
 export function sideEmpty() {
@@ -405,7 +419,7 @@ function paintInto(card, c, force) {
     if (kindSel && kindBox && kindSel.value === KIND_OWN) kindBox.style.display = 'block';
     return;
   }
-  keepLogos(card, () => setHtml(card, parts.full));
+  keepLogos(card, () => setHtml(detailBody(card), parts.full));
   card._headHtml = parts.head.s;
   card._paneHtml = parts.pane.s;
   card._infoTopHtml = parts.top ? parts.top.s : '';
@@ -428,7 +442,7 @@ export function renderDetail(force) {
     const side = document.getElementById('side');
     let card = side.querySelector('.card');
     if (!card) {
-      setHtml(side, html`<div class="card"></div>`);
+      setHtml(side, html`<div class="card"><div class="dbody"></div></div>`);
       card = side.querySelector('.card');
     }
     side.dataset.id = c.id;
@@ -438,7 +452,7 @@ export function renderDetail(force) {
   const card = document.querySelector('#sheet .sheet .card');
   if (card && card.classList.contains('detail')) { paintInto(card, c, force); return; }
   const parts = fullParts(c, false, '');
-  showSheet(html`<div class="sheet"><div class="card detail" data-id="${c.id}">${parts.full}</div></div>`);
+  showSheet(html`<div class="sheet"><div class="card detail" data-id="${c.id}"><div class="dbody">${parts.full}</div></div></div>`);
   const openedCard = document.querySelector('#sheet .sheet .card.detail');
   if (openedCard) {
     openedCard._headHtml = parts.head.s;

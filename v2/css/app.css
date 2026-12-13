@@ -1,13 +1,41 @@
 /* 就活ボードの見た目。旧版の index.html の <style> をそのまま移したもの */
 :root{
-  --ink:#04040A;
-  --surface:linear-gradient(180deg, rgba(186,206,238,0.17) 0%, rgba(150,175,215,0.09) 100%), rgba(24,30,46,0.42);
-  --surface-hi:linear-gradient(180deg, rgba(196,216,248,0.26) 0%, rgba(160,185,225,0.15) 100%), rgba(30,38,56,0.46);
-  --hi:linear-gradient(180deg, rgba(186,206,238,0.16) 0%, rgba(150,175,215,0.05) 100%), rgba(20,26,40,0.8);
-  --chrome:linear-gradient(180deg, rgba(190,210,242,0.16) 0%, rgba(150,175,215,0.05) 100%), rgba(20,26,40,0.34);
+  /* 面の色は、この無彩色の段だけから取る。ガラスがある時も無い時（WebGL2 無し・視差を減らす・透明度を下げる）も
+     同じ値を使って、見え方を1つにそろえる。色を持つのは状態色（--go/--hot/--wait/--blue）と、タブを押した時の青紫だけ */
+  --n-0:#050505; /* 画面の地 */
+  --n-1:#0E0E0E;
+  --n-2:#1C1C1C; /* ガラスが無い時のシート・パネルの地 */
+  --n-3:#262626; /* 主役のカード（L3）のガラスの色 */
+  --n-4:#2C2C2C; /* シートの中のまとまり（.ig） */
+  --n-5:#3A3A3A; /* 入力欄・ボタンの塗り、ボタンのガラスの色 */
+  --n-6:#484848;
+  --n-7:#666666; /* 薄い文字・灰色のアイコン（濃い方） */
+  --n-8:#8E8E8E; /* 灰色のアイコン */
+  --n-9:#A3A3A3; /* 2番目の文字 */
+  --ink:var(--n-0);
+  /* 一覧の行（平らな材質）。白を薄く重ねるだけの1枚にする。地が無地の黒なので重ねても安く、ガラスの絵にもそのまま写る */
+  --surface:linear-gradient(180deg, rgba(255,255,255,.14) 0%, rgba(255,255,255,.08) 100%);
+  --surface-hi:linear-gradient(180deg, rgba(255,255,255,.22) 0%, rgba(255,255,255,.14) 100%);
+  /* 行とカードの縁。全周に髪の毛くらいの輪と、上の辺だけ少し明るい線 */
+  --tile-rim:inset 0 0 0 .5px rgba(255,255,255,.09), inset 0 1px 0 rgba(255,255,255,.11);
+  /* 主役のカード（L3）を CSS だけで描く時の材質。ガラスが付くまでと、ガラスが無い時に使う */
+  --mat-card:linear-gradient(180deg, rgba(255,255,255,.075) 0%, rgba(255,255,255,.035) 100%), var(--n-1);
+  /* 浮いている小さな札（引き下げの丸など） */
+  --chrome:linear-gradient(180deg, rgba(255,255,255,.14) 0%, rgba(255,255,255,.04) 100%), rgba(22,22,22,.5);
+  /* 下のタブバーの、ガラスが無い時の地 */
+  --bar-fill:linear-gradient(180deg, rgba(48,48,48,.98) 0%, rgba(26,26,26,.99) 100%);
+  /* 選考ルートで、つかんで持ち上げた行 */
+  --lift-fill:linear-gradient(180deg, #3A3A3A 0%, #2C2C2C 100%);
+  /* いちばんよく押すボタンの下に敷く、上から濃くなる帯の色。シートの地と同じ色にして、灰色の板が浮かないようにする */
+  --l2-veil:var(--n-2);
+  /* 例外：タブを押した時の光を青紫にする色（glass.js の deepenOnPress で 0.94 まで濃くする）。
+     押した光は色を足さずに下の色を明るくするので、ここを区分の切り替えの下の色と同じ暗い青にして、同じ青紫に光らせる */
+  --press-tint:#010104;
+  /* L1 の溝（タブバー・区分・詳細のタブ）の中を動くつまみが透かす色（glass-lens.js が --glass-track で読む） */
+  --l1-track:#2A2A2A;
   --line:rgba(255,255,255,0.14);
   --line-soft:rgba(255,255,255,0.06);
-  --text:#FFFFFF; --muted:#A2A2B2; --dim:#656573;
+  --text:#FFFFFF; --muted:var(--n-9); --dim:var(--n-7);
   --blue:#0A84FF; --go:#30D158; --wait:#FF9F0A; --hot:#FF453A; --fail:#6E3E4B;
 
   /* 一覧のタイルの影。タイルは60社分並ぶので、影は1つの軽いものにする（2重だとスクロールが重くなる） */
@@ -16,17 +44,16 @@
     0 2px 10px -4px rgba(0,0,0,0.4),
     0 10px 28px -14px rgba(0,0,0,0.5);
   --glass-drop-lg:0 20px 56px -10px rgba(0,0,0,0.8);
-  /* 詳細・右パネル・検索・接続設定・お知らせの板。無地の濃紺に、縁の全周に細い光の輪を付ける。
+  /* 詳細・右パネル・検索・接続設定・お知らせの板。無地の濃い灰色に、縁の全周に細い光の輪を付ける。
      輪は上の辺がいちばん明るく、左右へ下りるにつれて消える（iOS のシートやアイコンの縁の光り方に合わせた）。
      上だけに白い線を引くと、無地の板では線だけが浮いて見える */
-  /* 板の色は、iPhone の「探す」などのシートに合わせた無地の濃いグレー */
   /* 縁の輪と重ねて塗るので、色1つでもグラデーションの形で書く（重ねる下の段以外に色だけは書けない） */
-  --panel:linear-gradient(#1C1C1E,#1C1C1E);
-  /* 板の中のまとまり・ボタンの塗り・区切り線・2番目の文字（iPhone のダークモードの色） */
-  --ios-group:#2C2C2E;
-  --ios-fill:#3A3A3C;
-  --ios-sep:rgba(84,84,88,.65);
-  --ios-label2:rgba(235,235,245,.6);
+  --panel:linear-gradient(var(--n-2),var(--n-2));
+  /* 板の中のまとまり・ボタンの塗り・区切り線・2番目の文字 */
+  --ios-group:var(--n-4);
+  --ios-fill:var(--n-5);
+  --ios-sep:rgba(84,84,84,.65);
+  --ios-label2:rgba(235,235,235,.6);
   --rim:linear-gradient(180deg, rgba(255,255,255,.30) 0%, rgba(255,255,255,.10) 10%, rgba(255,255,255,.05) 45%, rgba(255,255,255,.07) 100%);
   /* ボタンの縁。板と同じく全周に淡い輪を付け、上の辺だけ少し明るくする。
      ボタンは色を style で直接塗るので、板のように border-box へグラデーションは敷けない。細い影を2本重ねて同じ見え方にする */
@@ -38,17 +65,50 @@
   --press:cubic-bezier(0.2, 0, 0, 1);
   --out:cubic-bezier(0.55, 0, 0.85, 0.35);
 
+  /* 角の丸み。四角い部品は下の corner-shape:squircle の一覧に入れて、角を連続した曲線にする。
+     丸い端の部品（ピル・丸）は --r-chip で、corner-shape:round のまま。
+     中に入れる部品の丸みは「外の丸み − 外の内側の余白」にして、外と内の角の中心をそろえる（同心）。
+     ただし小さすぎると角ばって見えるので、--r-min より小さくはしない */
   --r-sheet:40px;
   --r-tile:28px;
   --r-card:24px;
   --r-field:16px;
+  --r-row-in:14px;   /* カードの中に並べる行（.coRow など） */
   --r-chip:999px;
-  --r-in-tile:calc(var(--r-tile) - 15px);
-  --r-in-sheet:calc(var(--r-sheet) - 20px);
+  --r-min:10px;
+  --pad-sheet:20px;  /* シートの横の余白 */
+  --pad-card:20px;   /* カードの余白 */
+  --r-in-sheet:max(var(--r-min), calc(var(--r-sheet) - var(--pad-sheet)));
+  --r-in-card:max(var(--r-min), calc(var(--r-card) - var(--pad-card)));
+  /* まとまりとまとまりの間（上の帯と次の締切など）。iPhone の設定の段落の間くらい */
+  --gap-section:22px;
+  /* 詳細のタブの溝の高さ（つまみ 39px ＋ 下の 2px）。下の欄はこの分だけタブの裏へ伸ばす */
+  --float-tabs:41px;
 
-  --disp:-apple-system,BlinkMacSystemFont,"SF Pro Display","Helvetica Neue",sans-serif;
-  --body:-apple-system,BlinkMacSystemFont,"SF Pro Text","Hiragino Sans","Helvetica Neue",sans-serif;
-  --mono:ui-monospace,"SF Mono",Menlo,monospace;
+  /* 重なりの6段（下から）。段の間を10あけて、部品の中の重なり（-1〜5、つまみの canvas 30）とぶつからないようにする。
+     部品の中の数字は、親が isolation:isolate などで自分の重なりの箱を作っているので、この段とは比べられない */
+  --z-list:0;      /* ① 一覧・記録 */
+  --z-sticky:20;   /* ① の中で上に貼り付く絞り込みの列 */
+  --z-bar:40;      /* ② 下の操作バー */
+  --z-sheet:60;    /* ③ 詳細・追加・検索のシート */
+  --z-menu:70;     /* ④ シートの中で開く一覧・日時のリール（Phase 2。body に出す時だけ使う） */
+  --z-dialog:80;   /* ⑤ 確認（Phase 2） */
+  --z-notice:90;   /* ⑥ お知らせ・更新中・引き下げの丸 */
+  --z-busy:95;     /* ⑥ 保存中の幕。お知らせより上で、操作を止める */
+  --z-splash:100;  /* 起動の幕。段の外で、全部より上 */
+
+  /* キーボードで選んだ所に出す光の輪 */
+  --focus-ring:rgba(255,255,255,.78);
+  --focus-glow:rgba(255,255,255,.18);
+
+  /* 文字。英数字は SF、日本語はヒラギノ。Windows では Yu Gothic UI に落とす（MS ゴシックにならないように） */
+  --disp:system-ui,-apple-system,BlinkMacSystemFont,"SF Pro Display","Hiragino Sans","Hiragino Kaku Gothic ProN","Segoe UI Variable Display","Yu Gothic UI","Meiryo",sans-serif;
+  --body:system-ui,-apple-system,BlinkMacSystemFont,"SF Pro Text","Hiragino Sans","Hiragino Kaku Gothic ProN","Segoe UI Variable Text","Yu Gothic UI","Meiryo",sans-serif;
+  /* 等幅は英数字だけ。日本語が混ざる所（.sub・.stage など）でも使うので、日本語はゴシックに落とす */
+  --mono:ui-monospace,"SF Mono",Menlo,"Cascadia Mono",Consolas,"Hiragino Sans","Yu Gothic UI","Meiryo",monospace;
+  /* 太さは4段、行間は3段にそろえる */
+  --w-regular:400; --w-medium:500; --w-semibold:600; --w-bold:700;
+  --lh-tight:1.15; --lh-ui:1.3; --lh-body:1.6;
 }
 
 @supports (transition-timing-function: linear(0, 1)){
@@ -60,12 +120,13 @@
   }
 }
 @supports (corner-shape: squircle){
-  .row,.stripitem,.pcard,.card,.spotbox,.setupBox,
+  .row,.coRow,.hero,.stripitem,.pcard,.card,.spotbox,.setupBox,.ig,
   .gh,.big,.f,.tabbar,.seg,.pill,.chiprow button,
   .sideclose,#toast,#stale,#ptr,#side,.setupErr,.logo.mono{
     corner-shape:squircle;
   }
-  .tabbar,.seg,.pill,.chiprow button,.gh{corner-shape:round}
+  /* ピル（丸い端）と正円は、ガラスと同じ自然な丸端にする。squircle のピルは端が平たくなり、ガラスの半円とずれる */
+  .tabbar,.seg,.pill,.chiprow button,.gh,.btngroup,.tabseg,.glass-on .big{corner-shape:round}
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 /* スクロールバーの見た目は実際にスクロールする枠だけに付け、全要素への擬似要素照合を避ける */
@@ -84,15 +145,21 @@ body{
      縦だけを指に追わせ、横スクロールが要る場所（チップ列）だけ後で戻す */
   overscroll-behavior-y:none;overflow-x:clip;touch-action:pan-y;
   margin:0;background:transparent;color:var(--text);
-  font-family:var(--body);font-variant-numeric:tabular-nums;
+  /* 数字の幅は、ふだんは字ごとに変える（Apple の本文と同じ）。毎秒変わる数字と縦に並べて比べる数字だけ、下で等幅にする */
+  font-family:var(--body);
   padding:calc(20px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right))
           calc(140px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
   max-width:480px;margin:0 auto;
 }
 button,select,input{font-family:var(--body)}
+/* 毎秒変わる数字（カウントダウン）や、縦に並べて比べる数字（残り日数・記録の％・日数・件数）だけ桁の幅をそろえる。
+   数字が変わっても横に揺れず、上下の行で桁がそろう */
+.cd,.day b,.day .today,.stripitem .d,.pcard .num,.pgrid b,.pmini b,.rateNum,.xCell b,.xCell i,
+.brkRow>span:last-child,.coHd>span:last-child,.coIt .cn,.coIt .cdt,.chiprow button b,.cnt,.sgn,.evd,
+.dtf .dtf-t,.idval{font-variant-numeric:tabular-nums}
 
 /* ---------- splash ---------- */
-#splash{position:fixed;inset:0;z-index:200;background:var(--ink);
+#splash{position:fixed;inset:0;z-index:var(--z-splash);background:var(--ink);
   display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;
   transition:opacity .34s var(--ease),visibility .34s}
 #splash.gone{opacity:0;visibility:hidden;pointer-events:none}
@@ -108,10 +175,14 @@ button,select,input{font-family:var(--body)}
 /* ---------- type ---------- */
 .lab{margin:24px 0 8px;font-family:var(--mono);font-size:10px;color:var(--muted);letter-spacing:.2em}
 /* 見出しの下に区切り線は引かない（iPhone の大きな見出しと同じく、余白だけで区切る） */
-.hero{padding-bottom:20px;margin-bottom:2px;cursor:pointer;
+/* 次の締切は主役のカード（L3）。ガラスが付くまでと、ガラスが無い時は、同じ形の CSS のカードで描く */
+.hero{position:relative;padding:18px 20px 20px;margin-bottom:2px;cursor:pointer;
+  border-radius:var(--r-card);background:var(--mat-card);box-shadow:var(--tile-rim);
   transition:transform .5s var(--spring),opacity .2s var(--ease)}
+/* 帯と次の締切は別のまとまりなので、段落の間くらい空ける（狭いと、押して縮む帯と見出しが近すぎて窮屈に見えた） */
+.strip + .hero{margin-top:var(--gap-section)}
 .hero:active{transform:scale(.978);opacity:.86;transition:transform .1s var(--press)}
-.hero h1{font-size:24px;font-weight:700;margin:0;letter-spacing:-.028em;line-height:1.15}
+.hero h1{font-size:24px;font-weight:var(--w-bold);margin:0;letter-spacing:-.028em;line-height:var(--lh-tight)}
 /* 数字は毎秒書き換わるので、中の組み直しを外へ広げない（幅が変わってもページ全体を組み直さない） */
 .cd{line-height:1;display:flex;align-items:baseline;margin-top:14px;contain:layout style}
 .cd b{font-family:var(--disp);font-size:58px;font-weight:600;letter-spacing:-.045em;
@@ -125,7 +196,7 @@ button,select,input{font-family:var(--body)}
 .stripitem{display:inline-flex;align-items:center;gap:10px;width:100%;
   text-align:left;cursor:pointer;background:var(--surface);
   border:none;border-radius:var(--r-card);padding:13px 16px;color:var(--text);
-  box-shadow:var(--tile-shadow);
+  box-shadow:var(--tile-rim),var(--tile-shadow);
   transition:transform .5s var(--spring),opacity .2s var(--ease)}
 .stripitem:active{transform:scale(.965);transition:transform .1s var(--press)}
 .stripitem .k{font-family:var(--mono);font-size:9px;letter-spacing:.12em;color:var(--muted);
@@ -136,13 +207,17 @@ button,select,input{font-family:var(--body)}
 .stripitem .w{font-family:var(--mono);font-size:10px;color:var(--dim);flex:0 0 auto}
 
 .row[data-act]{cursor:pointer}
+/* 一覧の行は平らな材質（ガラスにしない）。繰り返し並ぶ行までガラスにすると、60社分の絵を描くことになって重く、
+   ガラスどうしが重なってうるさい（本家の案内も「繰り返す行・表・長い一覧は平らなまま」）。
+   半透明の白を1枚重ね、縁に細い輪を付けるだけにする */
 .row{
+  position:relative;
   content-visibility:auto;
   contain-intrinsic-size:auto 86px;
   contain:layout paint style;
   background:var(--surface);
   border:none;border-radius:var(--r-tile);
-  box-shadow:var(--tile-shadow);
+  box-shadow:var(--tile-rim),var(--tile-shadow);
   margin-bottom:9px;overflow:hidden;overflow:clip;cursor:pointer;
   padding:15px 17px 14px;display:flex;align-items:center;gap:13px;
   opacity:var(--base-op, 1);
@@ -150,22 +225,30 @@ button,select,input{font-family:var(--body)}
   transition:transform .5s var(--spring),opacity .2s var(--ease)}
 .row:active{transform:scale(.975);background:var(--surface-hi);
   transition:transform .1s var(--press)}
-/* iPhone だけ、見た目をほとんど変えずに重い塗り方を外す（Android と PC では軽いので今のまま）。
-   タイルは、背景と先に混ぜた同じ色の不透明の面にして半透明の重ね塗りと影をなくす。
-   :where(.ios) で詳細度を上げずに前へ置くことで、下の色つきタイル（参加決定・内定・締切間近）が :not() 連鎖なしで上書きできる */
-:where(.ios) .row,:where(.ios) .stripitem{background:linear-gradient(180deg,#2A2F3D 0%,#191D2A 100%);box-shadow:none}
-:where(.ios) .row:active{background:linear-gradient(180deg,#3F4758 0%,#262C3C 100%)}
+/* iPhone は影を外して縁の輪だけにする。60社分の影は、スクロールのたびに塗り直して重い */
+.ios .row,.ios .stripitem{box-shadow:var(--tile-rim)}
+/* 押した所から光がふわっと広がる（js/ui/glow.js が座標を --gx/--gy に入れ、glow-a / glow-b を付ける）。
+   動かすのは opacity と transform だけにして、GPU の合成で済ませる。文字とロゴの下（z-index:-1）に敷く */
+.row::after,.coRow::after{content:'';position:absolute;z-index:-1;pointer-events:none;opacity:0;
+  /* 押した点を中心にした丸。行の形で切れる（.row は overflow:clip）ので、広がっても角からはみ出さない */
+  width:420px;height:420px;left:calc(var(--gx,50%) - 210px);top:calc(var(--gy,50%) - 210px);border-radius:50%;
+  background:radial-gradient(closest-side,rgba(255,255,255,.22),rgba(255,255,255,.08) 48%,transparent)}
+/* 名前の違う2つの動きを交互に付ける。続けて押しても、そのたびに最初から流れる */
+.row.glow-a::after,.coRow.glow-a::after{animation:pressGlowA .72s cubic-bezier(.2,.8,.2,1)}
+.row.glow-b::after,.coRow.glow-b::after{animation:pressGlowB .72s cubic-bezier(.2,.8,.2,1)}
+@keyframes pressGlowA{0%{opacity:0;transform:scale(.15)}18%{opacity:1}55%{opacity:.75}100%{opacity:0;transform:scale(1)}}
+@keyframes pressGlowB{0%{opacity:0;transform:scale(.15)}18%{opacity:1}55%{opacity:.75}100%{opacity:0;transform:scale(1)}}
 .row.is-fixed{
-  background:linear-gradient(180deg, rgba(64,214,120,0.24) 0%, rgba(40,150,90,0.1) 100%), rgba(18,34,26,0.4);
-  box-shadow:var(--tile-shadow)}
+  background:linear-gradient(180deg, rgba(64,214,120,0.24) 0%, rgba(40,150,90,0.1) 100%), rgba(18,34,26,0.4)}
 .row.is-offer{
   background:linear-gradient(180deg, rgba(72,222,130,0.32) 0%, rgba(44,164,98,0.14) 100%), rgba(18,38,28,0.44);
-  box-shadow:var(--tile-shadow), 0 0 24px -8px rgba(48,209,88,.35)}
+  box-shadow:var(--tile-rim), var(--tile-shadow), 0 0 24px -8px rgba(48,209,88,.35)}
+.ios .row.is-offer{box-shadow:var(--tile-rim)}
 /* iPhone では、見えるときだけ描く仕組みが、スクロールのたびに描き始めと描き止めを繰り返して逆に重くなる。Android では効くので残す */
 .ios .row,.ios .pcard{content-visibility:visible}
-.row.is-muted{--base-op:0.42}
+.row.is-muted{--base-op:0.5}
 /* つまみを指で動かしている間も、すりガラスにしない。ぼかしは一番重い塗り方で、指に付いてくる動きがカクつく */
-.ios .grabbing .pill{backdrop-filter:none;-webkit-backdrop-filter:none;background:rgba(70,82,108,.92) !important;
+.ios .grabbing .pill{backdrop-filter:none;-webkit-backdrop-filter:none;background:rgba(72,72,72,.92) !important;
   box-shadow:0 2px 8px rgba(0,0,0,.35) !important}
 .ios .tabbar::after,.ios .seg::after{
   box-shadow:inset 0 1px 0 rgba(255,255,255,.5),inset 0 -1px 0 rgba(255,255,255,.12),
@@ -176,8 +259,7 @@ button,select,input{font-family:var(--body)}
 /* 締切まで2日以内。赤い数字だけでなく、面そのものにも熱を持たせる。
    外へにじむ光は付けない。タイルの外まで赤が漏れて、隣の見出しやタイルが汚れて見える */
 .row.is-hot{
-  background:linear-gradient(180deg, rgba(255,110,100,0.16) 0%, rgba(180,50,45,0.07) 100%), rgba(40,22,24,0.44);
-  box-shadow:var(--tile-shadow)}
+  background:linear-gradient(180deg, rgba(255,110,100,0.16) 0%, rgba(180,50,45,0.07) 100%), rgba(40,22,24,0.44)}
 /* 終わった会社はロゴも色を抜いて、視線が止まらないようにする */
 .row.is-muted .logo img{filter:grayscale(1) contrast(.9)}
 
@@ -186,7 +268,14 @@ button,select,input{font-family:var(--body)}
 .day b{font-family:var(--disp);font-size:33px;font-weight:600;letter-spacing:-.04em;line-height:1;display:block;
   text-shadow:0 1px 0 rgba(255,255,255,.16)}
 .day s{font-family:var(--mono);font-size:9px;color:var(--muted);letter-spacing:.12em;margin-top:4px;display:block;text-decoration:none}
-.day .tag{font-family:var(--mono);font-size:10px;letter-spacing:.1em;line-height:1.5}
+/* 札は軽い CSS のカプセル。地と縁は字の色（参加の緑・終了の灰色）を薄めて作り、色の付いた札に見せる */
+.day .tag{display:inline-block;font-family:var(--mono);font-size:10px;letter-spacing:.1em;line-height:1;
+  padding:5px 9px;border-radius:var(--r-chip);white-space:nowrap;
+  background:rgba(255,255,255,.07);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.16)}
+@supports (background:color-mix(in srgb,red 10%,transparent)){
+  .day .tag{background:color-mix(in srgb,currentColor 14%,transparent);
+    box-shadow:inset 0 0 0 .5px color-mix(in srgb,currentColor 38%,transparent)}
+}
 .day .today{display:inline-block;font-family:var(--disp);font-size:12.5px;font-weight:700;
   letter-spacing:.08em;padding:6px 11px;border-radius:var(--r-chip);
   background:rgba(255,255,255,.1);border:1px solid currentColor;line-height:1}
@@ -194,7 +283,7 @@ button,select,input{font-family:var(--body)}
 .meta{display:flex;align-items:center;gap:8px;min-width:0;margin-top:6px}
 .meta i{margin-left:auto;font-family:var(--mono);font-size:11.5px;color:rgba(255,255,255,.45);font-style:normal;
   min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-left:8px}
-.name{font-size:17.5px;font-weight:650;letter-spacing:-.022em;line-height:1.2;
+.name{font-size:17.5px;font-weight:var(--w-semibold);letter-spacing:-.022em;line-height:1.2;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .stage{font-family:var(--mono);font-size:10.5px;letter-spacing:.04em;color:rgba(255,255,255,.72);
   background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.1);
@@ -202,7 +291,7 @@ button,select,input{font-family:var(--body)}
 .stage.mgmt{color:var(--dim)}
 /* 行の高さは等幅フォントの値に任せると日本語には足りず、折り返した2行目が上の行に重なるので決めておく */
 .sub{font-family:var(--mono);font-size:11.5px;color:rgba(255,255,255,.62);margin-top:6px;
-  letter-spacing:-.005em;line-height:1.55}
+  letter-spacing:-.005em;line-height:var(--lh-body)}
 .gh{background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.18);color:var(--muted);
   border-radius:var(--r-chip);padding:6px 14px;font-size:12px;cursor:pointer;text-decoration:none;
   display:inline-block;box-shadow:var(--btn-rim);
@@ -216,13 +305,13 @@ button,select,input{font-family:var(--body)}
 .logo.rdy{background:#fff;box-shadow:0 0 0 .5px rgba(0,0,0,.4)}
 .logo img{width:86%;height:86%;object-fit:contain}
 .logo.mono{background:rgba(255,255,255,.14);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.25)}
-.logo.mono span{color:#EDEDF2;font-weight:600}
+.logo.mono span{color:#EDEDED;font-weight:600}
 
 /* ---------- sheet / card ---------- */
 .sheet{
   /* 後ろの一覧は filter で暗くせず、この暗幕だけで暗くする（filter は一覧全体を描き直すので重い） */
   position:fixed;inset:0;height:100dvh;background:rgba(0,0,0,.7);
-  display:flex;align-items:flex-end;justify-content:center;z-index:60;
+  display:flex;align-items:flex-end;justify-content:center;z-index:var(--z-sheet);
   padding:0 10px calc(10px + env(safe-area-inset-bottom));
   opacity:0;pointer-events:none;
   transition:opacity .28s var(--ease);
@@ -298,6 +387,17 @@ button,select,input{font-family:var(--body)}
   from{opacity:0;transform:translate3d(16px,0,0)}
   to{opacity:1;transform:translate3d(0,0,0)}
 }
+/* ボタンのガラスはマウスを乗せたり押したりすると左右に 6px ほどふくらみ、canvas はさらに 8px 外に出る。中でスクロールする欄は
+   そこで切るので、全幅のボタンの端が平らに切れた。余白を足して同じだけ外へ広げ、中身の位置は変えずに切れないようにする */
+.glass-on .tab-pane{padding-left:12px;padding-right:16px;margin-left:-12px;margin-right:-12px}
+/* マイページ・書類フォルダの列 */
+.golinks{display:flex;gap:10px;margin-top:14px}
+/* 下の安全域ぶんの余白は、カードでなく中でスクロールする欄に持たせる。カードに持たせると、欄がシートの下の端より上で終わり、
+   スクロール中の中身がそこで水平に切れて見えた（「そのほか」の途中で切れて、下に黒い帯が残った） */
+.sheet .card.detail{padding-bottom:0}
+.sheet .card.detail .tab-pane{padding-bottom:calc(32px + 14px + env(safe-area-inset-bottom));
+  border-radius:0 0 var(--r-in-sheet) var(--r-in-sheet)}
+@media (min-width:820px){.sheet .card.detail .tab-pane{padding-bottom:calc(32px + 24px + env(safe-area-inset-bottom))}}
 @keyframes tabPaneInA{
   from{opacity:0;transform:translate3d(16px,0,0)}
   to{opacity:1;transform:translate3d(0,0,0)}
@@ -354,7 +454,7 @@ input[type="date"],input[type="time"]{
      本体の背景は持ち上げたときのものにしておき、ふだんの背景は ::before、持ち上げたときの影は ::after に置いて、
      どちらも opacity だけで出し入れする。持ち上げたときの明るい縁も ::after に持たせる。
      本体の縁の色を変えると、iPhone ではその間ずっと本体（影ごと1枚の層）を描き直してしまうため */
-  background:linear-gradient(180deg, rgba(255,255,255,0.16) 0%, rgba(255,255,255,0.03) 100%), rgba(26,26,36,0.3);
+  background:linear-gradient(180deg, rgba(255,255,255,0.16) 0%, rgba(255,255,255,0.03) 100%), rgba(28,28,28,0.3);
   border:1px solid rgba(255,255,255,0.14);
   box-shadow:var(--glass-edge);
   transition:transform .5s var(--spring);
@@ -366,11 +466,11 @@ input[type="date"],input[type="time"]{
 /* すりガラス（backdrop-filter）は、切り替えのつまみを指で動かしている間だけに使う。
    下のタブバーも無地にしてある：画面の下に固定なので、すりガラスだと一覧をスクロールするたびに後ろをぼかし直して重いため */
 .tabbar{position:fixed;left:50%;transform:translateX(-50%);will-change:transform;
-  bottom:calc(18px + env(safe-area-inset-bottom));z-index:45;
+  bottom:calc(18px + env(safe-area-inset-bottom));z-index:var(--z-bar);
   display:inline-flex;align-items:center;justify-content:center;gap:2px;
   white-space:nowrap;max-width:calc(100vw - 24px);
   border-radius:var(--r-chip);padding:5px;--pw:88px;--pg:2px}
-.tabbar::before{background:linear-gradient(180deg, rgba(44,54,75,.98) 0%, rgba(24,30,45,.99) 100%)}
+.tabbar::before{background:var(--bar-fill)}
 .tabbar button{background:none;border:none;color:var(--muted);font-size:13px;font-weight:600;
   padding:10px 0;border-radius:var(--r-chip);cursor:pointer;position:relative;z-index:1;
   white-space:nowrap;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;
@@ -384,7 +484,7 @@ input[type="date"],input[type="time"]{
 
 .seg{display:grid;grid-template-columns:1fr 1fr;gap:2px;margin:0 auto 16px;max-width:320px;
   border-radius:var(--r-chip);padding:4px}
-.seg::before{background:linear-gradient(180deg, rgba(255,255,255,0.15) 0%, rgba(255,255,255,0.04) 100%), rgba(18,18,28,0.55)}
+.seg::before{background:linear-gradient(180deg, rgba(255,255,255,0.15) 0%, rgba(255,255,255,0.04) 100%), rgba(20,20,20,0.55)}
 .seg button{background:none;border:none;color:var(--muted);position:relative;z-index:1;
   border-radius:var(--r-chip);padding:10px 0;font-size:13px;font-weight:600;cursor:pointer;
   white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;
@@ -395,7 +495,7 @@ input[type="date"],input[type="time"]{
 
 .pill{
   position:absolute;z-index:0;pointer-events:none;border-radius:var(--r-chip);overflow:hidden;overflow:clip;
-  background:linear-gradient(180deg, rgba(255,255,255,0.96) 0%, rgba(238,242,250,0.9) 100%);
+  background:linear-gradient(180deg, rgba(255,255,255,0.96) 0%, rgba(240,240,240,0.9) 100%);
   box-shadow:0 2px 8px rgba(0,0,0,0.2);
   transform:translate3d(0,0,0);
   transition:transform .55s var(--spring);
@@ -426,8 +526,8 @@ input[type="date"],input[type="time"]{
 .grabbing .pill{
   transition:none !important;
   will-change:transform;
-  background:linear-gradient(180deg, rgba(186,206,238,0.28) 0%, rgba(150,175,215,0.16) 100%),
-             rgba(24,30,46,0.5) !important;
+  background:linear-gradient(180deg, rgba(255,255,255,0.22) 0%, rgba(255,255,255,0.12) 100%),
+             rgba(28,28,28,0.5) !important;
   backdrop-filter:blur(20px) saturate(190%) brightness(1.15);
   -webkit-backdrop-filter:blur(20px) saturate(190%) brightness(1.15);
   box-shadow:0 4px 14px -4px rgba(0,0,0,.45),
@@ -445,8 +545,26 @@ input[type="date"],input[type="time"]{
 .po1{order:1}.po2{order:2}.po3{order:3}.po4{order:4}.po5{order:5}.po6{order:6}.po7{order:7}
 .pcard{border-radius:var(--r-card);padding:20px;position:relative;overflow:hidden;overflow:clip;
   contain:layout paint style;content-visibility:auto;contain-intrinsic-size:auto 240px;
-  border:1px solid rgba(255,255,255,0.16);box-shadow:var(--glass-edge)}
+  box-shadow:var(--tile-rim),var(--glass-edge)}
 .pcard.flat{background:var(--surface)}
+/* 記録の色付きカード（パスポートは青紫、いちばん多い終わり方は赤、結果待ちは青）。状態色の仲間として色を残す。
+   ガラスの色（--glass-tint）とガラスが無いときの塗りを同じ --stat から作る。別々に書くと、ガラスが付く瞬間に色が跳ぶ */
+.pcard.po1:not(.flat){--stat:#2A2C78;color:#EEF3FF}
+.pcard.po2:not(.flat){--stat:#5A1C28;color:#FFEEF0}
+.pcard.po4:not(.flat){--stat:#1C3558;color:#E4EFFF}
+.pcard:is(.po1,.po2,.po4):not(.flat){--glass-tint:var(--stat);
+  background:linear-gradient(155deg,color-mix(in srgb,var(--stat),#fff 14%) 0%,var(--stat) 100%)}
+@supports not (color:color-mix(in srgb,red,blue)){.pcard:is(.po1,.po2,.po4):not(.flat){background:var(--stat)}}
+/* 記録の下の操作（Button Group）。ガラスが無いときも1つのカプセルに見えるよう、箱に塗りと縁を付ける。
+   中のボタンの角は外と同じ丸端（外 999・内 999、間 4px）で同心にする */
+.pacts{text-align:center;margin:28px 0 8px}
+.btngroup{display:inline-flex;align-items:center;padding:4px;border-radius:999px;background:rgba(255,255,255,.09);
+  border:1px solid rgba(255,255,255,.18);position:relative;color:var(--muted)}
+.btngroup>button{appearance:none;background:none;border:0;border-radius:999px;padding:7px 14px;font:var(--w-semibold) 12px/1.2 var(--body);
+  color:inherit;cursor:pointer;position:relative}
+.btngroup>button:active{opacity:.6}
+.btngroup>.gsep{width:1px;height:16px;background:var(--text);opacity:.2;margin:0 2px;position:relative}
+.glass-on .btngroup{--glass-tint:var(--n-5)}
 .pcard.flat .ttl{color:var(--muted)}
 .pcard .ttl{font-family:var(--mono);font-size:10px;letter-spacing:.16em;opacity:.85}
 .pcard .num{font-family:var(--disp);font-size:44px;line-height:1;font-weight:700;letter-spacing:-.04em}
@@ -492,8 +610,13 @@ input[type="date"],input[type="time"]{
 .spdco{margin-top:14px;padding-top:10px;border-top:1px solid var(--line-soft)}
 .spdco summary{cursor:pointer;font-family:var(--mono);font-size:11px;color:var(--muted);letter-spacing:.06em;padding:4px 0}
 .coNote{font-size:10.5px;color:var(--dim);margin-top:4px}
-.coRow{cursor:pointer;padding:10px 0;border-bottom:1px solid var(--line-soft);contain:layout style}
-.coRow:last-child{border-bottom:none;padding-bottom:0}
+/* 会社ごとの行も、一覧の行と同じ平らな材質。線で区切らず、薄い面と細い縁で1社ずつまとめ、押した所から光らせる */
+.coRow{position:relative;cursor:pointer;padding:10px 12px;margin:0 -4px 6px;contain:layout paint style;
+  overflow:hidden;overflow:clip;border-radius:var(--r-row-in);
+  background:rgba(255,255,255,.04);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.08);
+  transition:transform .42s var(--spring)}
+.coRow:last-child{margin-bottom:0}
+.coRow:active{transform:scale(.985);background:rgba(255,255,255,.08);transition:transform .1s var(--press)}
 .coHd{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:13px;margin-bottom:4px}
 .coName{min-width:0}
 .coIt{display:grid;grid-template-columns:3.2em minmax(0,1fr) auto 3.4em;gap:8px;align-items:baseline;
@@ -504,14 +627,16 @@ input[type="date"],input[type="time"]{
 .coIt .cn{text-align:right}
 
 /* ---------- chips ---------- */
-.chips{position:sticky;top:env(safe-area-inset-top,0px);z-index:20;
+.chips{position:sticky;top:env(safe-area-inset-top,0px);z-index:var(--z-sticky);
   margin:16px -16px 10px;padding:10px 16px 14px}
 .chips::before{content:'';position:absolute;z-index:-1;
   /* 画面の外まで伸ばすと、その分だけ横スクロールが生まれる */
   left:0;right:0;top:-18px;bottom:-6px;
   background:linear-gradient(180deg,
-    rgba(4,4,10,0) 0%, rgba(4,4,10,.34) 34%, rgba(4,4,10,.34) 62%, rgba(4,4,10,0) 100%)}
-.chiprow{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;padding:2px 0;
+    rgba(5,5,5,0) 0%, rgba(5,5,5,.34) 34%, rgba(5,5,5,.34) 62%, rgba(5,5,5,0) 100%)}
+/* 横にだけ送る。overflow-x だけ書くと縦も auto になり、押してふくらんだつまみのガラスで中身が縦にはみ出たときに、
+   列が縦にスクロールしてチップの上半分が次の締切の下に潜ったように隠れた */
+.chiprow{display:flex;gap:8px;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;scrollbar-width:none;-webkit-overflow-scrolling:touch;padding:2px 0;
   touch-action:pan-x}
 .chiprow::-webkit-scrollbar{display:none}
 /* 右端でスパッと切れると、続きがあるのか分からず切れて見える。右端だけ薄くして「横に続く」ことを見せる。
@@ -520,7 +645,7 @@ input[type="date"],input[type="time"]{
   mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent)}
 .chiprow::after{content:'';flex:0 0 32px}
 .chiprow button{flex:0 0 auto;
-  background:linear-gradient(180deg, rgba(255,255,255,0.12) 0%, rgba(255,255,255,0.03) 100%), rgba(22,22,34,0.6);
+  background:linear-gradient(180deg, rgba(255,255,255,0.12) 0%, rgba(255,255,255,0.03) 100%), rgba(24,24,24,0.6);
   border:1px solid rgba(255,255,255,.16);color:var(--muted);border-radius:var(--r-chip);
   padding:8px 16px;font-size:12px;font-weight:500;cursor:pointer;display:flex;align-items:center;gap:7px;
   box-shadow:inset 0 1px 0 rgba(255,255,255,.3), 0 2px 8px rgba(0,0,0,.3);
@@ -533,7 +658,7 @@ input[type="date"],input[type="time"]{
 .chiprow button[data-v="offer"] b,.chiprow button[data-v="fixed"] b{color:var(--go)}
 .chiprow button[data-v="wait"] b{color:var(--wait)}
 .chiprow button[data-v="end"] b,.chiprow button[data-v="skip"] b{color:var(--dim)}
-.chiprow button.on{background:linear-gradient(180deg,#FFFFFF 0%,#EDEDF4 100%);
+.chiprow button.on{background:linear-gradient(180deg,#FFFFFF 0%,#EDEDED 100%);
   color:#000;border-color:transparent;font-weight:600;
   box-shadow:0 2px 12px rgba(255,255,255,.2), inset 0 1px 0 #FFFFFF}
 .chiprow button.on b{color:#000}
@@ -579,6 +704,7 @@ input[type="date"],input[type="time"]{
 .view .lanes.filt-in-b .lane:not(.is-filt-hidden) .row:not([data-still]){animation-name:enterUp2 !important}
 .accord-btn{width:100%;background:none;border:none;text-align:left;cursor:pointer;padding:0;color:var(--muted);
   transition:transform .42s var(--spring),opacity .2s var(--ease)}
+.accord-btn:focus-visible{border-radius:var(--r-min)}
 .accord-btn:active{transform:scale(.98);opacity:.8;transition:transform .1s var(--press)}
 
 /* ---------- spotlight ---------- */
@@ -590,6 +716,10 @@ input[type="date"],input[type="time"]{
 .spotbox input{width:100%;background:none;border:none;border-bottom:1px solid var(--line-soft);
   padding:18px 20px;color:var(--text);font-size:17px;outline:none}
 #qres{max-height:52vh;max-height:52dvh;overflow-y:auto}
+/* ガラスが描けたら、検索の板と詳細のシートは切り取らない。overflow:clip は縁の内側で切るので、ガラスの外周の光が 1px 削られ、
+   角の弧だけが残って途切れた光に見えた。背景はガラスが描くので切る理由がない。中でスクロールする欄に角を持たせる */
+.spotbox[data-glass-ready],.sheet > .card.detail[data-glass-ready]{overflow:visible}
+#qres{border-radius:0 0 calc(var(--r-card) - 1px) calc(var(--r-card) - 1px)}
 #qres button{width:100%;display:flex;align-items:center;gap:12px;background:none;border:none;
   padding:12px 18px;cursor:pointer;color:var(--text);text-align:left;
   transition:background .16s var(--ease),transform .42s var(--spring)}
@@ -628,7 +758,7 @@ input[type="date"],input[type="time"]{
 .dtf .dtf-tm:focus-within{border-color:var(--blue)}
 .dtf .dtf-t{-webkit-appearance:none;appearance:none;background:none;border:none;outline:none;color:var(--text);
   width:2.3em;margin:0;padding:13px 0;font-family:var(--mono);font-size:15px;text-align:center;text-align-last:center;cursor:pointer}
-.dtf .dtf-t option{background:#2C2C2E;color:#fff}
+.dtf .dtf-t option{background:var(--n-4);color:#fff}
 .dtf .dtf-c{color:var(--muted);font-family:var(--mono);font-size:15px}
 .dtf.no-time .dtf-tm{display:none !important}
 /* 分を自分で入れる欄。プルダウンと同じ幅 */
@@ -637,7 +767,7 @@ input[type="date"],input[type="time"]{
 
 /* ---------- 詳細のまとまり（iPhone の「探す」「設定」と同じ並べ方） ----------
    頭に色の丸いアイコンと太字の見出し、その下に行を並べ、行の間は左右を空けた細い線で区切る */
-.ig{margin-top:14px;background:var(--ios-group);border-radius:24px;padding:16px 0 2px;overflow:hidden;overflow:clip;contain:layout style}
+.ig{margin-top:14px;background:var(--ios-group);border-radius:var(--r-in-sheet);padding:16px 0 2px;overflow:hidden;overflow:clip;contain:layout style}
 /* アイコンは見出しの左に並べて1行にする。縦に重ねると見出し1つで 91px あり、まとまりが5〜6個で1画面が埋まった */
 .ig-head{display:flex;align-items:center;gap:12px;padding:0 18px 14px}
 .ig-ic{flex:0 0 auto;width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center}
@@ -673,7 +803,7 @@ input[type="date"],input[type="time"]{
 .evx{background:none;border:none;color:var(--hot);font-size:20px;line-height:1;padding:6px 4px 6px 10px;cursor:pointer}
 /* 切り替えスイッチ（iPhone の設定と同じ形）。中身はふつうのチェックボックスなので、押したときの動きは変わらない */
 .sw{-webkit-appearance:none;appearance:none;flex:0 0 auto;width:51px;height:31px;border-radius:999px;margin:0;
-  background:rgba(120,120,128,.32);position:relative;cursor:pointer;transition:background .2s var(--ease)}
+  background:rgba(120,120,120,.32);position:relative;cursor:pointer;transition:background .2s var(--ease)}
 .sw::after{content:'';position:absolute;top:2px;left:2px;width:27px;height:27px;border-radius:50%;background:#fff;
   box-shadow:0 2px 6px rgba(0,0,0,.25);transition:transform .25s var(--spring)}
 .sw:checked{background:var(--go)}
@@ -701,8 +831,9 @@ input[type="date"],input[type="time"]{
 /* いちばんよく押すボタン（完了にして結果待ちへ）。中身をスクロールしても、板の下の端に貼り付いて見えている。
    本来の位置までスクロールしたら、そこに収まる。後ろの文字と重ならないよう、上を板の色でぼかす */
 /* 中身の欄は下に 32px の余白があり、貼り付く位置はその上になる。そのぶん下げて、板の下の端まで埋める */
+/* 帯の色（--l2-veil）はシートの地と同じにする。ガラスのシートでは、下で地の黒に合わせる */
 .primary{position:sticky;bottom:-32px;z-index:3;margin:14px 0 -20px;padding:12px 0 20px;
-  background:linear-gradient(180deg,rgba(28,28,30,0) 0%,#1C1C1E 14px)}
+  background:linear-gradient(180deg,transparent 0%,var(--l2-veil) 18px)}
 
 /* 「取り消す」付きのお知らせ。押せるようにする */
 /* 左端を画面の真ん中に置いているので、幅を中身に合わせないと画面の半分で折り返す */
@@ -713,24 +844,26 @@ input[type="date"],input[type="time"]{
 #toast.undo:not(.on){pointer-events:none}
 
 /* ---------- toast / setup ---------- */
-.emptyNote{color:var(--dim);font-size:13px;line-height:1.9;text-align:center;padding:36px 0}
+/* 空のときの案内も、主役のカード（L3）と同じ CSS の材質に置く。後ろに何も無いのでガラスにはしない */
+.emptyNote{color:var(--muted);font-size:13px;line-height:var(--lh-body);text-align:center;padding:30px 20px;
+  margin:4px 0;border-radius:var(--r-card);background:var(--mat-card);box-shadow:var(--tile-rim)}
 .setup{display:flex;align-items:center;justify-content:center;min-height:70vh;padding:20px 0}
 .setupBox{width:100%;max-width:420px;background:var(--panel) padding-box,var(--rim) border-box;
   border:1px solid transparent;border-radius:var(--r-card);padding:28px 24px 26px;
   box-shadow:var(--glass-drop-lg);animation:rise .42s var(--spring)}
 .setupMark{font-size:26px;font-weight:700;letter-spacing:.24em;padding-left:.24em;text-align:center}
-.setupLead{font-size:12px;color:var(--muted);line-height:1.9;margin-top:14px;text-align:center}
+.setupLead{font-size:12px;color:var(--muted);line-height:var(--lh-body);margin-top:14px;text-align:center}
 .setupErr{margin-top:14px;padding:10px 12px;border-radius:12px;font-size:12px;line-height:1.7;
   background:rgba(255,69,58,.16);border:1px solid rgba(255,69,58,.4);color:#FFC9C4}
 .setupBox .lab{margin:18px 0 8px}
 #toast{position:fixed;left:50%;transform:translate3d(-50%,26px,0) scale(.9);
-  bottom:calc(96px + env(safe-area-inset-bottom));z-index:80;opacity:0;pointer-events:none;
+  bottom:calc(96px + env(safe-area-inset-bottom));z-index:var(--z-notice);opacity:0;pointer-events:none;
   background:var(--panel) padding-box,var(--rim) border-box;
   border:1px solid transparent;border-radius:var(--r-field);padding:12px 20px;font-size:13px;font-weight:500;
   box-shadow:var(--glass-drop-lg);transition:opacity .3s var(--ease),transform .58s var(--spring);max-width:88vw}
 #toast.on{opacity:1;transform:translate3d(-50%,0,0) scale(1)}
 #ptr{position:fixed;top:calc(6px + env(safe-area-inset-top));left:50%;will-change:transform,opacity;
-  transform:translate3d(-50%,-40px,0) scale(.7);opacity:0;z-index:70;pointer-events:none;
+  transform:translate3d(-50%,-40px,0) scale(.7);opacity:0;z-index:var(--z-notice);pointer-events:none;
   width:34px;height:34px;border-radius:17px;display:flex;align-items:center;justify-content:center;
   background:var(--chrome);border:1px solid rgba(255,255,255,.18);box-shadow:var(--glass-edge)}
 .ptrRing{width:15px;height:15px;border-radius:50%;
@@ -738,14 +871,14 @@ input[type="date"],input[type="time"]{
 #ptr.spin .ptrRing{animation:ptrSpin .7s linear infinite}
 @keyframes ptrSpin{to{transform:rotate(360deg)}}
 #stale{position:fixed;top:calc(8px + env(safe-area-inset-top));left:50%;
-  transform:translate3d(-50%,-14px,0);opacity:0;pointer-events:none;z-index:70;
-  background:linear-gradient(180deg, rgba(40,49,68,.98) 0%, rgba(22,28,42,.99) 100%);
+  transform:translate3d(-50%,-14px,0);opacity:0;pointer-events:none;z-index:var(--z-notice);
+  background:linear-gradient(180deg, rgba(44,44,44,.98) 0%, rgba(24,24,24,.99) 100%);
   border:1px solid rgba(255,255,255,0.18);border-radius:999px;
   padding:6px 16px;font-family:var(--mono);font-size:10px;letter-spacing:.1em;color:var(--muted);
   box-shadow:var(--glass-edge);transition:opacity .3s var(--ease),transform .5s var(--spring)}
 #stale.on{opacity:1;transform:translate3d(-50%,0,0)}
 #busy{position:fixed;inset:0;background:rgba(0,0,0,.72);
-  display:none;align-items:center;justify-content:center;z-index:99;
+  display:none;align-items:center;justify-content:center;z-index:var(--z-busy);
   font-family:var(--mono);font-size:11px;color:var(--muted);letter-spacing:.2em}
 
 /* ---------- motion ---------- */
@@ -770,6 +903,28 @@ input[type="date"],input[type="time"]{
   *,*::before,*::after{animation-duration:.01ms !important;animation-delay:0ms !important;
     transition-duration:.01ms !important}
 }
+/* 透明度を下げる設定では、半透明の地を不透明に寄せる（後ろが透けて文字が読みにくくならないように） */
+@media (prefers-reduced-transparency:reduce){
+  :root{--chrome:linear-gradient(var(--n-2),var(--n-2));--bar-fill:linear-gradient(var(--n-2),var(--n-2))}
+  .chips::before{background:var(--n-0)}
+}
+
+/* ---------- キーボードで選んだ所 ----------
+   マウスや指で押した時は出さず、キーボードで選んだ時だけ、部品の形に沿った細い光の輪を出す（ブラウザの青い四角は出さない）。
+   ガラスの部品は描けたあと box-shadow を消される（glass-layer.js の GLASS_CSS）ので、輪は outline で描く。
+   outline は border-radius に沿い、corner-shape が効くブラウザではスクワークルにも沿う */
+:where(button,a,summary,select,input,textarea,[tabindex],[role="tab"],[role="radio"]):focus-visible{
+  outline:2px solid var(--focus-ring);outline-offset:2px}
+:where(button,a,summary,select,input,textarea,[tabindex]):focus:not(:focus-visible){outline:none}
+/* 溝の中のタブ・チップは、外に出すと溝や横に流れる列に切られるので内側に描く（内側の輪は外より小さく、角の中心がそろう） */
+:where(.seg,.tabbar,.chiptrack,.tabseg,.ig,.btngroup) :focus-visible{outline-offset:-2px}
+/* ガラスのスイッチは input が透明で上に重なっているので、包みの方に輪を出す */
+.glass-sw:has(> input.sw:focus-visible){outline:2px solid var(--focus-ring);outline-offset:2px;border-radius:var(--r-chip)}
+/* 入力欄は、ふだんの青い縁で選んでいるのが分かるので、輪は重ねない */
+.f:focus-visible,.spotbox input:focus-visible,.dtf .dtf-t:focus-visible,.dtf .dtf-own:focus-visible{outline:none}
+/* ガラスでない部品は、輪の外にうっすら光をにじませる（ガラスの部品は box-shadow を消されるので輪だけ） */
+:where(.row,.coRow,.stripitem,.hero,.gh,.big,.sideclose,.chiprow button):not([data-glass-ready]):focus-visible{
+  box-shadow:0 0 0 5px var(--focus-glow)}
 
 #side{display:none}
 body.kb-open .tabbar{opacity:0;transform:translateX(-50%) translate3d(0,40px,0);pointer-events:none}
@@ -820,13 +975,18 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
   .pwrap{grid-template-columns:1fr 1fr;gap:22px;align-items:start}
   .chips{margin:16px 0 10px;padding:10px 0 8px}
   .row:hover{background:var(--surface-hi)}
+  /* 板は #side でなく中の .card に持たせる。ガラスは .card に付くので、#side に不透明な板があると後ろが何も透けず、
+     角も外 24・内 40 の二重に見えた。描けたらガラスの CSS が .card の塗りを消す */
   #side{display:block;position:sticky;top:28px;flex:0 0 380px;width:380px;
-    height:calc(100vh - 138px);height:calc(100dvh - 138px);overflow:hidden;
-    background:var(--panel) padding-box,var(--rim) border-box;
-    border:1px solid transparent;border-radius:var(--r-card);box-shadow:var(--glass-drop-lg);
-    padding:22px 20px 24px}
-  #side .card{background:none;border:none;padding:0;max-width:none;height:100%;
-    box-shadow:none;transform:none;opacity:1;position:relative;backdrop-filter:none;-webkit-backdrop-filter:none}
+    height:calc(100vh - 138px);height:calc(100dvh - 138px);border-radius:var(--r-sheet)}
+  #side > .card{padding:22px 20px 0;max-width:none;height:100%;border-radius:var(--r-sheet);
+    transform:none;opacity:1;position:relative;backdrop-filter:none;-webkit-backdrop-filter:none}
+  #side > .card[data-glass-ready]{overflow:visible}
+  /* 下の余白はスクロールする欄に持たせ、欄をカードの下の端まで伸ばす（途中で水平に切れて見えないように） */
+  #side .tab-pane{padding-bottom:calc(32px + 24px);border-radius:0 0 var(--r-in-sheet) var(--r-in-sheet)}
+  /* 会社を選ぶ前（#sideEmpty）は .card が無いので、#side に板を残す */
+  #side:not(:has(> .card)){background:var(--panel) padding-box,var(--rim) border-box;border:1px solid transparent;
+    border-radius:var(--r-card);box-shadow:var(--glass-drop-lg);padding:22px 20px 24px;overflow:hidden}
   #side .grab{display:none}
   .tabbar{left:36px;right:auto;transform:none;bottom:26px}
   #sideEmpty{display:flex;flex-direction:column;align-items:center;justify-content:center;
@@ -877,7 +1037,9 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
   color:var(--dim);touch-action:none;cursor:grab;-webkit-user-select:none;user-select:none}
 .rgrip svg{width:20px;height:20px}
 /* つかんでいる行は浮かせて、指にそのまま付いてこさせる。ほかの行は動いてすき間を空ける */
-.rrow.lift{z-index:5;transition:none;will-change:transform;background:rgb(44,54,75);box-shadow:0 10px 28px -6px rgba(0,0,0,.65);cursor:grabbing}
+/* 持ち上げた行は、無彩色の明るい面と上の縁の光で、ほかの行より手前に浮いて見せる */
+.rrow.lift{z-index:5;transition:none;will-change:transform;background:var(--lift-fill);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.14),inset 0 0 0 .5px rgba(255,255,255,.1),0 10px 28px -6px rgba(0,0,0,.65);cursor:grabbing}
 .rrow.swipe{transition:none;will-change:transform;background:rgba(255,69,58,.2)}
 .rrow.swipe.far{background:rgba(255,69,58,.42)}
 .rjoint{display:flex;align-items:center;gap:10px;height:44px}
@@ -914,11 +1076,13 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 .tabbar[data-glass-lens] button:not(.ico){isolation:isolate}
 .tabbar[data-glass-ready] .sep{background:rgba(255,255,255,.18)}
 
-/* 絞り込みチップ：選んだチップの白い面はやめて、つまみの板に任せる。数字は種類の色のまま */
+/* 絞り込みチップ（ガラスのとき）：選んだかどうかにかかわらず、縁も光も無い透けた灰色の面にする（「探す」の下のタブのように）。
+   選んだ印はつまみの板に任せる。数字は種類の色のまま */
 .chiptrack[data-glass-lens]{position:relative}
-.chiptrack[data-glass-lens] button{isolation:isolate}
-.chiptrack[data-glass-lens] button.on{background:linear-gradient(180deg, rgba(255,255,255,0.12) 0%, rgba(255,255,255,0.03) 100%), rgba(22,22,34,0.6);
-  border-color:transparent;box-shadow:none}
+.chiptrack[data-glass-lens] button{isolation:isolate;background:rgba(255,255,255,.08);border-color:transparent;box-shadow:none}
+.chiptrack[data-glass-lens] button.on{color:#fff}
+/* チップは 1px の縁を持つ。板を縁の外まで広げて、つまみ（縁込みで測る）と同じ形にそろえる */
+.chiptrack[data-glass-lens] [data-glass-highlight]{inset:-1px}
 .chiptrack[data-glass-lens] button.on b{color:inherit}
 .chiptrack[data-glass-lens] button.on[data-v="todo"] b{color:var(--blue)}
 .chiptrack[data-glass-lens] button.on[data-v="offer"] b,.chiptrack[data-glass-lens] button.on[data-v="fixed"] b{color:var(--go)}
@@ -928,12 +1092,23 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 .tabseg{display:contents}
 .tabs .tabseg[data-glass-lens]{display:inline-flex;position:relative;isolation:isolate;gap:4px;padding:4px;
   border-radius:999px;background:rgba(255,255,255,.08);align-self:center}
-.tabs:has(.tabseg[data-glass-lens]){border-bottom:none;padding-bottom:2px}
+.tabs:has(.tabseg[data-glass-lens]){border-bottom:none;padding-bottom:2px;height:var(--float-tabs);box-sizing:border-box}
+/*
+ * 詳細のタブは、下でスクロールする欄の上に浮かせる（メインのタブバーと同じ形）。欄をタブの裏まで伸ばし、最初の位置は上の余白で逃がす。
+ * 欄の上の端がタブのすぐ下だと、そこで中身が一直線に切れ、マイページ・書類フォルダのガラスの上の端も欠けた。
+ * 伸ばした所では、スクロールした中身がタブのガラスの裏をくぐって透ける。欄の上の端（タブの上の端）で線に見えないよう、タブの高さの中で薄れて消える。
+ * タブの真ん中（文字の高さ）までは見せない。タブの右の「本選考へ」の後ろはガラスが無いので、くぐった文字がはっきり残ると重なって読めない。
+ * 後ろの欄がスクロールしたら、ガラスはライブラリが自分で撮り直す（clear のガラスは、裏で動く箱を見張っている）
+ */
+.card-head:has(.tabseg[data-glass-lens]){position:relative;z-index:1}
+.card-head:has(.tabseg[data-glass-lens]) + .tab-pane{margin-top:calc(-1 * var(--float-tabs));padding-top:var(--float-tabs);
+  -webkit-mask-image:linear-gradient(to bottom,transparent 20px,#000 var(--float-tabs));mask-image:linear-gradient(to bottom,transparent 20px,#000 var(--float-tabs))}
 .tabs .tabseg[data-glass-lens] button{border-bottom:none;border-radius:999px;padding:7px 14px;margin:0;
   position:relative;isolation:isolate;font-weight:600}
 
-/* シート：Dialog のガラス。いちばんよく押すボタンの下に敷いていた板の色のぼかしは、板がガラスになったので要らない */
-[data-glass-look="pane"][data-glass-ready] .primary{background:none}
+/* シート（L2 のガラス）の地は、ほぼ黒（実測 rgb(5,5,6)）。いちばんよく押すボタンの下の帯をその色にそろえ、
+   灰色の板が浮かずに、後ろを流れる中身だけが隠れるようにする */
+[data-glass-look="pane"][data-glass-ready]{--l2-veil:rgba(5,5,5,.88)}
 /* ボタン：ライブラリのボタンは丸い端（rounded-full） */
 .glass-on .big,.glass-on .gh{border-radius:999px}
 /* 「取り消す」のお知らせ：Toast のガラスに合わせて丸い端 */
@@ -942,6 +1117,8 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 .glass-sw[data-glass-ready] input.sw{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;cursor:pointer}
 /* お知らせの文字の箱（js/ui/notice.js）。並び方は変えない */
 .nbody{display:contents}
+/* 詳細の中身の箱（js/views/detail.js）。カードの先頭のガラスの canvas を残すために分けただけで、並び方は変えない */
+.dbody{display:contents}
 .glass-on #toast[data-tone][data-glass-ready] .nbody::before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;
   margin-right:9px;vertical-align:1px;background:var(--go)}
 .glass-on #toast[data-tone="ng"][data-glass-ready] .nbody::before{background:var(--hot)}
@@ -965,29 +1142,16 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 @keyframes glassToastIn{from{transform:translate3d(-50%,0,0) scale(.8)}to{transform:translate3d(-50%,0,0) scale(1)}}
 
 /* ---------- ガラスのときの材質のそろえ方（iPhone の「探す」に合わせる） ----------
-   ガラスは無彩色なので、紺のタイルや不透明な灰色のカードが混ざるとチグハグに見える。
-   ・一覧のタイルは中立の灰色（Apple の暗い画面の段の色）にし、縁にガラスと同じ細い光を入れる
+   面の色は :root の無彩色の段を、ガラスがあっても無くても同じに使う（ここで色を上書きしない）。
    ・ガラスのシートの中のまとまりと入力欄は、半透明の白で、後ろのガラスを透かす
    ・ボタンは青い要のボタンだけ色付き、ほかは透けたガラスで文字は白 */
-.glass-on{
-  --surface:linear-gradient(180deg, rgba(255,255,255,0.12) 0%, rgba(255,255,255,0.065) 100%), rgba(16,16,18,0.6);
-  --surface-hi:linear-gradient(180deg, rgba(255,255,255,0.2) 0%, rgba(255,255,255,0.12) 100%), rgba(16,16,18,0.6);
-  --tile-rim:inset 0 0 0 .5px rgba(255,255,255,.1), inset 0 1px 0 rgba(255,255,255,.12)}
-/* 詳細度を上げない（:where）で、色付きのタイル（参加決定・内定・締切間近）の塗りはそのまま勝たせる */
-:where(.glass-on) .row,:where(.glass-on) .stripitem{background:var(--surface);box-shadow:var(--tile-rim)}
-:where(.glass-on) .row:active{background:var(--surface-hi)}
-:where(.glass-on.ios) .row,:where(.glass-on.ios) .stripitem,:where(.glass-on .ios) .row,:where(.glass-on .ios) .stripitem{
-  background:linear-gradient(180deg,#2B2B2E 0%,#1D1D1F 100%)}
-:where(.glass-on.ios) .row:active,:where(.glass-on .ios) .row:active{background:linear-gradient(180deg,#3C3C3F 0%,#2B2B2E 100%)}
-.glass-on .row.is-fixed,.glass-on .row.is-offer,.glass-on .row.is-hot{box-shadow:var(--tile-rim)}
-.glass-on .pcard{border-color:transparent;box-shadow:var(--tile-rim)}
 
 /* チップ：選んだ板（つまみ）がボタンの中に収まるよう、ボタンを重なりの基準にする。
    基準が無いと板が列全体に広がり、チップの下に灰色の帯が出る */
 [data-glass-lens] [role="tab"],[data-glass-lens] [role="radio"]{position:relative}
-/* 選んでいないチップは縁も光も無い、透けた灰色の面（「探す」の下のタブのように） */
-.chiptrack[data-glass-lens] button{background:rgba(255,255,255,.08);border-color:transparent;box-shadow:none}
-.chiptrack[data-glass-lens] button.on{background:rgba(255,255,255,.08);color:#fff}
+/* ガラスのつまみが付いた選択肢は、押している間に縮めない。つまみは選び直した瞬間の大きさを測って着地するので、
+   縮んだまま測ると一回り小さく降りて、板に替わるときに段差が出る。押した手ごたえは、つまみのガラスが返す */
+.glass-on [data-glass-lens] [role="tab"]:active,.glass-on [data-glass-lens] [role="radio"]:active{transform:none}
 
 /* シートの中：まとまりと入力欄を半透明にして、ガラスの面を1枚に見せる */
 [data-glass-look="pane"][data-glass-ready] .ig{background:rgba(255,255,255,.075)}
@@ -999,22 +1163,24 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 
 /* チップの列：ボタンは中の列（.chiptrack）に並べる。つまみはこの列に付くので、横に送っても一緒に流れる */
 .chiptrack{display:flex;gap:8px;flex:0 0 auto}
-.chiptrack[data-glass-lens]{position:relative}
 /* 押すとつまみが上下にふくらむ。流れる箱は上下もはみ出しを切るので、その分の余白を取って位置は変えない */
 .glass-on .chiprow{padding:10px 0;margin:-8px 0}
 
 /* ボタンのガラスは、後ろが明るく見えても同じ暗い灰色にそろえる（ライブラリは後ろの面の明るさで白いガラスを選ぶ。
    シートの中の半透明の白いまとまりの上だと、白いガラスになって文字が読めなくなる）。灰色は「探す」のボタンに合わせた */
-.glass-on .gh,.glass-on .big,.glass-on .sideclose{--glass-tint:#3A3A3C}
-/* 下のタブバーは黒に近い紺。押して濃くなったとき（glass.js の deepenOnPress）、光が後ろの灰色を明るくして白っぽくならず、
-   区分の切り替えと同じ青紫になる。ふだんの薄さでは黒と見分けがつかない */
-.glass-on #tabbar{--glass-tint:#03030B}
-/* 動いているつまみが中に描く溝の色（glass-lens.js）。溝はガラスで背景が透明なので、渡さないと黒い塊になって目立つ */
-.glass-on #tabbar{--glass-track:#2A2A2E}
+.glass-on .gh,.glass-on .big,.glass-on .sideclose{--glass-tint:var(--n-5)}
+/* タブの溝（下のタブバー・区分・詳細のタブ）は黒に近い紺。押した光は色を足さずにガラスの下の色を明るくするので、
+   紺にしておくと青紫に光る（無彩色の黒だと灰色に光る）。ふだんの薄さでは黒と見分けがつかない。
+   タブバーは押すと 0.94 まで濃くして（glass.js の deepenOnPress）、記録の灰色のカードの上でも白っぽく光らないようにする */
+.glass-on #tabbar,.glass-on #seg,.glass-on .tabs .tabseg{--glass-tint:var(--press-tint)}
+/* 動いているつまみが中に描く溝の色（glass-lens.js）。溝はガラスで背景が透明なので、渡さないとページの黒い地を使って黒い塊になる */
+.glass-on #tabbar,.glass-on #seg,.glass-on .tabs .tabseg{--glass-track:var(--l1-track)}
+/* 溝がガラスの枠のとき、つまみが押されてふくらんでも、外枠の内側に 2px 残す（glass-lens.js が読む） */
+.glass-on #seg,.glass-on .tabs .tabseg,.glass-on #tabbar{--glass-lens-inset:2px}
 
-/* タイル：ガラス（Card）が描けたら、ガラスのふくらみと縁を切らないように、はみ出しを切るのをやめる。
+/* 主役のカード（L3）：ガラスが描けたら、ガラスのふくらみと縁を切らないように、はみ出しを切るのをやめる。
    押したときの縮みはガラスが自分でふくらんで返すので、CSS の縮みはやめる */
-.row[data-glass-host],.stripitem[data-glass-host],.pcard[data-glass-host]{overflow:visible;contain:layout style}
-.row[data-glass-ready]:active,.stripitem[data-glass-ready]:active{transform:none}
-/* 終わった会社は薄くするが、ガラスの上では薄くしすぎると読めないので少し濃く */
-.glass-on .row.is-muted{--base-op:.62}
+.hero[data-glass-host],.stripitem[data-glass-host],.pcard[data-glass-host]{overflow:visible;contain:layout style}
+.hero[data-glass-ready]:active{transform:none;opacity:1}
+/* ボタンのガラスは押すとエンジンが host ごとふくらませる。CSS の縮みが逆向きに重なるので、ガラスのときはやめる */
+:is(.big,.gh,.sideclose,.btngroup)[data-glass-ready]:active{transform:none}

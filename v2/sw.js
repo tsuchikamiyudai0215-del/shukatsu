@@ -17,7 +17,7 @@
  *
  * 保存するファイルや方針を変えたら VERSION を上げること。古い保存分が捨てられる。
  */
-const VERSION = 'v8';
+const VERSION = 'v9';
 /* 保存版が無いときにネットを待つ上限 */
 const NET_WAIT_MS = 4000;
 /* 裏の更新を重ねて走らせないための最小間隔 */
@@ -54,6 +54,7 @@ const CODE_URLS = [
   './js/storage.js',
   './js/store.js',
   './js/ui/glass.js',
+  './js/ui/glow.js',
   './js/ui/liquid.js',
   './js/ui/notice.js',
   './js/ui/reorder.js',
@@ -69,10 +70,10 @@ const CODE_URLS = [
 ];
 const ASSET_URLS = [
   './manifest.json',
-  '../icon-180.png',
-  '../icon-192.png',
-  '../icon-512.png',
-  '../favicon-32.png'
+  './icons/icon-180.png',
+  './icons/icon-192.png',
+  './icons/icon-512.png',
+  './icons/favicon-32.png'
 ];
 
 const LOGO_HOSTS = ['icons.duckduckgo.com', 'www.google.com', 'commons.wikimedia.org', 'upload.wikimedia.org'];

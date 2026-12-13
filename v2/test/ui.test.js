@@ -835,6 +835,46 @@ test('スマホはシートで開き、戻る操作で閉じる。幅 1000px 以
   W.stop();
 });
 
+test('詳細：別の会社を開いても、カードの先頭に置いたガラスの canvas は残る（PC の右パネル）', async () => {
+  const W = await boot({ width: 1280 });
+  W.click(`.row[data-id="${W.ids.a}"]`);
+  const card = W.$('#side > .card');
+  /* ガラス（js/ui/glass.js）は canvas をカードの先頭の子に入れる */
+  const canvas = W.d.createElement('canvas');
+  card.insertBefore(canvas, card.firstChild);
+  W.click(`.row[data-id="${W.ids.b}"]`);
+  assert.equal(W.$('#side > .card'), card);
+  assert.equal(card.firstElementChild, canvas);
+  assert.equal(card.querySelectorAll('.card-head').length, 1);
+  assert.equal(card.querySelectorAll('.tab-pane').length, 1);
+  assert.match(card.querySelector('.card-head').textContent, /ビー銀行/);
+  W.stop();
+});
+
+test('詳細：Chrome で開くスイッチを切り替えても、スイッチ自体は作り直さない（つまみが滑って渡るように）', async () => {
+  const R = await boot();
+  R.click(`.row[data-id="${R.ids.a}"]`);
+  Object.defineProperty(R.w.navigator, 'userAgent', { value: 'iPhone', configurable: true });
+  const sw = R.$('#sheet #chromeSw');
+  sw.checked = true;
+  sw.dispatchEvent(new R.w.Event('change', { bubbles: true }));
+  assert.equal(R.$('#sheet #chromeSw'), sw);
+  const my = R.$$('#sheet a.big').find((a) => a.textContent === 'マイページ');
+  assert.equal(my.getAttribute('href'), 'googlechromes://a.example');
+  R.stop();
+});
+
+test('記録：下の2つの操作は1枚のまとまり（Button Group）に並ぶ', async () => {
+  const R = await boot();
+  R.click('#tb-pass');
+  await until(() => R.$('#view .btngroup'));
+  const g = R.$('#view .btngroup');
+  assert.equal(g.getAttribute('role'), 'group');
+  assert.deepEqual([...g.querySelectorAll('button')].map((b) => b.dataset.act), ['swap-terms', 'setup-open']);
+  assert.equal(R.$$('#view .pcard[style*="gradient"]').length, 0);
+  R.stop();
+});
+
 test('詳細は、何もないところを押しただけでは閉じない（PC もスマホも）', async () => {
   const press = (R, el) => {
     el.dispatchEvent(new R.w.PointerEvent('pointerdown', { bubbles: true }));

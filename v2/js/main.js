@@ -13,6 +13,7 @@ import { resetLogos, hydrate, logoLoaded, logoFailed, onLogoChange, importLegacy
 import { toast, staleShow, staleHide, busy, clearNoticeTimers } from './ui/notice.js';
 import { initSheet, closeSheet, closeThen, dropSheet, isSheetOpen } from './ui/sheet.js';
 import { attachLiquid } from './ui/liquid.js';
+import { attachPressGlow } from './ui/glow.js';
 import { renderList, tickHero, applyFilter, syncCollapsibleLane, resetListCache } from './views/list.js';
 import { renderPassport, resetPassportCache } from './views/passport.js';
 import { isEditing } from './views/fields.js';
@@ -857,6 +858,8 @@ export function start() {
   onLogoChange(() => renderAll());
   if (detailMod) detailMod.onDetailRerender((changed) => renderAll(!!changed));
   cleanups.push(initSheet(closedSheet));
+  /* 一覧の行は平らな材質なので、押した所から光を広げて、押せたことを見せる */
+  cleanups.push(attachPressGlow(document.getElementById('app')));
 
   listen(document, 'click', onClick);
   listen(document, 'input', onInput);

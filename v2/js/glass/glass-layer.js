@@ -3,8 +3,8 @@
 // 就活ボードへの移植：Liquid Glass UI の glass-layer.tsx を React 抜きで動くようにしたもの。
 // useEffect の本体はそのまま使い、React の殻（props・ref・<canvas>）だけを glassLayer() に置き換えた。
 // 型は Node の stripTypeScriptTypes で外しただけ。見た目の数字は1つも変えていない。
-// 1か所だけ足した（「就活ボード：」の印）：溶け合う相手でも z-index がはっきり下なら、後ろの絵から外さない。
-// 下に浮いているタブバーが、近くを通るタイルを写さずに真っ黒に見えていたため。
+// 1か所だけ足した（「就活ボード：」の印）：host の CSS の corner-shape が squircle なら、エンジンに squircle を渡す
+// （engine.js の uSquircle）。描けたあとの角を、描ける前の CSS の角と同じ連続曲線にするため。
 //
 // 元の説明：
 // GlassLayer — turns any positioned element (a button, a link, a pill) into liquid glass.
@@ -52,7 +52,6 @@
 import { drawAround, drawDom } from './dom-snapshot.js'
 
 import {
-
   BUD,
   DESIGN_HEIGHT,
   PULL,
@@ -70,9 +69,6 @@ import {
   onGlassTempo,
   tempoOf,
         } from './engine.js'
-
-/** 就活ボード：部品の z-index（無ければ 0） */
-const zOf = (el) => Number.parseInt(getComputedStyle(el).zIndex) || 0
 
 /** Size of the hover/press response. Matches the kit's Button. */
 const PRESS_SCALE = 1.08
@@ -221,6 +217,8 @@ export function glassLayer(host, props = {}) {
     let corner                = null
     /** Its four corners where they differ (top left, top right, bottom right, bottom left), in px; null = all `corner`. */
     let corners                                          = null
+    // 就活ボード：角が CSS の corner-shape: squircle か（ピルは必ず false）
+    let squircle = false
     let surface      = [1, 1, 1]
     // Colours come from the host's own CSS (rest, hover, selected…) and cross-fade.
     let color             = [
@@ -411,6 +409,8 @@ export function glassLayer(host, props = {}) {
           const pxOf = (rounding        ) => (rounding.endsWith('%') ? (Math.min(w, h) * parseFloat(rounding)) / 100 : parseFloat(rounding) || 0)
           const px = pxOf(style.borderTopLeftRadius)
           corner = px >= Math.min(w, h) / 2 - 0.5 ? null : px
+          // 就活ボード：CSS の角の形を読む（どちらのエンジンでも computed は superellipse(2)）。ピルは指数4にすると端が平たくなるので円のまま
+          squircle = corner !== null && /superellipse\(2\)|squircle/.test(style.getPropertyValue('corner-top-left-shape'))
           // A host whose corners differ (`rounded-t-2xl`) keeps each its own.
           const four                                   = [px, pxOf(style.borderTopRightRadius), pxOf(style.borderBottomRightRadius), pxOf(style.borderBottomLeftRadius)]
           corners = corner !== null && four.some((r) => Math.abs(r - px) > 0.01) ? four : null
@@ -602,6 +602,7 @@ export function glassLayer(host, props = {}) {
           hy: hy * py + rise / 2,
           radius,
           corners: each,
+          squircle,
           bodyX: (-pull / 2) * k * px + (sideways * aside) / 2,
           droplets,
           droplet:
@@ -765,8 +766,7 @@ export function glassLayer(host, props = {}) {
                       region: reach,
                       // (What is pinned to the viewport is pictured where the glass itself is, not in the room around it.)
                       pinnedIn: region,
-                      // 就活ボード：溶け合う相手でも、z-index がはっきり下なら後ろとして写す（タブバーの下のタイルが透けて見えるように）
-                      skip: (el) => el === host || el.hasAttribute('data-glass-skip') || (!!view.near?.includes(el) && !(zOf(host) > zOf(el))) || (!!except && el.matches(except)),
+                      skip: (el) => el === host || el.hasAttribute('data-glass-skip') || !!view.near?.includes(el) || (!!except && el.matches(except)),
                       onStale: () => {
                         page.stale = true
                         view.dirty = true

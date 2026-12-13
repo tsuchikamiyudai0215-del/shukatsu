@@ -1,8 +1,8 @@
 // 就活ボードへの移植：Liquid Glass UI（https://github.com/bilalgursen/liquid-glass）の engine.ts から型を外しただけのもの。
 // 中身は変えていない（import の行き先に .js を付けたのと、行末の空白を落としたのを除く）。3か所だけ足した（「就活ボード：」の印）：
 // data-glass-alone の付いたボタンは、近くのガラスと溶け合わせない（cohere）。詳細の下に貼り付くボタンが、後ろを流れるボタンと溶けて形が崩れるため。
-// data-glass-apart が同じ値のボタンどうしも溶け合わせない。一覧のタイルどうしはくっつけず、浮いているタブバーとだけ溶け合わせるため。
-// z-index がはっきり上のガラスは、溶け合っても自分の形の中を自分の色と縁で描く。タブバーが下をくぐるタイルに地と縁を取られないため。
+// 別の板（シート・パネル）に乗ったガラスどうしは溶け合わせない（cohere の surfaceOf）。詳細シートのボタンが、シートの後ろに隠れた一覧のカードと溶けて、端の尖った六角形になったため。
+// レンズが squircle を渡したら、本体の角を CSS の corner-shape: squircle と同じ形で描く（uSquircle・sqRect）。円弧のままだと、角だけ CSS の輪郭とずれて途切れた光の弧が出たため。
 // MIT License — Copyright (c) 2026 Bilal Abdullah Gürşen。全文は js/glass/LICENSE にある。
 
 // Liquid Glass engine — one shared WebGL2 context that draws every glass surface on the
@@ -947,6 +947,8 @@ uniform float uUnit, uDevicePx, uRadius, uBevel, uBodyX, uBand, uFieldRadius;
 // right, bottom left. uCorners is their radius, uFieldCorners the radius the bend follows at each
 // (as uRadius and uFieldRadius, which all four equal on every other glass).
 uniform vec4 uCorners, uFieldCorners;
+// 就活ボード：1 なら本体の角を CSS の corner-shape: squircle（|x|^4+|y|^4）にそろえる
+uniform float uSquircle;
 uniform vec3 uDrop;
 // More droplets (GlassLens.droplets), four at most: centre, radius, bridge softness.
 uniform vec4 uDrops[4];
@@ -1052,10 +1054,18 @@ float roundRect(vec2 p, vec2 b, float r) {
   vec2 q = abs(p) - b + r;
   return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
 }
+// 就活ボード：角が CSS の squircle のガラスは、本体の角も同じ形（指数4の超楕円）で測る。円弧のままだと、描けたあとの角が
+// CSS の輪郭より内側に入り、切り取りと重なって角だけ途切れた光の弧が出た
+float sqRect(vec2 p, vec2 b, float r) {
+  if (uSquircle < 0.5 || r <= 0.0) return roundRect(p, b, r);
+  vec2 q = abs(p) - b + r;
+  vec2 m = max(q, 0.0) / r;
+  return r * pow(pow(m.x, 4.0) + pow(m.y, 4.0), 0.25) + min(max(q.x, q.y), 0.0) - r;
+}
 // The body: a rounded box with a radius of its own in each corner. (The four distances agree
 // where the quadrants meet: away from a corner, a rounded box does not depend on its radius.)
 float bodyRect(vec2 p, vec4 r) {
-  return roundRect(p, uHalf, p.x < 0.0 ? (p.y < 0.0 ? r.x : r.w) : (p.y < 0.0 ? r.y : r.z));
+  return sqRect(p, uHalf, p.x < 0.0 ? (p.y < 0.0 ? r.x : r.w) : (p.y < 0.0 ? r.y : r.z));
 }
 float melt(float a, float b, float k) {
   float h = clamp(0.5 + 0.5 * (a - b) / k, 0.0, 1.0);
@@ -1237,8 +1247,6 @@ void main() {
       nearest = min(nearest, d);
       // How far this point has gone over to the neighbour: 0 to 1 across the bridge's softness.
       float t = clamp(0.5 + (mine - d) / max(uNearShape[i].z, 1e-3), 0.0, 1.0);
-      // 就活ボード：相手がはっきり下の層（uNearPair.x < 0）なら、自分の形の中は自分の色と縁のまま
-      if (uNearPair[i].x < -0.5) t *= smoothstep(-2.0 * uCssPx, 0.0, mine);
       nearT[i] = t;
       float r = t / max(1.0 - t, 1e-4);
       nearTotal += r;
@@ -1365,8 +1373,6 @@ void main() {
       if (float(i) >= uNearCount) break;
       float s = mine - nearD[i];
       if (uNearPair[i].x > 0.5) cover *= step(s, fade + 2.0 * uDevicePx);
-      // 就活ボード：相手がはっきり下の層なら、自分の形の中は全部自分で描く（重なっても地と縁が抜けない）
-      else if (uNearPair[i].x < -0.5) cover *= max(smoothstep(fade, -fade, s), 1.0 - smoothstep(-aa, aa, mine));
       else cover *= smoothstep(fade, -fade, s);
     }
     if (cover <= 0.0 && !pre) {
@@ -2473,14 +2479,16 @@ function createEngine()                     {
     else out.push(0, 0, 1, 0)
     // Glass later on the page is painted over glass before it, unless a z-index of theirs says otherwise.
     const [under, over] = [stackOf(a.host), stackOf(b.host)]
-    // 就活ボード：z-index がはっきり下の相手は -1（自分の形の中は自分で描く。シェーダーの uNearPair.x < 0）
-    out.push(under !== over ? (over > under ? 1 : -1) : a.host.compareDocumentPosition(b.host) & Node.DOCUMENT_POSITION_FOLLOWING ? 1 : 0, join)
+    out.push((under !== over ? over > under : a.host.compareDocumentPosition(b.host) & Node.DOCUMENT_POSITION_FOLLOWING) ? 1 : 0, join)
   }
   /**
    * Measures every button on screen and works out each one's neighbours. `lensOf` holds the lenses
    * already read this frame; any other is read now. Returns the views whose neighbours (as their
    * shaders take them) changed, and those whose `near` changed, which must paint what lies behind again.
    */
+  // 就活ボード：ガラスが乗っている板（いちばん近い祖先のガラス。無ければページの地で null）。
+  // ペアごとに closest を呼ぶとボタンの数の2乗になるので、pool に入れるときに1回だけ読む
+  const surfaceOf = (host         ) => host.parentElement?.closest('[data-glass-host]') ?? null
   const cohere = (lensOf                                  ) => {
     const pool         = []
     const showing = new Set           ()
@@ -2490,7 +2498,10 @@ function createEngine()                     {
       let m = lensOf.get(v)
       if (m === undefined) lensOf.set(v, (m = v.lens(false)))
       const at = measure(v, m)
-      if (at) pool.push(at)
+      if (at) {
+        at.surface = surfaceOf(at.host)
+        pool.push(at)
+      }
     }
     shownButtons = showing
     const changed = new Set           ()
@@ -2500,7 +2511,9 @@ function createEngine()                     {
       const found                                                      = []
       for (const b of pool) {
         if (b === a || a.host.contains(b.host) || b.host.contains(a.host)) continue
-        if (a.host.dataset.glassApart && a.host.dataset.glassApart === b.host.dataset.glassApart) continue
+        // 就活ボード：別の板（シート・パネル）に乗ったガラスどうしは溶け合わせない。画面の上で重なって見えても、
+        // 奥と手前で離れているため。溶けると、詳細シートのボタンがシートの後ろのタイルと混ざって、端の尖った六角形になる
+        if (a.surface !== b.surface) continue
         const soft = cohesionSoftness(Math.min(a.rest, b.rest))
         if (soft <= 0) continue
         const gap = Math.max(Math.abs(b.x - a.x) - a.hx - b.hx, Math.abs(b.y - a.y) - a.hy - b.hy)
@@ -2869,6 +2882,8 @@ function createEngine()                     {
     // Each corner's own radius, where the lens gives one; the body's radius in all four otherwise.
     const [tl, tr, br, bl] = m.corners ? m.corners.map((corner) => Math.max(0, Math.min(corner, m.hx - 0.5, m.hy - 0.5) / unit)) : [radius, radius, radius, radius]
     set('uCorners', tl, tr, br, bl)
+    // 就活ボード：角の形（glass-layer.js が CSS の corner-shape から読む。ピルとつまみは円のまま）
+    set('uSquircle', m.squircle ? 1 : 0)
     set('uFieldCorners', field(tl), field(tr), field(br), field(bl))
     set('uBodyX', m.bodyX / unit)
     set('uDrop', (m.droplet?.x ?? 0) / unit, (m.droplet?.r ?? 0) / unit, (m.droplet?.k ?? 0) / unit)
