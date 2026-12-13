@@ -126,9 +126,11 @@ test('ガラス：表どおりに付き、部品が消えたら外れる', async
   /* 下のタブバーは下をくぐるカードと溶け合わない（溶けると、相手が空けた穴を写して黒い帯が出る） */
   assert.ok(document.getElementById('tabbar').hasAttribute('data-glass-alone'));
   assert.ok(log.layer.find((l) => l.host.id === 'tabbar').props.optics.borderAlpha > 0);
-  /* タブバーはふだん薄く透けて、後ろが軽くにじむ（濃いと真ん中が黒い帯に見える） */
+  /* タブバーはふだん色を重ねず、後ろが軽くにじむだけ（暗い色を重ねると、明るい縁に挟まれた真ん中が黒い帯に見える） */
   const barProps = log.layer.find((l) => l.host.id === 'tabbar').props;
-  assert.ok(barProps.tint >= 0.25 && barProps.tint <= 0.4 && barProps.blur >= 2 && barProps.blur <= 6);
+  assert.ok(barProps.tint === 0 && barProps.blur >= 2 && barProps.blur <= 6);
+  /* 区分の切り替えは、ふだんは黒 0.6 の溝のまま */
+  assert.equal(seg.props.tint, 0.6);
   /* お知らせと札も alone */
   assert.ok(document.getElementById('toast').hasAttribute('data-glass-alone'));
   assert.ok(document.getElementById('stale').hasAttribute('data-glass-alone'));
@@ -193,7 +195,7 @@ test('ガラス：表どおりに付き、部品が消えたら外れる', async
   assert.equal(chip.hasAttribute('data-glass-lens'), false);
 });
 
-test('タブバー：押して濃くしたあと、外で離しても・離した知らせが来なくても元の薄さに戻る', async (t) => {
+test('タブバーと区分の切り替え：押すと同じ濃さにして、外で離しても・離した知らせが来なくても元の薄さに戻る', async (t) => {
   const w = page();
   const G = await mod('js/ui/glass.js');
   G.stopGlass();
@@ -202,25 +204,29 @@ test('タブバー：押して濃くしたあと、外で離しても・離し�
   global.requestAnimationFrame = (f) => setTimeout(() => f(performance.now() + 1e6), 0);
   global.cancelAnimationFrame = (id) => clearTimeout(id);
   const { log, mods } = fakes();
+  document.getElementById('app').insertAdjacentHTML('beforeend', '<div class="seg" id="seg"><span class="pill"></span><button class="on">A</button><button>B</button></div>');
   G.startGlassWith(mods);
-  const bar = document.getElementById('tabbar');
-  const tints = () => log.sets.filter((s) => s.host === bar && 'tint' in s.p).map((s) => s.p.tint);
-  const last = () => tints().slice(-1)[0];
-  const rest = log.layer.find((l) => l.host === bar).props.tint;
   try {
-    /* 押したタブバーの外（body）で離す */
-    bar.dispatchEvent(new w.Event('pointerdown'));
-    assert.ok(last() > 0.9);
-    document.body.dispatchEvent(new w.Event('pointerup', { bubbles: true }));
-    for (let i = 0; i < 20; i++) t.mock.timers.tick(100);
-    assert.equal(last(), rest);
-    /* 離した知らせがどこからも来ない */
-    bar.dispatchEvent(new w.Event('pointerdown'));
-    assert.ok(last() > 0.9);
-    t.mock.timers.tick(2000);
-    assert.ok(last() > 0.9);
-    for (let i = 0; i < 30; i++) t.mock.timers.tick(100);
-    assert.equal(last(), rest);
+    /* 上と下で押した光の鮮やかさをそろえるため、押している間の濃さは同じ */
+    for (const id of ['tabbar', 'seg']) {
+      const bar = document.getElementById(id);
+      const tints = () => log.sets.filter((s) => s.host === bar && 'tint' in s.p).map((s) => s.p.tint);
+      const last = () => tints().slice(-1)[0];
+      const rest = log.layer.find((l) => l.host === bar).props.tint;
+      /* 押した部品の外（body）で離す */
+      bar.dispatchEvent(new w.Event('pointerdown'));
+      assert.ok(last() > 0.9);
+      document.body.dispatchEvent(new w.Event('pointerup', { bubbles: true }));
+      for (let i = 0; i < 20; i++) t.mock.timers.tick(100);
+      assert.equal(last(), rest);
+      /* 離した知らせがどこからも来ない */
+      bar.dispatchEvent(new w.Event('pointerdown'));
+      assert.ok(last() > 0.9);
+      t.mock.timers.tick(2000);
+      assert.ok(last() > 0.9);
+      for (let i = 0; i < 30; i++) t.mock.timers.tick(100);
+      assert.equal(last(), rest, id);
+    }
   } finally {
     G.stopGlass();
     t.mock.timers.reset();
@@ -392,4 +398,96 @@ test('アイコン：v2 だけの置き場（icons/）を指し、ファイル�
     assert.ok(fs.existsSync(path.join(root, h)), '無いファイル: ' + h);
   }
   assert.ok(manifest.icons.some((i) => i.purpose === 'maskable'));
+});
+
+test('残りの部品：確認の板・開いた一覧・つまみ・進むボタンにガラスを付け、進むボタンは押すとしずくを溶かす', async () => {
+  const w = page();
+  const G = await mod('js/ui/glass.js');
+  G.stopGlass();
+  const { log, mods } = fakes();
+  document.body.insertAdjacentHTML('beforeend',
+    '<div class="dlgwrap"><div class="dlgveil"></div><div class="dlg" id="dl"><div class="slide red"><button class="slide-knob" id="kn"></button></div>' +
+    '<div class="dlg-btns"><button class="big dlg-no" id="no">いいえ</button></div></div></div>' +
+    '<div class="gmenu selmenu" id="mn"><button class="gopt">A</button></div><div class="gneck" id="nk"></div>' +
+    '<button class="big actbtn blue strong" id="ab"><span class="ab-l">進む</span><span class="ab-drop" data-glass-drop></span></button>' +
+    '<button class="big blue" id="pl">ふつう</button>');
+  G.startGlassWith(mods);
+  const at = (id) => log.layer.find((l) => l.host.id === id);
+  /* 4段目・5段目の板と、つまみはほかのガラスと溶け合わない */
+  for (const id of ['dl', 'mn', 'kn', 'ab', 'pl']) {
+    assert.ok(at(id), id);
+    assert.ok(document.getElementById(id).hasAttribute('data-glass-alone'), id);
+  }
+  /* 首（gneck）と暗幕はガラスにしない（CSS のしずくで足りる） */
+  assert.equal(at('nk'), undefined);
+  /* 開いた一覧は Card と同じくふくらまない */
+  assert.equal(at('mn').props.swell, false);
+  /* 進むボタンだけ、矢印のしずくを離しておく */
+  assert.equal(at('ab').props.droplet, 'apart');
+  assert.equal(at('pl').props.droplet, undefined);
+  document.getElementById('ab').dispatchEvent(new w.Event('pointerdown'));
+  assert.deepEqual(log.sets.filter((s) => s.host.id === 'ab').map((s) => s.p.droplet), ['merged']);
+  document.getElementById('ab').dispatchEvent(new w.Event('pointerleave'));
+  assert.deepEqual(log.sets.filter((s) => s.host.id === 'ab').map((s) => s.p.droplet), ['merged', 'apart']);
+  G.stopGlass();
+});
+
+test('残りの部品の重なり：一覧とリールは4段目、確認は5段目。透明度を下げる設定では不透明にする', () => {
+  const css = fs.readFileSync(path.join(__dirname, '../css/app.css'), 'utf8');
+  assert.match(css, /\.gmenu\{[^}]*z-index:var\(--z-menu\)/);
+  assert.match(css, /\.gneck\{[^}]*z-index:var\(--z-menu\)/);
+  assert.match(css, /\.dlgwrap\{[^}]*z-index:var\(--z-dialog\)/);
+  /* 不透明にする規則は、部品の規則より後ろに置く（同じ強さなので、前に置くと負ける） */
+  const blocks = [...css.matchAll(/@media \(prefers-reduced-transparency:reduce\)\{([\s\S]*?)\n\}/g)];
+  for (const sel of ['.gmenu{', '.dlg{', '.dlgveil{', '.gneck{']) {
+    const at = blocks.find((m) => m[1].includes(sel));
+    assert.ok(at, sel);
+    assert.ok(at.index > css.lastIndexOf('\n' + sel), sel + ' の不透明の規則が部品の規則より前にある');
+  }
+  /* squircle は同じ半径だと丸より尖って見えるので、角の形が効くときだけ大きくする。部品の規則より後ろに置く */
+  const sq = css.lastIndexOf('@supports (corner-shape: squircle){');
+  assert.ok(sq > css.lastIndexOf('\n.ig{') && sq > css.lastIndexOf('\n.gmenu{'), 'squircle の大きさ合わせが部品の規則より前にある');
+  assert.match(css.slice(sq), /\.ig,details\.acc > summary\{border-radius:var\(--r-in-sheet-sq\)\}/);
+  assert.match(css.slice(sq), /\.reelmenu\{border-radius:var\(--r-float-sq\)\}/);
+  /* 動きを減らす設定では、ふくらむ・しずくの動きも止まる（全体の animation・transition を止める規則がある） */
+  assert.match(css, /@media \(prefers-reduced-motion:reduce\)\{\s*\*,\*::before,\*::after\{animation-duration:\.01ms !important/);
+});
+
+test('開いた一覧の板：角の丸みは動かさず、縦横同じ倍率で広げる。閉じる動きは別の名前にし、スクロールは中の箱でする', () => {
+  const css = fs.readFileSync(path.join(__dirname, '../css/app.css'), 'utf8');
+  const frames = (name) => {
+    const m = new RegExp('@keyframes ' + name + '\\{([\\s\\S]*?)\\}\\}').exec(css);
+    assert.ok(m, name + ' が無い');
+    return m[1];
+  };
+  for (const name of ['menuIn', 'menuOut']) {
+    const k = frames(name);
+    /* 角を動かすと、ガラスが途中で楕円になり、終わりで角丸の四角へ急に替わる */
+    assert.equal(/radius/.test(k), false, name + ' が角の丸みを動かしている');
+    /* scale(x,y) の縦横別の倍率は角を潰すので使わない */
+    assert.equal(/scale\([^)]*,/.test(k), false, name + ' が縦横別の倍率を使っている');
+  }
+  /* 同じ名前の reverse に替えるだけだと、ブラウザは動きを流し直さず、終わった形へ飛ぶ */
+  assert.match(css, /\.gmenu\.closing\{animation:menuOut /);
+  assert.match(css, /\.gneck\.closing\{animation:neckBack /);
+  assert.equal(/animation:[^;}]*\breverse\b/.test(css.replace(/\/\*[\s\S]*?\*\//g, '')), false);
+  /* 板そのものはスクロールさせない。スクロールバーの溝にはガラスが描かれず、角に直角の四角が出る。スクロールは中の箱でする */
+  assert.match(css, /\.gmenu\{[^}]*overflow:clip/);
+  assert.equal(/\.gmenu\{[^}]*overflow-y:auto/.test(css), false);
+  assert.match(css, /\.gmenu-in\{[^}]*overflow-y:auto/);
+});
+
+test('スクロールバー：縦は細い丸いつまみ、横はどこでも出さない', () => {
+  const css = fs.readFileSync(path.join(__dirname, '../css/app.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  /* Edge・Chrome は scrollbar-width があると ::-webkit-scrollbar を無視して太くなるので、標準の指定は Firefox 向けの囲みの中だけ */
+  const ff = css.indexOf('@supports not selector(::-webkit-scrollbar){');
+  assert.ok(ff > 0);
+  const ffEnd = css.indexOf('}\n}', ff);
+  for (const m of css.matchAll(/scrollbar-width:thin/g)) assert.ok(m.index > ff && m.index < ffEnd, 'scrollbar-width:thin が囲みの外にある');
+  assert.match(css, /#addCard::-webkit-scrollbar\{width:6px;height:0\}/);
+  assert.match(css, /#addCard::-webkit-scrollbar-thumb\{background:rgba\(255,255,255,\.2\);border-radius:999px\}/);
+  /* 横に送る所は、バーを出さない */
+  for (const m of css.matchAll(/([^{}]+)\{[^}]*overflow-x:(auto|scroll)[^}]*\}/g)) {
+    assert.match(m[0], /scrollbar-width:none/, m[1].trim() + ' に横のバーが出る');
+  }
 });

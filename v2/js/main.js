@@ -17,6 +17,11 @@ import { attachPressGlow } from './ui/glow.js';
 import { renderList, tickHero, applyFilter, syncCollapsibleLane, resetListCache } from './views/list.js';
 import { renderPassport, resetPassportCache } from './views/passport.js';
 import { isEditing } from './views/fields.js';
+import { ask, closeDialog } from './ui/dialog.js';
+import { closeMenu } from './ui/popover.js';
+import { installSelect } from './ui/select.js';
+import { installReel } from './ui/reel.js';
+import { installFieldFx } from './ui/fieldfx.js';
 
 /* 詳細・追加・検索・接続設定は、最初の一覧を描く瞬間には使わない。
    一覧を画面に出した直後に裏で読み込んでおき、起動時の通信とスクリプト解釈を軽くする */
@@ -607,12 +612,20 @@ const actions = {
     renderAll(true);
   },
   reload: () => window.location.reload(),
-  'reset-cfg': () => {
-    if (!window.confirm('接続設定を消して、やり直しますか。')) return;
+  'reset-cfg': async () => {
+    if (!(await ask({ title: '接続設定をやり直しますか？', message: 'この端末に保存した URL と鍵を消して、設定の画面に戻ります。', ok: 'やり直す', tone: 'red' }))) return;
     const reset = (m) => { clearConfig(); store.clearData(); ui.openId = null; dropStashes(); resetShellRefs(); m.renderSetup(); };
     return setupMod ? reset(setupMod) : loadSetup().then(reset);
   }
 };
+
+/* 進むボタン（Action Button）は、矢印のしずくが本体に溶け込むのを見せてから進める。
+   進むとすぐ詳細が描き直されてボタンが消えるので、待たないと溶ける所が見えない */
+const MELT_MS = 240;
+function melts(el) {
+  if (!el.classList.contains('actbtn') || typeof el.animate !== 'function') return false;
+  return !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+}
 
 function onClick(e) {
   const el = e.target.closest ? e.target.closest('[data-act]') : null;
@@ -621,6 +634,21 @@ function onClick(e) {
   if (!Object.prototype.hasOwnProperty.call(actions, name)) return;
   if (name !== 'open') e.stopPropagation();
   e.preventDefault();
+  if (melts(el)) {
+    /* 続けて押しても1回だけ進む */
+    if (el.classList.contains('merging')) return;
+    el.classList.add('merging');
+    setTimeout(() => {
+      if (!el.isConnected) return;
+      try {
+        const r = actions[name](el, e);
+        if (r && r.catch) r.catch((err) => { busy(false); toast(err.message || 'うまくいきませんでした。'); });
+      } catch (err) {
+        toast(err.message || 'うまくいきませんでした。');
+      }
+    }, MELT_MS);
+    return;
+  }
   try {
     const r = actions[name](el, e);
     if (r && r.catch) r.catch((err) => { busy(false); toast(err.message || 'うまくいきませんでした。'); });
@@ -860,6 +888,9 @@ export function start() {
   cleanups.push(initSheet(closedSheet));
   /* 一覧の行は平らな材質なので、押した所から光を広げて、押せたことを見せる */
   cleanups.push(attachPressGlow(document.getElementById('app')));
+  /* 選ぶ欄・日時のリール・入力欄のしずく・開け閉めの動き（Phase 2 の部品） */
+  cleanups.push(installSelect(), installReel(), installFieldFx());
+  cleanups.push(() => { closeMenu('gone'); closeDialog(); });
 
   listen(document, 'click', onClick);
   listen(document, 'input', onInput);

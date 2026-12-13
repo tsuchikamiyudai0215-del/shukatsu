@@ -13,7 +13,9 @@ import { logo, keepLogos, manualValue, setManualUrl, refetch, fromFile, forgetLo
 import { toast, toastUndo, busy, copyText } from '../ui/notice.js';
 import { showSheet, closeSheet, isSheetOpen } from '../ui/sheet.js';
 import { bindReorder } from '../ui/reorder.js';
-import { dtField, dtValue, snapFields, restoreFields, pickMinute } from './fields.js';
+import { dtField, dtValue, snapFields, restoreFields } from './fields.js';
+import { ask } from '../ui/dialog.js';
+import { selectBox } from '../ui/select.js';
 import { section, rowBtn } from './ig.js';
 import { rem, since, fdate, ftime, evActive, evOngoing, evWhen, evDays, spanText, byStart, gcalUrl } from '../format.js';
 
@@ -130,6 +132,9 @@ function railHtml(c) {
   })}</div><div class="railtxt">${rt.map((s) => html`<span style="${s === cur ? 'color:var(--text)' : ''}">${s}</span>`)}</div>`;
 }
 
+/* 進むボタンの矢印（しずく） */
+const ARROW = html`<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h13M13 6.5l5.5 5.5-5.5 5.5"/></svg>`;
+
 const btn = (style, act, text, extra) => html`<button class="big" style="${style}" data-act="${act}"${extra || ''}>${text}</button>`;
 
 
@@ -180,7 +185,7 @@ function dayLinkNote(c, ev) {
 
 function dayFields(ev) {
   const lab = ev.allDay ? ['開始日', '終了日（任意）'] : ['開始日時', '終了日時（任意）'];
-  return html`<div class="ig-body"><div class="ilab">${lab[0]}</div>${dtField('dayAt', ev.startAt, '10:00', ev.allDay)}<div class="ilab" style="margin-top:14px">${lab[1]}</div>${dtField('dayEnd', ev.endAt, '17:00', ev.allDay)}</div><div class="ig-row ibtns"><button data-act="set-day" data-v="${ev.id}">実施日を保存</button></div>`;
+  return html`<div class="ig-body"><div class="ilab">${lab[0]}</div>${dtField('dayAt', ev.startAt, '10:00', ev.allDay, { quick: 'event' })}<div class="ilab" style="margin-top:14px">${lab[1]}</div>${dtField('dayEnd', ev.endAt, '17:00', ev.allDay, { quick: 'end:dayAt', optional: true })}</div><div class="ig-row ibtns"><button data-act="set-day" data-v="${ev.id}">実施日を保存</button></div>`;
 }
 
 function infoTopHtml(c, now, nowDate, st, evs) {
@@ -190,7 +195,7 @@ function infoTopHtml(c, now, nowDate, st, evs) {
     const r = c.dueAt ? rem(c.dueAt, now) : null;
     parts.push(section('due', 'var(--blue)', '締切まで', html`<div class="ig-body">${r
       ? html`<div class="cd" style="margin-top:0;color:${r.ms < 172800000 ? 'var(--hot)' : 'var(--text)'}"><b style="font-size:50px">${r.d}</b><s>d</s><b style="font-size:50px">${('0' + r.h).slice(-2)}</b><s>h</s><b style="font-size:50px">${('0' + r.m).slice(-2)}</b><s>m</s></div><div class="sub">${fdate(c.dueAt)}${c.dueHasTime ? ' ' + ftime(c.dueAt) : ' 時刻未設定'}</div>`
-      : html`<div style="font-size:15px;color:var(--muted)">締切が未設定です。</div>`}${dueLinkNote(c, evs)}</div><div class="ig-body">${dtField('coDue', c.dueAt, '23:59')}</div><div class="ig-row ibtns"><button data-act="set-due">締切を保存</button>${c.dueAt && html`<button data-act="clear-due">未定にする</button>`}</div>`));
+      : html`<div style="font-size:15px;color:var(--muted)">締切が未設定です。</div>`}${dueLinkNote(c, evs)}</div><div class="ig-body">${dtField('coDue', c.dueAt, '23:59', false, { quick: 'due' })}</div><div class="ig-row ibtns"><button data-act="set-due">締切を保存</button>${c.dueAt && html`<button data-act="clear-due">未定にする</button>`}</div>`));
   }
   if (st === 'waiting') {
     const d = since(Domain.waitingSince(c), now);
@@ -223,7 +228,8 @@ function infoTopHtml(c, now, nowDate, st, evs) {
   /* 「次とまとめて結果が出る」段階は、結果待ちを通らずに次の段階へ進む */
   if (st === 'todo') {
     const [act, text] = Domain.isLinked(c, c.stage) ? ['advance', '提出して' + Domain.nextStage(c) + 'へ'] : ['done', '完了にして結果待ちへ'];
-    parts.push(html`<div class="primary"><button class="big" style="background:var(--blue);color:#fff;margin:0" data-act="${act}">${text}</button></div>`);
+    /* 押すと矢印のしずくが本体に溶け込んでから進む（main.js の onClick が少し待つ）。1画面に1つだけ */
+    parts.push(html`<div class="primary"><button class="big actbtn" style="background:var(--blue);color:#fff;margin:0" data-act="${act}"><span class="ab-l">${text}</span><span class="ab-drop" data-glass-drop aria-hidden="true">${ARROW}</span></button></div>`);
   }
 
   /* たまにしか使わない操作は、文字だけの行にまとめる。段階を1つ戻すのは、押した直後の「取り消す」か、選考ルートのタブで */
@@ -251,7 +257,7 @@ const IND_OWN = '__own';
 function industryField(c, names, row) {
   const cur = c.industry || '';
   const custom = !!cur && !names.includes(cur);
-  return html`<select class="f" id="indSel" data-change="industry-pick" data-nokeep style="margin:0">${industryOptionsHtml(cur)}</select><div id="indOwn" style="display:none;margin-top:8px">${row('indVal', custom ? cur : '', 'set-industry', '保存', '例：NTT系')}</div>`;
+  return html`${selectBox({ id: 'indSel', opts: industryOptionsHtml(cur), label: cur || '未設定', name: '業種', change: 'industry-pick', nokeep: true })}<div id="indOwn" style="display:none;margin-top:8px">${row('indVal', custom ? cur : '', 'set-industry', '保存', '例：NTT系')}</div>`;
 }
 
 /* 登録し直すときだけ触る欄。普段は畳んでおく（開閉は端末に覚える） */
@@ -264,7 +270,7 @@ function settingsHtml(c) {
   const company = isCo && html`${section('tag', 'var(--wait)', '業種', html`<div class="ig-body">${industryField(c, names, row)}</div>`)}${section('pencil', 'var(--blue)', '会社名', html`<div class="ig-body">${row('renName', c.name, 'rename', '変更')}</div>`)}${section('split', '#5E5CE6', '同じマイページで別の選考を追加', html`<div class="ig-body">${row('splitName', '', 'split', '追加', '例：' + Domain.shortName(c.name) + '（業務企画職）')}</div>`)}`;
   const logoSec = section('photo', '#FF375F', 'ロゴ', html`<div class="ig-body">${row('logoUrl', manualValue(c), 'logo-set', '適用', '画像URLを貼って上書き')}</div>${rowBtn('logo-get', '自動で取り直す', 'blue')}<label class="irow blue">画像ファイルから選ぶ<input type="file" accept="image/*" style="display:none" data-change="logo-file"></label>`);
   const del = section('trash', 'var(--hot)', 'この会社を削除', html`${rowBtn('delete-company', '削除する', 'red')}`);
-  return html`<details class="setwrap" id="setwrap"${ui.setOpen ? html` open` : ''}><summary>この会社の設定</summary>${mypage}${company}${logoSec}${del}</details>`;
+  return html`<details class="setwrap acc" id="setwrap"${ui.setOpen ? html` open` : ''}><summary>この会社の設定</summary>${mypage}${company}${logoSec}${del}</details>`;
 }
 
 /* 予定の種別は候補から選び、無ければ「自分で入力…」で名前を付ける（入れた名前は次から候補に出る） */
@@ -279,7 +285,7 @@ function eventsTab(c, now, rawEvs) {
     return html`<div class="ig-row"><span class="evd" style="font-size:${r ? '26px' : '13px'};color:${r ? (r.days <= 2 ? 'var(--hot)' : 'var(--text)') : (live ? 'var(--go)' : 'var(--dim)')}">${r ? (r.days === 0 ? '今日' : r.days) : (live ? '開催中' : '—')}</span><div class="evb"><div class="evk">${ev.kind}${span && html`<span>${span}</span>`}</div><div class="sub">${evWhen(ev)}${ev.place ? ' ' + ev.place : ''}${ev.link === 'due' ? (c.status === 'joined' ? '　実施日とつながっています。' : '　締切とつながっています。') : ''}</div></div><button class="evx" data-act="delete-event" data-v="${ev.id}" aria-label="予定を削除">×</button></div>`;
   }) : html`<div class="ig-body inote">予定はまだありません。</div>`;
   /* 追加の欄。終日・連日は手本（iPhone の設定）と同じ切り替えスイッチにする */
-  const add = html`<div class="ig-body"><select class="f" id="evKind" data-change="evkind-pick" style="margin:0">${eventKindOptionsHtml()}</select><div id="evKindOwnWrap" style="display:none"><input class="f" id="evKindOwn" placeholder="例：リクルーター面談"></div></div><label class="ig-row ichk"><span>終日（時刻を使わない）</span><input type="checkbox" class="sw" id="evAll" data-change="allday"></label><div class="ig-body"><div class="ilab" id="evAtLab">開始日時</div>${dtField('evAt', '', '10:00')}<div class="ilab" id="evEndLab" style="margin-top:14px">終了日時（任意）</div>${dtField('evEnd', '', '17:00')}</div><label class="ig-row ichk" id="evDailyWrap"><span>毎日この時間帯（連日）</span><input type="checkbox" class="sw" id="evDaily"></label><div class="ig-body"><input class="f" id="evPlace" placeholder="場所・オンラインURL" style="margin:0"></div>${rowBtn('add-event', '予定を追加する', 'blue strong')}`;
+  const add = html`<div class="ig-body">${selectBox({ id: 'evKind', opts: eventKindOptionsHtml(), label: eventKindPalette()[0] || '', name: '種別', change: 'evkind-pick' })}<div id="evKindOwnWrap" style="display:none"><input class="f" id="evKindOwn" placeholder="例：リクルーター面談"></div></div><label class="ig-row ichk"><span>終日（時刻を使わない）</span><input type="checkbox" class="sw" id="evAll" data-change="allday"></label><div class="ig-body"><div class="ilab" id="evAtLab">開始日時</div>${dtField('evAt', '', '10:00', false, { quick: 'event' })}<div class="ilab" id="evEndLab" style="margin-top:14px">終了日時（任意）</div>${dtField('evEnd', '', '17:00', false, { quick: 'end:evAt', optional: true })}</div><label class="ig-row ichk" id="evDailyWrap"><span>毎日この時間帯（連日）</span><input type="checkbox" class="sw" id="evDaily"></label><div class="ig-body"><input class="f" id="evPlace" placeholder="場所・オンラインURL" style="margin:0"></div>${rowBtn('add-event', '予定を追加する', 'blue strong')}`;
   return html`${section('day', 'var(--go)', '予定', list)}${section('plus', 'var(--blue)', '予定を追加', add)}`;
 }
 
@@ -303,7 +309,7 @@ function routeTab(c) {
       : html`<div class="rgate">${body}</div>`;
     return html`${box}${gi < all.length - 1 && joint(start - 1)}`;
   });
-  const add = html`<div class="ig-body"><div class="ilab">よくある段階から選ぶ</div><div style="display:flex;gap:8px"><select class="f" style="flex:1 1 0;min-width:0;margin:0" id="addStage">${stageOptionsHtml()}</select><button class="gh" style="padding:0 18px;color:var(--text)" data-act="route-add">追加</button></div><div class="ilab" style="margin-top:14px">自分で名前を付けて追加</div><div style="display:flex;gap:8px"><input class="f" style="flex:1 1 0;min-width:0;margin:0" id="newStage" placeholder="例：リクルーター面談" data-enter="route-custom"><button class="gh" style="padding:0 18px;color:var(--text)" data-act="route-custom">追加</button></div></div>`;
+  const add = html`<div class="ig-body"><div class="ilab">よくある段階から選ぶ</div><div style="display:flex;gap:8px">${selectBox({ id: 'addStage', opts: stageOptionsHtml(), label: stagePalette()[0] || '', name: '段階', style: 'flex:1 1 0;min-width:0' })}<button class="gh" style="padding:0 18px;color:var(--text)" data-act="route-add">追加</button></div><div class="ilab" style="margin-top:14px">自分で名前を付けて追加</div><div style="display:flex;gap:8px"><input class="f" style="flex:1 1 0;min-width:0;margin:0" id="newStage" placeholder="例：リクルーター面談" data-enter="route-custom"><button class="gh" style="padding:0 18px;color:var(--text)" data-act="route-custom">追加</button></div></div>`;
   return html`${section('flag', 'var(--go)', '進み具合', html`<div class="ig-body">${railHtml(c)}</div>`)}${section('list', 'var(--blue)', '選考ルート', html`<div class="ig-body"><div class="rlist">${gates}</div></div>`)}${historyHtml(c)}${section('plus', 'var(--n-7)', '段階を追加', add)}`;
 }
 
@@ -581,7 +587,7 @@ async function addEvent() {
   /* 今の段階の締切がもう別の日時で入っているときは、勝手に上書きせず聞く */
   if (plan.conflict) {
     const c = current();
-    fields.replaceDue = window.confirm('今の締切（' + fdate(c.dueAt) + (c.dueHasTime ? ' ' + ftime(c.dueAt) : '') + '）も、この予定の日時に変えますか？\n「キャンセル」なら、締切はそのままで予定だけを足します。');
+    fields.replaceDue = await ask({ message: '今の締切（' + fdate(c.dueAt) + (c.dueHasTime ? ' ' + ftime(c.dueAt) : '') + '）も、この予定の日時に変えますか？\n「予定だけ足す」なら、締切はそのままで予定だけを足します。', ok: '締切も変える', cancel: '予定だけ足す' });
   }
   const linked = plan.event.link === 'due' || fields.replaceDue;
   const msg = linked ? '予定を追加して、締切にも入れました。' : fields.daily && fields.endAt ? '連日の予定を追加しました。' : '予定を追加しました。';
@@ -649,10 +655,10 @@ export const detailActions = {
   },
   /* 落選と見送りは、取り消せるようになったので確かめない（押してすぐ「取り消す」で戻せる） */
   fail: () => actUndo('fail', '選考終了として記録しました。'),
-  reopen: () => {
+  reopen: async () => {
     /* 戻すと落ちた段階と結果日が消え、記録タブの落選も減る。受け直しは別の行で記録を残すのが決まり */
     if (current().status === 'failed'
-      && !window.confirm('落選の記録が消えます。受け直すなら、設定の『同じマイページで別の選考を追加』を使うと記録が残ります。')) return;
+      && !(await ask({ title: '対応中に戻しますか？', message: '落選の記録が消えます。受け直すなら、設定の『同じマイページで別の選考を追加』を使うと記録が残ります。', ok: '戻す', tone: 'red' }))) return;
     actUndo('reopen', '対応中に戻しました。');
   },
   join: () => actUndo('join', '参加決定にしました。'),
@@ -662,10 +668,10 @@ export const detailActions = {
     if (!v) { toast('日付を入れてください。'); return; }
     act('setDue', { dueAt: v, hasTime: true }, '締切を保存しました。');
   },
-  'clear-due': () => {
+  'clear-due': async () => {
     const c = current();
     const ev = c && Domain.linkedEvent(c, store.eventsOf(c.id));
-    if (ev && !window.confirm('つながっている予定（' + ev.kind + '）も削除します。よろしいですか？')) return;
+    if (ev && !(await ask({ title: '締切を未定にしますか？', message: 'つながっている予定（' + ev.kind + '）も削除します。', ok: '未定にする', tone: 'red' }))) return;
     act('setDue', { dueAt: '' }, ev ? '締切を未定にして、予定も削除しました。' : '締切を未定にしました。');
   },
   'set-info': () => act('setInfo', { url: val('coUrl'), loginId: val('coId') }, 'マイページを保存しました。'),
@@ -676,13 +682,13 @@ export const detailActions = {
     if (input) input.blur();
     act('setIndustry', { industry: v }, v ? '業種を「' + v + '」にしました。' : '業種を空にしました。');
   },
-  rename: () => {
+  rename: async () => {
     const c = current();
     const v = val('renName');
     if (!v) { toast('新しい会社名を入れてください。'); return; }
     if (v === c.name) { toast('今と同じ名前です。'); return; }
     if (Domain.duplicateOf(store.companies(), v, c.term, c.id)) { toast('その名前はすでに登録されています。'); return; }
-    if (!window.confirm(c.name + ' を「' + v + '」に変えます。')) return;
+    if (!(await ask({ title: '会社名を変えますか？', message: c.name + ' を「' + v + '」に変えます。', ok: '変える' }))) return;
     act('rename', { name: v }, '会社名を変えました。');
   },
 
@@ -710,7 +716,7 @@ export const detailActions = {
 
   carry: async () => {
     const c = current();
-    if (!window.confirm(c.name + ' を本選考に引き継ぎます。会社名・マイページ・パスワード・ロゴ・書類フォルダを写した行を作ります。')) return;
+    if (!(await ask({ title: '本選考に引き継ぎますか？', message: c.name + ' の会社名・マイページ・パスワード・ロゴ・書類フォルダを写した行を作ります。', ok: '引き継ぐ' }))) return;
     const r = await runBusy('carryOver', { id: c.id }, '本選考に引き継ぎました。');
     if (!r) return;
     ui.term = '本選考';
@@ -723,7 +729,7 @@ export const detailActions = {
     const v = val('splitName');
     if (!v) { toast('新しい選考の名前を入れてください。'); return; }
     if (Domain.duplicateOf(store.companies(), v, c.term)) { toast('その名前はすでに登録されています。'); return; }
-    if (!window.confirm('「' + v + '」を追加します。' + c.name + ' のマイページURL・ID・パスワード・ロゴ・業種を引き継ぎます。')) return;
+    if (!(await ask({ title: '別の選考を追加しますか？', message: '「' + v + '」を追加します。' + c.name + ' のマイページURL・ID・パスワード・ロゴ・業種を引き継ぎます。', ok: '追加する' }))) return;
     const r = await runBusy('splitCompany', { id: c.id, name: v }, v + ' を追加しました。');
     if (!r) return;
     ui.openId = r.company.id;
@@ -733,8 +739,8 @@ export const detailActions = {
   'delete-company': async () => {
     const c = current();
     const n = store.eventsOf(c.id).length;
-    if (!window.confirm(c.name + '（' + Domain.termOf(c.term) + '）を削除します。\n選考の記録' + (n ? 'と予定' + n + '件' : '') + 'が消え、元には戻せません。')) return;
-    if (!window.confirm('本当に削除しますか。\n' + c.name + ' の行を削除します。')) return;
+    /* 元に戻せないので、ボタン1つで決めさせず、つまみを右端まで引かせる */
+    if (!(await ask({ title: c.name + ' を削除しますか？', message: Domain.termOf(c.term) + 'の選考の記録' + (n ? 'と予定' + n + '件' : '') + 'が消え、元には戻せません。', slide: '引いて削除', tone: 'red' }))) return;
     const r = await runBusy('deleteCompany', { id: c.id }, c.name + ' を削除しました。');
     if (!r) return;
     forgetLogo(c.id);
@@ -763,7 +769,7 @@ export const detailActions = {
     const ev = store.events().find((e) => e.id === el.dataset.v);
     const c = current();
     const linked = ev && ev.link === 'due' && c && c.status === 'todo';
-    if (!window.confirm(linked ? 'この予定を削除します。つながっている締切も未定になります。カレンダーからも消えます。' : 'この予定を削除します。カレンダーからも消えます。')) return;
+    if (!(await ask({ title: 'この予定を削除しますか？', message: linked ? 'つながっている締切も未定になります。カレンダーからも消えます。' : 'カレンダーからも消えます。', ok: '削除', tone: 'red' }))) return;
     const r = await runBusy('deleteEvent', { id: el.dataset.v }, '予定を削除しました。');
     if (r) renderDetail();
   },
@@ -835,12 +841,15 @@ export function moveStage(from, to) {
 }
 
 /* 今の段階も消せる。そのときは、どこが現在地になるかを先に見せて確かめる。⊖ と左右のスワイプから */
-function removeStageAt(i) {
+async function removeStageAt(i) {
+  const id = ui.openId;
   const c = current();
   const name = Domain.routeOf(c)[i];
   if (!name) return;
   const to = Domain.removalTarget(c, name);
-  if (to && !window.confirm(name + 'を消して、現在地を' + to + 'にします。')) return;
+  if (to && !(await ask({ title: '今の段階を消しますか？', message: name + 'を消して、現在地を' + to + 'にします。', ok: '消す', tone: 'red' }))) return;
+  /* 待っている間に別の会社へ移っていたら、何もしない */
+  if (ui.openId !== id) return;
   act('removeStage', { stage: name }, to ? name + ' を消して、' + to + ' を現在地にしました。' : name + ' を外しました。');
 }
 
@@ -852,8 +861,6 @@ export const detailChanges = {
     renderDetail();
   },
   allday: (el) => toggleAllDay(el.checked),
-  /* 分の「自分で入力…」。締切・予定・追加の画面のどれでも同じ */
-  'minute-pick': (el) => pickMinute(el),
   'evkind-pick': (el) => {
     const box = field('evKindOwnWrap');
     if (!box) return;

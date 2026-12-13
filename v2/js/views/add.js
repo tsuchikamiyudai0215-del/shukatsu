@@ -1,5 +1,7 @@
 /*
  * 選考の追加。会社名を2文字入れると Wikidata から候補を出し、選ぶと正式名称とロゴ用ドメインが入る。
+ * 候補は会社名の欄から開く一覧（js/ui/popover.js、4段目）に出す。シートの中に並べると、キーボードが出たときに
+ * 下の欄に押されて候補が見えなくなっていたため
  */
 import { html, setHtml } from '../html.js';
 import { ui, stagePalette } from '../state.js';
@@ -8,6 +10,8 @@ import { wdSuggest, wdClaims } from '../logo.js';
 import { toast, busy } from '../ui/notice.js';
 import { showSheet, closeSheet } from '../ui/sheet.js';
 import { dtField, dtValue } from './fields.js';
+import { selectBox } from '../ui/select.js';
+import { openMenu, closeMenu, menuAnchor, placeMenu } from '../ui/popover.js';
 import { section } from './ig.js';
 
 let sugTimer = 0;
@@ -25,30 +29,40 @@ function stageChoices() {
 export function openAdd() {
   const first = Domain.defaultRoute(ui.term)[0];
   /* 詳細と同じ「探す」の形のまとまりに分ける：会社／マイページ（任意）／選考 */
-  const company = section('building', 'var(--blue)', '会社', html`<div class="ig-body"><input class="f" id="nC" placeholder="例：三菱商事" autocomplete="off" data-input="suggest" style="margin:0"><div class="sug" id="nCSug"></div></div>`);
+  const company = section('building', 'var(--blue)', '会社', html`<div class="ig-body"><input class="f" id="nC" placeholder="例：三菱商事" autocomplete="off" data-input="suggest" aria-autocomplete="list" style="margin:0"></div>`);
   const mypage = section('key', 'var(--n-8)', 'マイページ（任意）', html`<div class="ig-body"><div class="ilab">マイページURL</div><input class="f" id="nU" style="margin:0"><div class="ilab" style="margin-top:14px">ログインID</div><input class="f" id="nI" style="margin:0"><div class="ilab" style="margin-top:14px">ロゴ用ドメイン</div><input class="f" id="nD" placeholder="例：mitsubishicorp.com" style="margin:0"></div>`);
-  const sel = section('flag', 'var(--go)', '選考', html`<div class="ig-body"><div class="ilab">段階</div><select class="f" id="nS" style="margin:0">${stageChoices().map((p) => html`<option${p === first ? html` selected` : ''}>${p}</option>`)}</select><div class="ilab" style="margin-top:14px">締切（任意）</div>${dtField('nDue', '', '23:59')}</div>`);
+  const sel = section('flag', 'var(--go)', '選考', html`<div class="ig-body"><div class="ilab">段階</div>${selectBox({ id: 'nS', opts: html`${stageChoices().map((p) => html`<option${p === first ? html` selected` : ''}>${p}</option>`)}`, label: first, name: '段階' })}<div class="ilab" style="margin-top:14px">締切（任意）</div>${dtField('nDue', '', '23:59', false, { quick: 'due', optional: true })}</div>`);
   showSheet(html`<div class="sheet"><div class="card" id="addCard"><div class="grab"></div><div style="font-size:22px;font-weight:700">選考を追加</div>${company}${mypage}${sel}<button class="big" style="background:var(--blue);color:#fff" data-act="add-company">追加する</button></div></div>`);
   clearTimeout(focusTimer);
   focusTimer = setTimeout(() => { focusTimer = 0; const el = document.getElementById('nC'); if (el) el.focus(); }, 80);
 }
 
+/* 候補の一覧を閉じる（会社名の欄から開いているときだけ） */
+function closeSug() {
+  const nc = document.getElementById('nC');
+  if (nc && menuAnchor() === nc) closeMenu('close');
+}
+
 /* 打っている途中で毎回問い合わせないよう、手が止まってから引く */
 export function suggest(v) {
-  const box = document.getElementById('nCSug');
-  if (!box) return;
+  const nc = document.getElementById('nC');
+  if (!nc) return;
   const q = String(v || '').trim();
   clearTimeout(sugTimer);
-  if (q.length < 2) { box.className = 'sug'; setHtml(box, html``); return; }
+  if (q.length < 2) { sugSeq++; closeSug(); return; }
   const seq = ++sugSeq;
   sugTimer = setTimeout(async () => {
     const list = await wdSuggest(q);
     if (seq !== sugSeq) return;              // 古い問い合わせの結果は捨てる
-    const el = document.getElementById('nCSug');
+    const el = document.getElementById('nC');
     if (!el) return;
-    if (!list.length) { el.className = 'sug'; setHtml(el, html``); return; }
-    setHtml(el, html`${list.map((x) => html`<button type="button" data-act="pick-suggest" data-label="${x.label}" data-v="${x.id}"><span class="sl">${x.label}</span>${x.desc && html`<span class="sd">${x.desc}</span>`}</button>`)}`);
-    el.className = 'sug on';
+    if (!list.length) { closeSug(); return; }
+    const body = html`${list.map((x, i) => html`<button type="button" class="gopt sugopt" role="option" aria-selected="false" style="--i:${Math.min(i, 12)}" data-act="pick-suggest" data-label="${x.label}" data-v="${x.id}"><span class="sl">${x.label}</span>${x.desc && html`<span class="sd">${x.desc}</span>`}</button>`)}`;
+    /* すでに開いていれば中身だけ入れ替える（開き直すと首の動きが毎回流れてうるさい） */
+    const open = menuAnchor() === el ? document.getElementById('nCSug') : null;
+    if (open) { setHtml(open, body); placeMenu(); return; }
+    /* 一覧を開いても、文字は欄に打ち続けられるように、フォーカスは欄に置いたまま */
+    openMenu(el, body, { cls: 'sugmenu', role: 'listbox', label: '会社名の候補', id: 'nCSug' });
   }, 320);
 }
 
@@ -56,9 +70,8 @@ export function suggest(v) {
 async function pickSuggest(el) {
   const nc = document.getElementById('nC');
   if (nc) nc.value = el.dataset.label;
-  const box = document.getElementById('nCSug');
-  if (box) { box.className = 'sug'; setHtml(box, html``); }
   sugSeq++;
+  closeSug();
   const c = await wdClaims(el.dataset.v, true);
   const nd = document.getElementById('nD');
   if (c && c.domain && nd && !nd.value.trim()) nd.value = c.domain;

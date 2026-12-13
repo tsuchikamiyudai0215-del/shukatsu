@@ -17,7 +17,7 @@
  *
  * 保存するファイルや方針を変えたら VERSION を上げること。古い保存分が捨てられる。
  */
-const VERSION = 'v9';
+const VERSION = 'v10';
 /* 保存版が無いときにネットを待つ上限 */
 const NET_WAIT_MS = 4000;
 /* 裏の更新を重ねて走らせないための最小間隔 */
@@ -53,11 +53,16 @@ const CODE_URLS = [
   './js/state.js',
   './js/storage.js',
   './js/store.js',
+  './js/ui/dialog.js',
+  './js/ui/fieldfx.js',
   './js/ui/glass.js',
   './js/ui/glow.js',
   './js/ui/liquid.js',
   './js/ui/notice.js',
+  './js/ui/popover.js',
+  './js/ui/reel.js',
   './js/ui/reorder.js',
+  './js/ui/select.js',
   './js/ui/sheet.js',
   './js/views/add.js',
   './js/views/detail.js',

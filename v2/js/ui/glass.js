@@ -46,13 +46,16 @@ const FIELD = {
   mirror: 0.25, saturation: 2, shadow: 1.74, shadowSoftness: 4.17, shadowOffset: 1.82, shadowFlush: true
 };
 /*
- * タブバーのふだんの濃さ・ぼかしと、押した時の濃さ（deepenOnPress）。
- * ふだんは 0.32 まで薄くして、軽くぼかす。0.6 だと真ん中が横長の黒い帯に見え、ぼかし無しでは下をくぐる文字がアイコンと重なって読みにくかった。
- * 0.94 は、記録の灰色のカードの上でも、ガラスの下の色を区分の切り替え（黒 0.6 ＋ 地の色）と同じくらいの暗い青にする値。
- * 押した光は色を足さずに下の色を明るくするだけなので、ここが明るいと電気のような青に光る
+ * 下のタブバーのふだんの濃さ・ぼかしと、押した時の濃さ（deepenOnPress）。
+ * ふだんは色を重ねず（0）、軽くぼかすだけにする。暗い青を少しでも重ねると、明るい縁に挟まれた真ん中が地より沈み、
+ * 横長の黒い帯に見えた（0.32 で地の明るさ 25 に対して 16）。ぼかし無しでは下をくぐる文字がアイコンと重なって読みにくい。
+ * 押している間は 0.94 の暗い青にする。記録の灰色のカードの上でも、ガラスの下の色を暗い青にそろえる値。
+ * 押した光は色を足さずに下の色を明るくするだけなので、ここが明るいと電気のような青に光る。
+ * 上の区分の切り替えは、ふだんは黒 0.6 の溝のまま、押している間だけ同じ 0.94 にして、上も下も同じ鮮やかさで光らせる
  */
-const REST_TINT = 0.32;
+const REST_TINT = 0;
 const REST_BLUR = 4;
+const SEG_REST_TINT = 0.6;
 const PRESS_TINT = 0.94;
 /** 離してから光が消えるまで濃さを保つ時間・元に戻すのにかける時間・離した知らせが来ないときにあきらめて戻す時間 */
 const PRESS_HOLD_MS = 900;
@@ -67,7 +70,7 @@ const TOAST_SLACK = { x: 96, y: 240, fixedWidth: true };
  * 光の段（L1 / L2 / L3）。部品ごとに数字を書かず、どれかの段に乗せる。
  *   L1：いちばん手前の操作とナビゲーション（タブバー・区分・チップ・詳細のタブ・スイッチ・ボタン・お知らせ・札）。
  *       透け・曲がり・光・溶け合い・ばねを全部効かせる
- *   L2：シート・パネル・検索・確認（Phase 2）の土台。よく曇らせて暗くし、色は足さない（saturation 1）。
+ *   L2：シート・パネル・検索・確認（Dialog）の土台。よく曇らせて暗くし、色は足さない（saturation 1）。
  *       中の文字と L1 の部品が映える舞台にする
  *   L3：主役のカード（次の締切・上の帯・記録のカード）。縁と曲がりを L1 より1段弱めて、ガラスの上にガラスが重なってもうるさくならないようにする
  * 繰り返し並ぶ一覧の行（.row・.coRow）はガラスにしない（CSS の平らな材質。app.css）
@@ -110,9 +113,10 @@ const sheetSlack = () => Math.round(Math.min(window.innerHeight || 800, 900));
  * L3 のガラスが写さないもの。画面に貼り付く部品（上のチップの列・下のタブバーなど）はカードより手前にあるので、
  * 後ろとして写すのは見え方としても違う。写すと、スクロールでカードがその下をくぐるたびに撮り直しになり、スクロールが重くなる。
  * 一覧の行と隣のカードも写さない。行は押すと縮み、カードは押すとふくらむので、そのたびに近くのカードが撮り直しになる。
- * 詳細などのシートも写さない。写すと、シートを閉じたあともカードの中にシートの数字や明るさがしばらく残って、残像に見える
+ * 詳細などのシートも写さない。写すと、シートを閉じたあともカードの中にシートの数字や明るさがしばらく残って、残像に見える。
+ * 開いた一覧と確認のポップアップも、同じ理由で写さない
  */
-const CARD_EXCEPT = '.row, .hero, .stripitem, .pcard, .chips, #tabbar, #ptr, #stale, #toast, #busy, #sheet, #side, .sheet';
+const CARD_EXCEPT = '.row, .hero, .stripitem, .pcard, .chips, #tabbar, #ptr, #stale, #toast, #busy, #sheet, #side, .sheet, .gmenu, .gneck, .dlgwrap';
 /*
  * L3 の縁と曲がり。Card の白い縁（.45）は1枚なら映えるが、カードが何枚も並ぶと白い線ばかりが目立つので、うっすらにする。
  * 曲がり（refraction・bendDepth）も L1 より弱めて、手前の操作の部品が主役に見えるようにする
@@ -126,12 +130,50 @@ const L3 = () => ({
 const L3_PRESS = () => ({ ...L3(), swell: true });
 
 /*
+ * 4段目：開いた一覧（選ぶ欄・日時のリール・会社名の候補）。ライブラリの Select は、首がちぎれたあと
+ * Card のすりガラスに落ち着き、光は持たず、細い線で縁を描いて柔らかい影で浮かせる。
+ * シートの上に重なるので、L2 と同じく後ろはよく曇らせ、色は足さない。中の文字が読めることを先にする
+ */
+const MENU_TINT = 0.8;
+const MENU = () => {
+  const o = paneOptics();
+  return { material: 'clear', tint: MENU_TINT, blur: 14, swell: false, pull: false,
+    optics: { ...o, saturation: 1, borderColor: '#ffffff', borderAlpha: 0.16, borderWidth: 0.6, dark: { ...o.dark, tint: MENU_TINT, borderAlpha: 0.16 } } };
+};
+/*
+ * つまみを引いて決める（Slide to Confirm）のつまみ。ふだんは白いすりガラスで、引いている間だけ透けて下の文字を曲げる。
+ * 指で引くので、ボタンのように指を追って伸びる動き（pull）は切る。位置は dialog.js が動かして、そのたびに測り直させる
+ */
+const KNOB = () => ({ material: 'clear', tint: 0.86, blur: 6, pull: false });
+/** 進むボタン（Action Button）。矢印をしずくにして本体から離しておき、押すと本体に溶け込む */
+const ACTION = (el) => ({ ...(isAccent(el) ? L1.accent() : L1.button()), droplet: 'apart' });
+/* 押した瞬間にしずくを溶かす。押しかけて外へずらしたら離れたしずくに戻す */
+function meltOnPress(el, handle) {
+  const melt = () => handle.set({ droplet: 'merged' });
+  const back = () => { if (!el.classList.contains('merging')) handle.set({ droplet: 'apart' }); };
+  el.addEventListener('pointerdown', melt);
+  el.addEventListener('pointercancel', back);
+  el.addEventListener('pointerleave', back);
+  el.addEventListener('click', melt);
+  return () => {
+    el.removeEventListener('pointerdown', melt);
+    el.removeEventListener('pointercancel', back);
+    el.removeEventListener('pointerleave', back);
+    el.removeEventListener('click', melt);
+  };
+}
+
+/*
  * 押したときだけガラスを濃くする。光（GLOW）は押してすぐ立ち上がり、0.2 秒ほど保ってから 1 秒ほどで消えるので、
  * 押した瞬間に濃くし、離してから光が消えるまで保ってから、ゆっくり元に戻す。速く戻すと、光が残っているうちに
- * 後ろが透けて白っぽくなる。濃さは毎フレーム読まれるだけなので、変えても撮り直しは起きない
+ * 後ろが透けて白っぽくなる。濃さは毎フレーム読まれるだけなので、変えても撮り直しは起きない。
+ * rest は離したあとに戻すふだんの濃さ（部品の props の tint と同じ値を渡す）
  */
-function deepenOnPress(el, handle) {
-  let tint = REST_TINT, raf = 0, timer = 0;
+function deepenOnPress(rest) {
+  return (el, handle) => deepen(el, handle, rest);
+}
+function deepen(el, handle, rest) {
+  let tint = rest, raf = 0, timer = 0;
   const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - ((-2 * t + 2) ** 2) / 2);
   const tween = (to, ms) => {
     cancelAnimationFrame(raf);
@@ -160,7 +202,7 @@ function deepenOnPress(el, handle) {
     held = false;
     unlisten();
     clearTimeout(timer);
-    timer = setTimeout(() => tween(REST_TINT, PRESS_FADE_MS), PRESS_HOLD_MS);
+    timer = setTimeout(() => tween(rest, PRESS_FADE_MS), PRESS_HOLD_MS);
   }
   /* 濃くするのは一気に。光は押したフレームから立ち上がるので、間に合わないと最初の一瞬だけ白っぽく光る */
   const down = () => {
@@ -175,8 +217,8 @@ function deepenOnPress(el, handle) {
   };
   /* 裏に回ると rAF が止まり、戻す途中の濃さで残る。表に戻ったら一気に元の薄さにする */
   const vis = () => {
-    if (document.hidden || held || tint === REST_TINT) return;
-    clearTimeout(timer); cancelAnimationFrame(raf); tint = REST_TINT; handle.set({ tint });
+    if (document.hidden || held || tint === rest) return;
+    clearTimeout(timer); cancelAnimationFrame(raf); tint = rest; handle.set({ tint });
   };
   el.addEventListener('pointerdown', down);
   el.addEventListener('lostpointercapture', up);
@@ -217,10 +259,11 @@ const RULES = [
    * 溶け合うと、下の層は重なった所を空けて描くので、その穴をタブバーが写して中に黒い帯が出る
    */
   { sel: '#tabbar', kind: 'lens', options: '#tb-list,#tb-pass' },
-  { sel: '#tabbar', kind: 'layer', look: 'bar', alone: true, wire: deepenOnPress, props: () => L1.bar({ tint: REST_TINT, blur: REST_BLUR }) },
+  { sel: '#tabbar', kind: 'layer', look: 'bar', alone: true, wire: deepenOnPress(REST_TINT), props: () => L1.bar({ tint: REST_TINT, blur: REST_BLUR }) },
   /* 区分の切り替え（Tabs）。下のタブバーと同じ形にそろえるため、溝もガラス1枚にする（レンズが先、理由はタブバーと同じ） */
+  /* 押している間だけ下のタブバーと同じ濃さにする。黒 0.6 のままだと、押した光が下のタブバーより鈍く見えた */
   { sel: '#seg', kind: 'lens', options: 'button' },
-  { sel: '#seg', kind: 'layer', look: 'bar', alone: true, props: () => L1.bar() },
+  { sel: '#seg', kind: 'layer', look: 'bar', alone: true, wire: deepenOnPress(SEG_REST_TINT), props: () => L1.bar({ tint: SEG_REST_TINT }) },
   /* 絞り込みチップ（Tabs）。横に送れるよう、指の横の動きはスクロールに渡す */
   /* 横に流れる箱（.chiprow）ではなく、その中の列（.chiptrack）に付ける。箱に付けると、送ったときにつまみが元の位置に残る */
   { sel: '.chiptrack', kind: 'lens', options: 'button[data-v]', role: 'radio', touch: 'pan-x' },
@@ -232,6 +275,12 @@ const RULES = [
   { sel: '.tabs .tabseg', kind: 'layer', look: 'bar', alone: true, props: () => L1.bar({ tint: 0.82, blur: 8 }) },
   /* L2：シート（詳細・追加・設定・検索）。下から上がってくる・指で引かれるので、縦に余裕を持った絵を使う */
   { sel: '.sheet > .card, #side > .card, .sheet .spotbox', kind: 'layer', look: 'pane', props: () => L2(sheetSlack()) },
+  /* L2：確かめるためのポップアップ（Dialog、5段目）。真ん中で少しふくらんで止まるだけなので、上下の余裕は要らない */
+  { sel: '.dlg', kind: 'layer', look: 'pane', alone: true, props: () => L2(0) },
+  /* 4段目：開いた一覧（Popover・Dropdown Menu・Select の一覧・日時のリール） */
+  { sel: '.gmenu', kind: 'layer', look: 'menu', alone: true, props: () => MENU() },
+  /* L1：つまみを引いて決める（Slide to Confirm）のつまみ */
+  { sel: '.slide-knob', kind: 'layer', look: 'knob', alone: true, props: () => KNOB() },
   /* L3：次の締切。押すと光り、少しふくらむ。近くのガラス（下をくぐるタブバーなど）とは溶け合わせない */
   { sel: '.hero', kind: 'layer', look: 'card', alone: true, props: () => L3_PRESS() },
   /*
@@ -246,7 +295,9 @@ const RULES = [
    * ひとつで立つボタンは、近くのガラスと溶け合わせない（alone）。溶け合うと端が尖って形が崩れる。
    * いくつかを1枚にまとめたいときは .btngroup（Button Group）を使う
    */
-  { sel: '.big', kind: 'layer', look: 'button', alone: true, props: (el) => (isAccent(el) ? L1.accent() : L1.button()) },
+  { sel: '.big:not(.actbtn)', kind: 'layer', look: 'button', alone: true, props: (el) => (isAccent(el) ? L1.accent() : L1.button()) },
+  /* L1：進むボタン（Action Button）。矢印（data-glass-drop）がしずくとして離れ、押すと本体に溶け込む。1画面に1つだけ */
+  { sel: '.big.actbtn', kind: 'layer', look: 'button', alone: true, wire: meltOnPress, props: (el) => ACTION(el) },
   { sel: '.sideclose, .gh', kind: 'layer', look: 'button', alone: true, props: () => L1.button() },
   /* L1：まとまった操作はガラス1枚に（Button Group）。中のボタンは素のまま並べ、どれを押しても全体がふくらむ */
   { sel: '.btngroup', kind: 'layer', look: 'button', alone: true, props: () => L1.button() },

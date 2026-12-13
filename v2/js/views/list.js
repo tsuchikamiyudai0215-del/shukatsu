@@ -8,6 +8,9 @@ import * as store from '../store.js';
 import { logo, keepLogos, collectLogos } from '../logo.js';
 import { rem, since, fdate, ftime, instant, evActive, evOngoing, evEndAt, evTile, evShort, byStart } from '../format.js';
 
+/* 終了・見送りの開け閉めの矢印（Accordion）。開くと下を向く */
+const ACC_CH = html`<svg class="acc-ch" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5.5l6.5 6.5L9 18.5"/></svg>`;
+
 /* レーンの並び。k は絞り込みのキー（端末に保存するので、旧版と同じ名前のまま） */
 const LANES = [
   { k: 'event', lab: '予定', col: 'var(--text)' },
@@ -263,7 +266,7 @@ export function renderList(onEmptyReset) {
     if (g.k === 'end' || g.k === 'skip') {
       /* 絞り込んでいる間だけ開く。開いたことを覚えると、「すべて」に戻ったときに並ぶ社数が押した回数で変わる */
       const open = ui.filt === g.k || (g.k === 'end' ? ui.endOpen : ui.skipOpen);
-      return html`<section class="lane${h ? ' is-filt-hidden' : ''}" data-lane="${g.k}"${h ? html` aria-hidden="true" inert` : ''}><button class="lab accord-btn" data-act="toggle-lane" data-v="${g.k}">${g.lab} ${g.n}件 ${open ? '▾' : '▸'}</button>${open && html`<div class="rows">${rows(g.k)}</div>`}</section>`;
+      return html`<section class="lane${h ? ' is-filt-hidden' : ''}" data-lane="${g.k}"${h ? html` aria-hidden="true" inert` : ''}><button class="lab accord-btn" data-act="toggle-lane" data-v="${g.k}" aria-expanded="${open ? 'true' : 'false'}"><span class="acc-t">${g.lab} ${g.n}件</span>${ACC_CH}</button>${open && html`<div class="rows">${rows(g.k)}</div>`}</section>`;
     }
     return html`<section class="lane${h ? ' is-filt-hidden' : ''}" data-lane="${g.k}"${h ? html` aria-hidden="true" inert` : ''}><div class="lab" style="color:${g.col}">${g.lab}<span class="cnt">${g.n}</span></div><div class="rows">${rows(g.k)}</div></section>`;
   });
@@ -407,7 +410,10 @@ export function syncCollapsibleLane(k) {
   const meta = LANES.find((g) => g.k === k);
   if (!btn || !list || !meta) return false;
   const open = ui.filt === k || (k === 'end' ? ui.endOpen : ui.skipOpen);
-  btn.textContent = `${meta.lab} ${list.length}件 ${open ? '▾' : '▸'}`;
+  /* 見出しの文字と矢印の向きだけを変える（矢印は CSS で回す） */
+  const t = btn.querySelector('.acc-t');
+  if (t) t.textContent = `${meta.lab} ${list.length}件`; else btn.textContent = `${meta.lab} ${list.length}件`;
+  btn.setAttribute('aria-expanded', open ? 'true' : 'false');
   const existing = lane.querySelector('.rows');
   if (open && !existing) {
     let wrap = col.built && col.built[k];
@@ -419,6 +425,9 @@ export function syncCollapsibleLane(k) {
       keepLogos(wrap, () => setHtml(wrap, rowsHtml));
       if (col.built) col.built[k] = wrap;
     }
+    /* 開いたときだけ、行が上から流れ込む（Accordion）。動きが終わったら印を外して、次に開いたときもまた流す */
+    wrap.classList.add('acc-in');
+    wrap.addEventListener('animationend', () => wrap.classList.remove('acc-in'), { once: true });
     lane.appendChild(wrap);
   } else if (!open && existing) {
     if (col.built) col.built[k] = existing;

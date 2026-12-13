@@ -148,9 +148,21 @@ async function boot(opts = {}) {
   const d = w.document;
   const $ = (s) => d.querySelector(s);
   const $$ = (s) => Array.from(d.querySelectorAll(s));
-  const click = (el) => { if (typeof el === 'string') el = $(el); assert.ok(el, 'ボタンが無い'); el.click(); };
+  /*
+   * 確かめるポップアップ（js/ui/dialog.js）には、テストごとに差し替えた w.confirm で答えを決める。
+   * w.confirm(本文) が true なら「OK」を押し、つまみを引かせる確認ならキーボードの End で右端まで送る。false なら「キャンセル」を押す
+   */
+  const answer = () => {
+    const box = d.querySelector('.dlgwrap:not(.out) .dlg');
+    if (!box) return;
+    const ok = w.confirm(box.querySelector('.dlg-m').textContent);
+    const knob = box.querySelector('.slide-knob');
+    if (ok && knob) knob.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+    else box.querySelector(ok ? '.dlg-ok' : '.dlg-no').click();
+  };
+  const click = (el) => { if (typeof el === 'string') el = $(el); assert.ok(el, 'ボタンが無い'); el.click(); answer(); };
   const R = {
-    w, d, T, ids, calls, net, clip, errors, app, $, $$, click,
+    w, d, T, ids, calls, net, clip, errors, app, $, $$, click, answer,
     rows: () => $$('#view .row .name').map((n) => n.textContent),
     chip: (k) => { const b = $(`.chiprow [data-v="${k}"] b`); return b ? +b.textContent : 0; },
     toast: () => $('#toast').textContent,
@@ -910,10 +922,13 @@ test('タブ：概要／予定（件数つき）／選考ルート', async () =>
   R.stop();
 });
 
-test('概要：締切を保存・未定にする（時刻は時・分のプルダウン）', async () => {
+test('概要：締切を保存・未定にする（日時は1つのボタンからリールで選ぶ）', async () => {
   const R = await boot();
   R.click(`.row[data-id="${R.ids.b}"]`);
-  assert.deepEqual(R.$$('#sheet #coDueM option').map((o) => o.value), ['00', '30', '59', '__own']);
+  /* 値は見えない欄に持ち、見えるのは日付と時刻を並べた1つのボタン */
+  assert.deepEqual(R.$$('#sheet #coDueWrap input').map((i) => [i.id, i.type]),
+    [['coDueD', 'hidden'], ['coDueH', 'hidden'], ['coDueM', 'hidden']]);
+  assert.ok(R.$('#sheet #coDueWrap .dtf-btn'));
   R.$('#sheet #coDueD').value = '2030-04-01';
   R.$('#sheet #coDueH').value = '09';
   R.$('#sheet #coDueM').value = '30';
@@ -1214,16 +1229,22 @@ test('設定：ロゴを URL で指定するとシートにも保存し、手動
   R.stop();
 });
 
-test('設定：削除は2回確認し、行と予定を消す', async () => {
+test('設定：削除は1回の確認で、つまみを右端まで引いたときだけ行と予定を消す', async () => {
   const R = await boot();
   R.click(`.row[data-id="${R.ids.b}"]`);
   let n = 0;
-  R.w.confirm = () => { n++; return n === 2; };
+  R.w.confirm = () => { n++; return false; };
   R.click('#sheet [data-act="delete-company"]');
   assert.equal(n, 1);
+  await sleep(300);
+  assert.equal(R.$('.dlgwrap'), null);
   assert.ok(R.rows().includes('ビー銀行'));
+  /* 押すだけで消えないよう、OK のボタンは置かず、つまみだけにする */
+  R.$('#sheet [data-act="delete-company"]').click();
+  assert.ok(R.$('.dlg .slide-knob'));
+  assert.equal(R.$('.dlg .dlg-ok'), null);
   R.w.confirm = () => true;
-  R.click('#sheet [data-act="delete-company"]');
+  R.answer();
   await until(() => !R.rows().includes('ビー銀行'));
   assert.equal(R.T.api('getData', {}).companies.some((c) => c.id === R.ids.b), false);
   R.stop();
@@ -1306,27 +1327,26 @@ test('記録タブのボタンで、インターンと本選考の並びを入�
   R.stop();
 });
 
-test('締切の分は「自分で入力…」で 0〜59 の好きな分にできる', async () => {
+test('締切の分はリールで 0〜59 の好きな分にできる。範囲の外は保存しない', async () => {
   const R = await boot();
   R.click(`.row[data-id="${R.ids.b}"]`);
   const set = (id, v) => { R.$('#sheet #' + id).value = v; };
-  set('coDueD', '2030-09-01'); set('coDueH', '18');
-  const m = R.$('#sheet #coDueM');
-  m.value = '__own';
-  m.dispatchEvent(new R.w.Event('change', { bubbles: true }));
-  assert.equal(m.style.display, 'none');                                // プルダウンの場所が数字の欄に替わる
-  assert.equal(R.$('#sheet #coDueO').style.display, '');
-  set('coDueO', '75');
+  set('coDueD', '2030-09-01'); set('coDueH', '18'); set('coDueM', '75');
   R.click('#sheet [data-act="set-due"]');
-  assert.match(R.toast(), /0〜59/);                                     // 範囲の外は保存しない
-  set('coDueO', '15');
+  assert.match(R.toast(), /0〜59/);
+  set('coDueM', '00');
+  /* リールを開き、分の輪をキーボードで 15 まで回す（1目盛り1分） */
+  R.click('#sheet #coDueWrap .dtf-btn');
+  const wm = R.$('.reelmenu .wheel.wm');
+  assert.ok(wm, 'リールが開かない');
+  for (let i = 0; i < 15; i++) wm.dispatchEvent(new R.w.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+  await until(() => R.$('#sheet #coDueM').value === '15');
+  R.click('.reelmenu .rdone');
+  assert.match(R.$('#sheet #coDueWrap .dtf-tv').textContent, /18:15/);
   R.click('#sheet [data-act="set-due"]');
   await until(() => R.T.api('getData', {}).companies.find((c) => c.id === R.ids.b).dueAt === '2030-09-01T18:15');
-  /* 描き直しても、自分で入れた分は数字の欄に残したまま */
-  assert.equal(R.$('#sheet #coDueO').value, '15');
-  assert.equal(R.$('#sheet #coDueO').style.display, '');
   R.stop();
-  /* 開き直すと、候補に無い 15 もプルダウンで選ばれている */
+  /* 開き直すと、15 分のまま */
   const R2 = await boot({ T: R.T, ids: R.ids });
   R2.click(`.row[data-id="${R.ids.b}"]`);
   assert.equal(R2.$('#sheet #coDueM').value, '15');
@@ -1599,8 +1619,11 @@ test('詳細を下へ引く：カードが指に付いてくる。後ろの一�
   R.stop();
 });
 
-test('追加画面：キーボードが出ている間と、候補をスクロールしている間は、下へスワイプしても閉じない', async () => {
-  const R = await boot();
+test('追加画面：キーボードが出ている間は下へスワイプしても閉じない。会社名の候補はシートの上の層に出て、候補の上でスワイプしても閉じない', async () => {
+  const web = (url) => ({ ok: true, json: async () => (url.includes('wbsearchentities')
+    ? { search: [{ id: 'Q1', label: '三菱商事', description: '日本の総合商社' }, { id: 'Q2', label: '三菱電機', description: '' }] }
+    : {}) });
+  const R = await boot({ web });
   R.click('[data-act="add"]');
   await sleep(100);
   /* 高さは CSS で決める（キーボードが出たら縮めるため、直書きしない） */
@@ -1618,14 +1641,26 @@ test('追加画面：キーボードが出ている間と、候補をスクロ�
   await sleep(400);
   assert.ok(R.$('#addCard'), 'キーボードが出ている間に閉じた');
   R.d.body.classList.remove('kb-open');
+  const nc = R.$('#nC');
+  nc.value = '三菱';
+  nc.dispatchEvent(new R.w.Event('input', { bubbles: true }));
+  await until(() => R.$('#nCSug'), 2000);
   const sug = R.$('#nCSug');
-  Object.defineProperty(sug, 'scrollTop', { value: 40, configurable: true });
+  /* 一覧はシートの外（body 直下）に置き、4段目の層に出す */
+  assert.equal(sug.parentNode, R.d.body);
+  assert.ok(sug.classList.contains('gmenu'));
+  assert.equal(sug.getAttribute('role'), 'listbox');
+  assert.equal(nc.getAttribute('aria-expanded'), 'true');
+  assert.deepEqual(R.$$('#nCSug .sugopt .sl').map((x) => x.textContent), ['三菱商事', '三菱電機']);
   swipe(sug);
   await sleep(400);
-  assert.ok(R.$('#addCard'), '候補をスクロールしている間に閉じた');
+  assert.ok(R.$('#addCard'), '候補の上でスワイプしたら閉じた');
+  R.click('#nCSug .sugopt');
+  assert.equal(nc.value, '三菱商事');
+  await until(() => !R.$('#nCSug'));
+  assert.equal(nc.getAttribute('aria-expanded'), 'false');
   /* どちらでもなければ、今までどおり閉じる */
-  Object.defineProperty(sug, 'scrollTop', { value: 0, configurable: true });
-  swipe(sug);
+  swipe(nc);
   await until(() => !R.$('#addCard'), 1500);
   R.stop();
 });
@@ -2336,5 +2371,294 @@ test('同じタブボタンの二度押しで動きを流し直さず、取り�
   R.click('#sheet [data-act="done"]');
   assert.ok(R.$('#toast button'));
   await until(() => !R.$('#toast button'), 3600);
+  R.stop();
+});
+
+// ============================================================
+// 確認・一覧・リール・入力欄などの部品（Liquid Glass の部品）
+// ============================================================
+
+const partMod = (p) => import(pathToFileURL(path.join(__dirname, '..', p)).href);
+const keyOn = (R, el, key, o = {}) => el.dispatchEvent(new R.w.KeyboardEvent('keydown', Object.assign({ key, bubbles: true, cancelable: true }, o)));
+/* jsdom には PointerEvent が無いので、MouseEvent に pointerId を足して代わりにする */
+const ptrOn = (R, el, type, x) => {
+  const e = new R.w.MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, button: 0 });
+  Object.defineProperty(e, 'pointerId', { value: 1 });
+  el.dispatchEvent(e);
+};
+/* 日本時間の「今日から n 日後」の日付（YYYY-MM-DD） */
+const jstDay = (n) => new Date(Date.now() + 9 * 3600e3 + n * 86400e3).toISOString().slice(0, 10);
+
+test('確認（Dialog）：開くと後ろを押せなくし、Tab は板の中を回り、Esc・暗幕は「いいえ」。シートは閉じない', async () => {
+  const R = await boot();
+  const { ask } = await partMod('js/ui/dialog.js');
+  R.click(`.row[data-id="${R.ids.b}"]`);
+  const opener = R.$('#sheet [data-act="tab"][data-v="events"]');
+  opener.focus();
+  let p = ask({ title: '見出し', message: '本文です。', ok: 'はい', cancel: 'いいえ' });
+  const dlg = R.$('.dlg');
+  assert.equal(dlg.getAttribute('role'), 'alertdialog');
+  assert.equal(dlg.getAttribute('aria-modal'), 'true');
+  assert.equal(R.$('#' + dlg.getAttribute('aria-labelledby')).textContent, '見出し');
+  assert.equal(R.$('#' + dlg.getAttribute('aria-describedby')).textContent, '本文です。');
+  /* 5段目：板は body 直下で、後ろのシートと一覧は押せない */
+  assert.equal(R.$('.dlgwrap').parentNode, R.d.body);
+  assert.ok(R.$('#sheet').hasAttribute('inert'));
+  assert.ok(R.$('#app').hasAttribute('inert'));
+  /* ふつうの確認は「はい」を先に選び、Tab では板の外へ出ない */
+  assert.equal(R.d.activeElement, R.$('.dlg-ok'));
+  keyOn(R, R.d.activeElement, 'Tab');
+  assert.equal(R.d.activeElement, R.$('.dlg-no'));
+  keyOn(R, R.d.activeElement, 'Tab');
+  assert.equal(R.d.activeElement, R.$('.dlg-ok'));
+  keyOn(R, R.d.activeElement, 'Tab', { shiftKey: true });
+  assert.equal(R.d.activeElement, R.$('.dlg-no'));
+  keyOn(R, R.d.activeElement, 'Escape');
+  assert.equal(await p, false);
+  assert.equal(R.$('.dlgwrap'), null);
+  assert.ok(R.$('#sheet .card.detail'), 'Esc で後ろのシートまで閉じた');
+  assert.equal(R.$('#sheet').hasAttribute('inert'), false);
+  assert.equal(R.d.activeElement, opener);
+  /* 暗幕を押すと「いいえ」、「はい」を押すと true */
+  p = ask({ message: 'もう一度。' });
+  R.$('.dlgveil').click();
+  assert.equal(await p, false);
+  p = ask({ message: 'もう一度。' });
+  R.$('.dlg-ok').click();
+  assert.equal(await p, true);
+  /* 消すなどの赤い確認は、うっかり Enter で決まらないよう「いいえ」を先に選ぶ */
+  p = ask({ message: '消しますか？', tone: 'red' });
+  assert.equal(R.d.activeElement, R.$('.dlg-no'));
+  assert.ok(R.$('.dlg-ok.red'));
+  R.$('.dlg-no').click();
+  assert.equal(await p, false);
+  assert.deepEqual(R.errors, []);
+  R.stop();
+});
+
+test('つまみを引いて決める（Slide to Confirm）：途中で離すとばねで戻り、右端まで引くか End で決まる', async () => {
+  const R = await boot();
+  const { ask } = await partMod('js/ui/dialog.js');
+  let p = ask({ message: '消しますか？', slide: '引いて削除', tone: 'red' });
+  let knob = R.$('.slide-knob');
+  assert.equal(R.d.activeElement, knob);
+  assert.equal(knob.getAttribute('role'), 'slider');
+  assert.equal(knob.getAttribute('aria-label'), '引いて削除');
+  assert.equal(R.$('.dlg-ok'), null);
+  ptrOn(R, knob, 'pointerdown', 0);
+  ptrOn(R, knob, 'pointermove', 100);
+  const mid = +knob.getAttribute('aria-valuenow');
+  assert.ok(mid > 0 && mid < 100, String(mid));
+  ptrOn(R, knob, 'pointerup', 100);
+  assert.equal(knob.getAttribute('aria-valuenow'), '0');
+  assert.ok(R.$('.slide').classList.contains('springing'));
+  assert.ok(R.$('.dlgwrap'), '途中で離したのに決まった');
+  /* キーボード：→ で 1/4 ずつ、End で右端（決まる） */
+  keyOn(R, knob, 'ArrowRight');
+  assert.equal(knob.getAttribute('aria-valuenow'), '25');
+  keyOn(R, knob, 'Home');
+  assert.equal(knob.getAttribute('aria-valuenow'), '0');
+  keyOn(R, knob, 'End');
+  assert.ok(R.$('.slide').classList.contains('done'));
+  assert.equal(await p, true);
+  assert.equal(R.$('.dlgwrap'), null);
+  /* 指で右端まで引き切っても決まる */
+  p = ask({ message: '消しますか？', slide: '引いて削除', tone: 'red' });
+  knob = R.$('.slide-knob');
+  ptrOn(R, knob, 'pointerdown', 0);
+  ptrOn(R, knob, 'pointermove', 400);
+  assert.equal(await p, true);
+  /* Esc ならつまみの確認でも「いいえ」 */
+  p = ask({ message: '消しますか？', slide: '引いて削除', tone: 'red' });
+  keyOn(R, R.$('.slide-knob'), 'Escape');
+  assert.equal(await p, false);
+  R.stop();
+});
+
+test('日時のリール（Date Reel）：上の層に開き、すぐ選べるボタンで日時が入る。Esc は開く前に戻し、終日では時刻の輪を出さない', async () => {
+  const R = await boot();
+  R.click(`.row[data-id="${R.ids.b}"]`);
+  R.click('#sheet [data-act="tab"][data-v="events"]');
+  const btn = R.$('#sheet #evAtWrap .dtf-btn');
+  assert.match(btn.textContent, /日付を選ぶ/);
+  R.click(btn);
+  const menu = R.$('.reelmenu');
+  assert.ok(menu, 'リールが開かない');
+  assert.equal(menu.parentNode, R.d.body);
+  assert.equal(menu.getAttribute('role'), 'dialog');
+  assert.equal(btn.getAttribute('aria-expanded'), 'true');
+  assert.deepEqual(R.$$('.reelmenu .wheel').map((w) => [w.getAttribute('role'), w.getAttribute('aria-label')]),
+    [['spinbutton', '日付'], ['spinbutton', '時'], ['spinbutton', '分']]);
+  assert.deepEqual(R.$$('.reelmenu .rq').map((b) => b.textContent), ['明日 10:00', '明後日 10:00', '1週間後 10:00']);
+  R.click(R.$$('.reelmenu .rq')[0]);
+  assert.equal(R.$('#sheet #evAtD').value, jstDay(1));
+  assert.equal(R.$('#sheet #evAtH').value, '10');
+  assert.equal(R.$('#sheet #evAtM').value, '00');
+  assert.equal(R.$('#sheet #evAtWrap .dtf-tv').textContent, '10:00');
+  assert.doesNotMatch(btn.textContent, /日付を選ぶ/);
+  /* Esc は開く前（空）に戻し、ボタンに戻る */
+  keyOn(R, R.$$('.reelmenu .rq')[0], 'Escape');
+  assert.equal(R.$('.reelmenu'), null);
+  assert.equal(R.$('#sheet #evAtD').value, '');
+  assert.match(btn.textContent, /日付を選ぶ/);
+  assert.equal(R.d.activeElement, btn);
+  assert.ok(R.$('#sheet .card.detail'), 'Esc でシートまで閉じた');
+  /* 日付の輪を ↓ で1日進め、決定で閉じる（日付が空なら今日から数える） */
+  R.click(btn);
+  keyOn(R, R.$('.reelmenu .wheel.wd'), 'ArrowDown');
+  await until(() => R.$('#sheet #evAtD').value === jstDay(1));
+  R.click('.reelmenu .rdone');
+  assert.equal(R.$('.reelmenu'), null);
+  assert.equal(R.$('#sheet #evAtD').value, jstDay(1));
+  /* 終わりの欄は、開始の欄から数える */
+  R.$('#sheet #evAtH').value = '13';
+  R.click('#sheet #evEndWrap .dtf-btn');
+  assert.deepEqual(R.$$('.reelmenu .rq').map((b) => b.textContent), ['開始と同じ日 17:00', '開始の1時間後', '開始の翌日 17:00']);
+  R.click(R.$$('.reelmenu .rq')[1]);
+  assert.deepEqual(['evEndD', 'evEndH', 'evEndM'].map((id) => R.$('#sheet #' + id).value), [jstDay(1), '14', '00']);
+  /* 任意の欄は「日付を消す」で空に戻せる */
+  R.click('.reelmenu .rclear');
+  assert.equal(R.$('#sheet #evEndD').value, '');
+  assert.equal(R.$('.reelmenu'), null);
+  /* 終日にすると、時刻の輪も時刻つきのボタンも出さない */
+  const allDay = R.$('#sheet #evAll');
+  allDay.checked = true;
+  allDay.dispatchEvent(new R.w.Event('change', { bubbles: true }));
+  assert.ok(R.$('#sheet #evAtWrap').classList.contains('no-time'));
+  R.click('#sheet #evAtWrap .dtf-btn');
+  assert.deepEqual(R.$$('.reelmenu .wheel').map((w) => w.getAttribute('aria-label')), ['日付']);
+  assert.deepEqual(R.$$('.reelmenu .rq').map((b) => b.textContent), ['明日', '明後日', '1週間後']);
+  R.click('.reelmenu .rdone');
+  assert.deepEqual(R.errors, []);
+  R.stop();
+});
+
+test('選ぶ欄（Select）：ボタンから一覧が上の層に開き、矢印キーで動いて選べる。選ぶと change が流れ、Esc は何も変えない', async () => {
+  const R = await boot();
+  R.click(`.row[data-id="${R.ids.b}"]`);
+  R.click('#sheet [data-act="tab"][data-v="events"]');
+  const sel = R.$('#sheet #evKind');
+  const btn = sel.parentNode.querySelector('.gsel-btn');
+  /* 値は隠した select に持つ（保存や data-change は今までどおり） */
+  assert.equal(sel.getAttribute('aria-hidden'), 'true');
+  assert.equal(sel.tabIndex, -1);
+  assert.equal(btn.getAttribute('aria-haspopup'), 'listbox');
+  assert.equal(btn.getAttribute('aria-expanded'), 'false');
+  const first = sel.options[0].textContent;
+  assert.equal(btn.querySelector('.gsel-v').textContent, first);
+  /* ↓ で開き、今の値に印が付いて選ばれている */
+  btn.focus();
+  keyOn(R, btn, 'ArrowDown');
+  const list = R.$('.selmenu [role="listbox"]');
+  assert.ok(list, '一覧が開かない');
+  assert.equal(R.$('.selmenu').parentNode, R.d.body);
+  assert.equal(btn.getAttribute('aria-expanded'), 'true');
+  assert.equal(btn.getAttribute('aria-controls'), list.id);
+  assert.equal(R.d.activeElement.getAttribute('aria-selected'), 'true');
+  assert.equal(R.d.activeElement.textContent, first);
+  keyOn(R, R.d.activeElement, 'ArrowDown');
+  assert.equal(R.d.activeElement.textContent, sel.options[1].textContent);
+  /* Esc は閉じるだけ。ボタンに戻る */
+  keyOn(R, R.d.activeElement, 'Escape');
+  assert.equal(R.$('.selmenu'), null);
+  assert.equal(sel.value, sel.options[0].value);
+  assert.equal(R.d.activeElement, btn);
+  assert.ok(R.$('#sheet .card.detail'));
+  /* 最後（自分で入力…）を選ぶと、change が流れて名前の欄が出る */
+  R.click(btn);
+  keyOn(R, R.d.activeElement, 'End');
+  assert.equal(R.d.activeElement.textContent, '自分で入力…');
+  R.click(R.d.activeElement);
+  assert.equal(R.$('.selmenu'), null);
+  assert.equal(sel.value, '__own');
+  assert.equal(btn.querySelector('.gsel-v').textContent, '自分で入力…');
+  assert.equal(R.$('#sheet #evKindOwnWrap').style.display, 'block');
+  /* 外を押すと閉じる */
+  R.click(btn);
+  R.$('#sheet .card-head').dispatchEvent(new R.w.MouseEvent('pointerdown', { bubbles: true }));
+  assert.equal(R.$('.selmenu'), null);
+  R.stop();
+});
+
+test('入力欄（Input）：打っている間だけ消すボタンのしずくが出て、押すと空にして欄に戻る。離れると片付ける', async () => {
+  const R = await boot();
+  R.click(`.row[data-id="${R.ids.b}"]`);
+  R.click('#sheet [data-act="tab"][data-v="events"]');
+  const place = R.$('#sheet #evPlace');
+  place.focus();
+  const clr = place.parentNode.querySelector('.fclear');
+  assert.ok(clr, 'しずくの置き場が無い');
+  assert.equal(clr.tabIndex, -1);
+  assert.equal(clr.getAttribute('aria-label'), '入力を消す');
+  assert.equal(clr.classList.contains('on'), false);
+  place.value = '本社';
+  place.dispatchEvent(new R.w.Event('input', { bubbles: true }));
+  assert.ok(clr.classList.contains('on'));
+  assert.ok(place.classList.contains('has-drop'));
+  clr.click();
+  assert.equal(place.value, '');
+  assert.equal(clr.classList.contains('on'), false);
+  assert.equal(R.d.activeElement, place);
+  place.blur();
+  await sleep(450);
+  assert.equal(place.parentNode.querySelector('.fclear'), null);
+  /* 日付のボタン（.f の button）には付けない */
+  R.$('#sheet #evAtWrap .dtf-btn').focus();
+  assert.equal(R.$('#sheet #evAtWrap .fclear'), null);
+  R.stop();
+});
+
+test('検索（Search）：空のまま手が止まると区分のしずくが出て、押すとその区分だけに絞る。打ち始めると引っ込む', async () => {
+  const R = await boot();
+  R.d.dispatchEvent(new R.w.KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
+  const q = R.$('#q');
+  assert.ok(q);
+  await until(() => R.$('.spotbox .qfield.budding'), 2000);
+  const buds = R.$$('.qbud');
+  assert.deepEqual(buds.map((b) => b.textContent), ['インターン', '本選考']);
+  assert.ok(buds.every((b) => b.tabIndex === 0));
+  R.click(buds[1]);
+  assert.equal(buds[1].getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(R.$$('#qres .qn').map((x) => x.textContent), ['エイチ本選考']);
+  assert.equal(R.d.activeElement, q);
+  q.value = 'ビー';
+  q.dispatchEvent(new R.w.Event('input', { bubbles: true }));
+  assert.equal(R.$('.spotbox .qfield.budding'), null);
+  assert.match(R.$('#qres').textContent, /見つかりません/);   // ビー銀行はインターン
+  /* 押したしずくは打っている間も残り、もう一度押すと絞り込みを外す */
+  assert.equal(buds[1].tabIndex, 0);
+  assert.equal(buds[0].tabIndex, -1);
+  R.click(buds[1]);
+  assert.deepEqual(R.$$('#qres .qn').map((x) => x.textContent), ['ビー銀行']);
+  R.stop();
+});
+
+test('開閉（Accordion）：終了レーンの見出しと、設定・記録の開く欄は aria-expanded・open で今の状態を伝える', async () => {
+  const R = await boot();
+  const btn = R.$('#view .lane > .accord-btn');
+  assert.ok(btn);
+  const was = btn.getAttribute('aria-expanded');
+  assert.match(btn.querySelector('.acc-t').textContent, /\d+件/);
+  R.click(btn);
+  const now = R.$('#view .lane > .accord-btn');
+  assert.notEqual(now.getAttribute('aria-expanded'), was);
+  R.click(`.row[data-id="${R.ids.b}"]`);
+  assert.ok(R.$('#sheet details.setwrap.acc > summary'));
+  R.stop();
+});
+
+test('進むボタン（Action Button）：矢印はしずくとして別に置き、押すと今までどおり進む', async () => {
+  const R = await boot();
+  R.click(`.row[data-id="${R.ids.a}"]`);
+  const b = R.$('#sheet .primary .big.actbtn');
+  assert.ok(b);
+  const drop = b.querySelector('.ab-drop');
+  assert.ok(drop.hasAttribute('data-glass-drop'));
+  assert.equal(drop.getAttribute('aria-hidden'), 'true');
+  /* 読み上げは文字だけ */
+  assert.equal(b.textContent.trim(), b.querySelector('.ab-l').textContent);
+  const act = b.dataset.act;
+  R.click(b);
+  await until(() => R.mutates().some((c) => c.args.op === act));
   R.stop();
 });

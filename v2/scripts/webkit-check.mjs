@@ -141,14 +141,66 @@ for (const t of ['events', 'route', 'info']) {
   await wait(400);
 }
 check('詳細のタブを切り替えられる', await page.locator('#sheet .tab-pane').count() === 1);
-const due = page.locator('#coDueD');
-if (await due.count()) {
-  await due.fill('2026-12-24');
-  await page.click('#sheet [data-act="set-due"]');
+/* 層の高さ：開いた一覧・リール（4段目）＜確認（5段目）＜お知らせ（6段目）。シート（3段目）より上 */
+const zOf = (sel) => page.evaluate((s) => { const e = document.querySelector(s); return e ? +getComputedStyle(e).zIndex || 0 : null; }, sel);
+/* 締切：日付のボタンからリールを開き、すぐ選べるボタンで入れて保存する。iPhone では押す動きを click で送る */
+const dueBtn = page.locator('#coDueWrap .dtf-btn');
+if (await dueBtn.count()) {
+  await dueBtn.dispatchEvent('click');
+  await page.waitForSelector('.reelmenu', { timeout: 3000 }).catch(() => {});
+  await wait(500);
+  const reel = await page.evaluate(() => {
+    const m = document.querySelector('.reelmenu');
+    if (!m) return null;
+    const r = m.getBoundingClientRect();
+    return { wheels: m.querySelectorAll('.wheel').length, quick: [...m.querySelectorAll('.rq')].map((b) => b.textContent), inView: r.top >= 0 && r.bottom <= innerHeight + 1 && r.height > 120 };
+  });
+  check('締切のリールが開く', reel && reel.wheels === 3, reel ? reel.wheels + '本の輪' : '開かない');
+  check('リールが画面の中に収まる', reel && reel.inView);
+  await shot('04b-reel');
+  const zSheet = await zOf('#sheet'), zMenu = await zOf('.reelmenu');
+  check('リールはシートより上（4段目）', zMenu > zSheet, zSheet + '＜' + zMenu);
+  await page.locator('.reelmenu .rq', { hasText: '明日 23:59' }).dispatchEvent('click');
+  await wait(400);
+  await page.locator('.reelmenu .rdone').dispatchEvent('click');
+  await wait(400);
+  check('リールを閉じると欄に日時が出る', /23:59/.test(await page.textContent('#coDueWrap .dtf-btn') || ''));
+  await page.locator('#sheet [data-act="set-due"]').dispatchEvent('click');
   await wait(1500);
   const toast = await page.textContent('#toast');
   check('締切を保存できる', /保存しました/.test(toast || ''), toast);
   check('保存のあとも設定の欄が残る', await page.locator('#setwrap #coPw').count() === 1);
+  /* 会社の削除はつまみを引く確認。確認はリールより上（5段目）、お知らせはさらに上（6段目） */
+  const del = page.locator('#sheet [data-act="delete-company"]');
+  if (await del.count()) {
+    await del.dispatchEvent('click');
+    await page.waitForSelector('.dlgwrap .dlg', { timeout: 3000 }).catch(() => {});
+    await wait(500);
+    const zDlg = await zOf('.dlgwrap'), zToast = await zOf('#toast');
+    check('確認の板が出る（5段目）', zDlg > zMenu && zToast > zDlg, zMenu + '＜' + zDlg + '＜' + zToast);
+    check('消す確認はつまみを引く形', (await page.locator('.dlgwrap .slide-knob').count()) === 1 && (await page.locator('.dlgwrap .dlg-ok').count()) === 0);
+    check('確認の間は後ろのシートを押せない', await page.evaluate(() => document.getElementById('sheet').hasAttribute('inert')));
+    await shot('04c-dialog');
+    await page.locator('.dlgwrap .dlg-no').dispatchEvent('click');
+    await wait(500);
+    check('「キャンセル」で確認が閉じ、詳細は残る', (await page.locator('.dlgwrap').count()) === 0 && (await page.locator('#sheet .card.detail').count()) === 1);
+  }
+  /* 業種の選ぶ欄：ボタンから一覧が開く */
+  await page.evaluate(() => { const d = document.getElementById('setwrap'); if (d && !d.open) d.open = true; });
+  await wait(300);
+  const ind = page.locator('#setwrap .gsel-btn').first();
+  if (await ind.count()) {
+    await ind.scrollIntoViewIfNeeded();
+    await wait(400);
+    await ind.dispatchEvent('click');
+    await page.waitForSelector('.selmenu .gopt', { timeout: 3000 }).catch(() => {});
+    await wait(400);
+    check('選ぶ欄の一覧が開く', await page.locator('.selmenu .gopt').count() > 1);
+    await shot('04d-select');
+    await page.keyboard.press('Escape');
+    await wait(400);
+    check('Esc で一覧だけ閉じる', (await page.locator('.selmenu').count()) === 0 && (await page.locator('#sheet .card.detail').count()) === 1);
+  }
 }
 await page.click('#sheet [data-act="close-detail"]');
 await wait(900);

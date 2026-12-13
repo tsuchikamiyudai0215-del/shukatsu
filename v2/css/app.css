@@ -80,6 +80,11 @@
   --pad-card:20px;   /* カードの余白 */
   --r-in-sheet:max(var(--r-min), calc(var(--r-sheet) - var(--pad-sheet)));
   --r-in-card:max(var(--r-min), calc(var(--r-card) - var(--pad-card)));
+  /* squircle（superellipse(2)）は同じ半径でも角の近くまで直線が伸びて、丸より尖って見える。
+     角の形が効くブラウザでだけ、目で見て丸の 20px と同じ柔らかさになる大きさに替える（ファイルの最後で使う） */
+  --r-in-sheet-sq:32px;
+  /* リールの板：中の丸いボタン（半径 20px・すき間 11px）と同心に見える大きさ */
+  --r-float-sq:46px;
   /* まとまりとまとまりの間（上の帯と次の締切など）。iPhone の設定の段落の間くらい */
   --gap-section:22px;
   /* 詳細のタブの溝の高さ（つまみ 39px ＋ 下の 2px）。下の欄はこの分だけタブの裏へ伸ばす */
@@ -122,18 +127,28 @@
 @supports (corner-shape: squircle){
   .row,.coRow,.hero,.stripitem,.pcard,.card,.spotbox,.setupBox,.ig,
   .gh,.big,.f,.tabbar,.seg,.pill,.chiprow button,
-  .sideclose,#toast,#stale,#ptr,#side,.setupErr,.logo.mono{
+  .sideclose,#toast,#stale,#ptr,#side,.setupErr,.logo.mono,
+  .dlg,.gmenu,.gopt,.wband,details.acc > summary{
     corner-shape:squircle;
   }
   /* ピル（丸い端）と正円は、ガラスと同じ自然な丸端にする。squircle のピルは端が平たくなり、ガラスの半円とずれる */
-  .tabbar,.seg,.pill,.chiprow button,.gh,.btngroup,.tabseg,.glass-on .big{corner-shape:round}
+  .tabbar,.seg,.pill,.chiprow button,.gh,.btngroup,.tabseg,.glass-on .big,
+  .slide,.slide-knob,.qbud,.rq,.rfoot button,.dlg-btns .big,.fclear,.ab-drop,.lane > .accord-btn{corner-shape:round}
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-/* スクロールバーの見た目は実際にスクロールする枠だけに付け、全要素への擬似要素照合を避ける */
-html,.tab-pane,#qres,.sug,#addCard{scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.18) transparent}
-html::-webkit-scrollbar,.tab-pane::-webkit-scrollbar,#qres::-webkit-scrollbar,.sug::-webkit-scrollbar,#addCard::-webkit-scrollbar{width:6px;height:6px}
-html::-webkit-scrollbar-track,.tab-pane::-webkit-scrollbar-track,#qres::-webkit-scrollbar-track,.sug::-webkit-scrollbar-track,#addCard::-webkit-scrollbar-track{background:transparent}
-html::-webkit-scrollbar-thumb,.tab-pane::-webkit-scrollbar-thumb,#qres::-webkit-scrollbar-thumb,.sug::-webkit-scrollbar-thumb,#addCard::-webkit-scrollbar-thumb{background:rgba(255,255,255,.2);border-radius:999px}
+/*
+ * スクロールバー。見た目は実際にスクロールする枠だけに付け、全要素への擬似要素照合を避ける。
+ * 縦は 6px の丸い半透明のつまみだけにして、溝は透かす。Windows の太い四角いバーだと、板の丸い角や余白が崩れる。
+ * 横はアプリのどこでも出さない（横に送る所は指やホイールで送る。.chiprow）。
+ * Edge・Chrome は scrollbar-width を指定すると ::-webkit-scrollbar を無視して 10px の太さになるので、標準の指定は ::-webkit-scrollbar が無いブラウザ（Firefox）にだけ書く
+ */
+html::-webkit-scrollbar,.tab-pane::-webkit-scrollbar,#qres::-webkit-scrollbar,.gmenu-in::-webkit-scrollbar,#addCard::-webkit-scrollbar{width:6px;height:0}
+html::-webkit-scrollbar-track,.tab-pane::-webkit-scrollbar-track,#qres::-webkit-scrollbar-track,.gmenu-in::-webkit-scrollbar-track,#addCard::-webkit-scrollbar-track{background:transparent}
+html::-webkit-scrollbar-thumb,.tab-pane::-webkit-scrollbar-thumb,#qres::-webkit-scrollbar-thumb,.gmenu-in::-webkit-scrollbar-thumb,#addCard::-webkit-scrollbar-thumb{background:rgba(255,255,255,.2);border-radius:999px}
+html::-webkit-scrollbar-corner,.tab-pane::-webkit-scrollbar-corner,#qres::-webkit-scrollbar-corner,.gmenu-in::-webkit-scrollbar-corner,#addCard::-webkit-scrollbar-corner{background:transparent}
+@supports not selector(::-webkit-scrollbar){
+  html,.tab-pane,#qres,.gmenu-in,#addCard{scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.18) transparent}
+}
 
 html{background:var(--ink);-webkit-text-size-adjust:100%;scroll-padding-bottom:120px;
   /* clip は hidden と違ってスクロール枠を作らない。
@@ -156,7 +171,7 @@ button,select,input{font-family:var(--body)}
    数字が変わっても横に揺れず、上下の行で桁がそろう */
 .cd,.day b,.day .today,.stripitem .d,.pcard .num,.pgrid b,.pmini b,.rateNum,.xCell b,.xCell i,
 .brkRow>span:last-child,.coHd>span:last-child,.coIt .cn,.coIt .cdt,.chiprow button b,.cnt,.sgn,.evd,
-.dtf .dtf-t,.idval{font-variant-numeric:tabular-nums}
+.dtf .dtf-tv,.wi,.idval{font-variant-numeric:tabular-nums}
 
 /* ---------- splash ---------- */
 #splash{position:fixed;inset:0;z-index:var(--z-splash);background:var(--ink);
@@ -576,7 +591,7 @@ input[type="date"],input[type="time"]{
 .pmini b{font-family:var(--disp);font-size:15px;font-weight:700;margin-left:4px}
 .pfoot{margin-top:10px;font-size:11.5px;opacity:.72;line-height:1.5}
 .netlog{margin:8px 0 24px;font-size:11px;color:var(--dim)}
-.netlog summary{text-align:center;cursor:pointer;padding:8px 0;font-family:var(--mono);letter-spacing:.06em}
+.netlog > summary{font-family:var(--mono);font-size:11px;letter-spacing:.06em}
 .netrows{margin-top:6px;font-family:var(--mono);line-height:1.7}
 .netrows > div{display:grid;grid-template-columns:auto auto 1fr auto;gap:10px;padding:2px 0;
   border-bottom:1px solid var(--line)}
@@ -608,7 +623,7 @@ input[type="date"],input[type="time"]{
 
 /* 結果までの日数の会社ごと。押すとその会社の詳細が開く */
 .spdco{margin-top:14px;padding-top:10px;border-top:1px solid var(--line-soft)}
-.spdco summary{cursor:pointer;font-family:var(--mono);font-size:11px;color:var(--muted);letter-spacing:.06em;padding:4px 0}
+.spdco > summary{font-family:var(--mono);font-size:11px;letter-spacing:.06em}
 .coNote{font-size:10.5px;color:var(--dim);margin-top:4px}
 /* 会社ごとの行も、一覧の行と同じ平らな材質。線で区切らず、薄い面と細い縁で1社ずつまとめ、押した所から光らせる */
 .coRow{position:relative;cursor:pointer;padding:10px 12px;margin:0 -4px 6px;contain:layout paint style;
@@ -704,7 +719,14 @@ input[type="date"],input[type="time"]{
 .view .lanes.filt-in-b .lane:not(.is-filt-hidden) .row:not([data-still]){animation-name:enterUp2 !important}
 .accord-btn{width:100%;background:none;border:none;text-align:left;cursor:pointer;padding:0;color:var(--muted);
   transition:transform .42s var(--spring),opacity .2s var(--ease)}
-.accord-btn:focus-visible{border-radius:var(--r-min)}
+/* Accordion：見出しは L3 の小さなピル。矢印は開くと下を向く */
+.lane > .accord-btn{display:inline-flex;width:auto;padding:7px 13px 7px 12px;border-radius:var(--r-chip);
+  background:var(--surface);box-shadow:var(--tile-rim);font-family:var(--body);font-size:12.5px;font-weight:var(--w-semibold)}
+.accord-btn .acc-ch{flex:0 0 auto;transition:transform .45s var(--spring)}
+.accord-btn[aria-expanded="true"] .acc-ch{transform:rotate(90deg)}
+.lane > .rows.acc-in{animation:accRows .42s var(--spring) both}
+@keyframes accRows{from{opacity:0;transform:translate3d(0,-8px,0)}}
+.accord-btn:focus-visible{border-radius:var(--r-chip)}
 .accord-btn:active{transform:scale(.98);opacity:.8;transition:transform .1s var(--press)}
 
 /* ---------- spotlight ---------- */
@@ -713,8 +735,11 @@ input[type="date"],input[type="time"]{
   background:var(--panel) padding-box,var(--rim) border-box;
   border:1px solid transparent;box-shadow:var(--glass-drop-lg);
   animation:popIn .42s var(--spring)}
-.spotbox input{width:100%;background:none;border:none;border-bottom:1px solid var(--line-soft);
-  padding:18px 20px;color:var(--text);font-size:17px;outline:none}
+/* 検索の欄（Search）。虫めがね・打つ所・区分のしずくを1列に並べる */
+.qfield{position:relative;display:flex;align-items:center;gap:10px;padding:0 12px 0 18px;border-bottom:1px solid var(--line-soft)}
+.qfield .qic{flex:0 0 auto;color:var(--muted)}
+.spotbox input{flex:1 1 auto;width:100%;min-width:0;background:none;border:none;
+  padding:18px 0;color:var(--text);font-size:17px;outline:none}
 #qres{max-height:52vh;max-height:52dvh;overflow-y:auto}
 /* ガラスが描けたら、検索の板と詳細のシートは切り取らない。overflow:clip は縁の内側で切るので、ガラスの外周の光が 1px 削られ、
    角の弧だけが残って途切れた光に見えた。背景はガラスが描くので切る理由がない。中でスクロールする欄に角を持たせる */
@@ -728,42 +753,26 @@ input[type="date"],input[type="time"]{
 #qres .qs{margin-left:auto;font-size:11px;color:var(--muted)}
 .qempty{padding:22px;color:var(--dim);font-size:13px;text-align:center}
 
-/* 会社名の候補 */
-.sug{display:none;flex-direction:column;gap:4px;margin-top:8px;max-height:230px;overflow-y:auto}
-.sug.on{display:flex}
-.sug button{display:block;width:100%;text-align:left;cursor:pointer;color:var(--text);
-  background:rgba(255,255,255,.06);border:1px solid var(--line);border-radius:var(--r-field);
-  padding:10px 13px;transition:background .16s var(--ease),transform .42s var(--spring)}
-.sug button:active{transform:scale(.98);background:rgba(255,255,255,.12);
-  transition:transform .1s var(--press)}
-.sug .sl{font-size:14px;font-weight:600;display:block}
-.sug .sd{font-size:11px;color:var(--muted);display:block;margin-top:3px;line-height:1.5;
+/* 会社名の候補（欄から開く一覧の中。形は下の「開いた一覧」） */
+.sugmenu .gopt{display:block;padding:9px 14px;min-height:0}
+.sugmenu .sl{font-size:14px;font-weight:600;display:block}
+.sugmenu .sd{font-size:11px;color:var(--muted);display:block;margin-top:3px;line-height:1.5;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* 詳細の下半分。普段は畳んでおく */
 .setwrap{margin-top:30px;padding-top:6px}
-.setwrap > summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px;
-  padding:12px 0;font-family:var(--mono);font-size:11px;letter-spacing:.14em;color:var(--muted);
-  transition:color .18s var(--ease)}
-.setwrap > summary::-webkit-details-marker{display:none}
-.setwrap > summary::after{content:'▸';margin-left:auto;font-size:11px;transition:transform .2s var(--ease)}
-.setwrap[open] > summary::after{transform:rotate(90deg)}
-.setwrap > summary:hover{color:var(--text)}
+.setwrap > summary{font-family:var(--mono);font-size:11px;letter-spacing:.14em}
 
-/* 日付＋時刻。時刻はスクロールで合わせず、一覧から選ぶ */
-.dtf{display:flex;gap:8px;align-items:center;margin-top:8px}
-.dtf .dtf-d{flex:1 1 auto;min-width:0;margin:0}
-/* 時と分の箱。中のプルダウンは枠も矢印も消して、数字だけを並べる（押せば一覧が開く） */
-.dtf .dtf-tm{flex:0 0 auto;width:auto;margin:0;padding:0 14px;display:flex;align-items:center;gap:2px}
-.dtf .dtf-tm:focus-within{border-color:var(--blue)}
-.dtf .dtf-t{-webkit-appearance:none;appearance:none;background:none;border:none;outline:none;color:var(--text);
-  width:2.3em;margin:0;padding:13px 0;font-family:var(--mono);font-size:15px;text-align:center;text-align-last:center;cursor:pointer}
-.dtf .dtf-t option{background:var(--n-4);color:#fff}
-.dtf .dtf-c{color:var(--muted);font-family:var(--mono);font-size:15px}
-.dtf.no-time .dtf-tm{display:none !important}
-/* 分を自分で入れる欄。プルダウンと同じ幅 */
-.dtf .dtf-own{cursor:text;-moz-appearance:textfield}
-.dtf .dtf-own::-webkit-inner-spin-button,.dtf .dtf-own::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+/* 日付＋時刻。押すと日時のリール（js/ui/reel.js）が開くボタン1つにまとめる */
+.dtf{margin-top:8px}
+.dtf .dtf-btn{display:flex;align-items:center;gap:10px;margin:0;cursor:pointer;text-align:left;font-family:var(--body)}
+.dtf-ic{flex:0 0 auto;color:var(--muted)}
+.dtf-dv{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dtf-dv.ph{color:var(--dim)}
+.dtf-tv{flex:0 0 auto;font-family:var(--mono);font-size:15px;padding-left:12px;border-left:1px solid var(--line)}
+/* 終日（時刻を使わない）と、日付が空のときは時刻を出さない */
+.dtf.no-time .dtf-tv,.dtf-dv.ph ~ .dtf-tv{display:none}
+.dtf-btn.menu-open{border-color:var(--blue)}
 
 /* ---------- 詳細のまとまり（iPhone の「探す」「設定」と同じ並べ方） ----------
    頭に色の丸いアイコンと太字の見出し、その下に行を並べ、行の間は左右を空けた細い線で区切る */
@@ -834,6 +843,9 @@ input[type="date"],input[type="time"]{
 /* 帯の色（--l2-veil）はシートの地と同じにする。ガラスのシートでは、下で地の黒に合わせる */
 .primary{position:sticky;bottom:-32px;z-index:3;margin:14px 0 -20px;padding:12px 0 20px;
   background:linear-gradient(180deg,transparent 0%,var(--l2-veil) 18px)}
+/* 帯は下の余白（20px）まで塗るので、すぐ下のカードがそこにもぐると、上の角が帯に隠れて欠けて見える。
+   すぐ下のカードの上の余白を帯の下の余白と同じにして、帯の下の端とカードの上の端をちょうど接させる */
+.primary + .ig{margin-top:20px}
 
 /* 「取り消す」付きのお知らせ。押せるようにする */
 /* 左端を画面の真ん中に置いているので、幅を中身に合わせないと画面の半分で折り返す */
@@ -921,7 +933,7 @@ input[type="date"],input[type="time"]{
 /* ガラスのスイッチは input が透明で上に重なっているので、包みの方に輪を出す */
 .glass-sw:has(> input.sw:focus-visible){outline:2px solid var(--focus-ring);outline-offset:2px;border-radius:var(--r-chip)}
 /* 入力欄は、ふだんの青い縁で選んでいるのが分かるので、輪は重ねない */
-.f:focus-visible,.spotbox input:focus-visible,.dtf .dtf-t:focus-visible,.dtf .dtf-own:focus-visible{outline:none}
+.f:not(button):focus-visible,.spotbox input:focus-visible{outline:none}
 /* ガラスでない部品は、輪の外にうっすら光をにじませる（ガラスの部品は box-shadow を消されるので輪だけ） */
 :where(.row,.coRow,.stripitem,.hero,.gh,.big,.sideclose,.chiprow button):not([data-glass-ready]):focus-visible{
   box-shadow:0 0 0 5px var(--focus-glow)}
@@ -1184,3 +1196,260 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 .hero[data-glass-ready]:active{transform:none;opacity:1}
 /* ボタンのガラスは押すとエンジンが host ごとふくらませる。CSS の縮みが逆向きに重なるので、ガラスのときはやめる */
 :is(.big,.gh,.sideclose,.btngroup)[data-glass-ready]:active{transform:none}
+
+/* =====================================================================
+   Phase 2：Liquid Glass UI の部品（確認・開いた一覧・日時のリール・選ぶ欄・入力欄のしずく・検索のしずく・
+   開け閉め・進むボタン）。ガラスは js/ui/glass.js の RULES が付ける。ここは、ガラスが無いとき
+   （WebGL2 無し・視差効果を減らす・透明度を下げる）にもそのまま使える見た目と、動き
+   ===================================================================== */
+
+/* ---------- ⑤ 確認（Dialog）---------- */
+.dlgwrap{position:fixed;inset:0;z-index:var(--z-dialog);display:flex;align-items:center;justify-content:center;
+  padding:24px 20px calc(24px + env(safe-area-inset-bottom))}
+.dlgveil{position:absolute;inset:0;background:rgba(0,0,0,.55);animation:glassFade .2s var(--ease) both}
+.dlg{position:relative;width:100%;max-width:360px;padding:24px var(--pad-card) var(--pad-card);border-radius:var(--r-card);
+  border:1px solid transparent;background:var(--panel) padding-box,var(--rim) border-box;box-shadow:var(--glass-drop-lg);
+  animation:dlgIn .45s var(--spring) both}
+/* 少し大きく出て、落ち着く（ライブラリの Dialog：「サイズを少し越えてから止まる」） */
+.glass-on .dlg{animation:glassGrow .6s var(--glass-bounce) both,glassFade .2s var(--ease) both}
+@keyframes dlgIn{from{opacity:0;transform:scale(.92)}to{opacity:1;transform:none}}
+.dlgwrap.out{pointer-events:none}
+.dlgwrap.out .dlg{animation:dlgOut .18s var(--ease) both}
+.dlgwrap.out .dlgveil{animation:dlgVeilOut .18s var(--ease) both}
+@keyframes dlgOut{to{opacity:0;transform:scale(.96)}}
+@keyframes dlgVeilOut{to{opacity:0}}
+.dlg-t{font-size:17px;font-weight:var(--w-bold);line-height:var(--lh-ui);text-align:center}
+.dlg-m{font-size:14px;line-height:var(--lh-body);white-space:pre-line;text-align:center;overflow-wrap:anywhere}
+.dlg-t + .dlg-m{margin-top:8px;color:var(--ios-label2)}
+.dlg-btns{display:flex;gap:10px;margin-top:22px}
+/* 中のボタンはピル。板の角（24）と余白（20）から、同心の丸みより丸いピルにする */
+.dlg-btns .big{flex:1 1 0;margin:0;padding:14px 0;border-radius:var(--r-chip)}
+.dlg .dlg-no{background:var(--ios-fill);color:var(--text);font-weight:var(--w-medium)}
+.dlg .dlg-ok.blue{background:var(--blue);color:#fff}
+.dlg .dlg-ok.red{background:var(--hot);color:#fff}
+
+/* ---------- ⑤ つまみを右端まで引いて決める（Slide to Confirm）---------- */
+.slide{--knob:52px;position:relative;height:60px;margin-top:22px;padding:4px;border-radius:var(--r-chip);
+  background:rgba(255,255,255,.08);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.14),inset 0 1px 2px rgba(0,0,0,.35);
+  overflow:hidden;overflow:clip;touch-action:none;-webkit-user-select:none;user-select:none;
+  transition:transform .5s var(--spring)}
+/* 指の下で溝が少しふくらむ（ライブラリ：「膜のように溝と塗りがふくらむ」） */
+.slide.held{transform:scale(1.015,1.06)}
+/* 塗りは、つまみの右の端まで。少し遅れてついてくる */
+.slide-fill{position:absolute;left:0;top:0;bottom:0;width:calc(var(--knob) + 8px);border-radius:inherit;
+  background:rgba(10,132,255,.55);transition:width .14s var(--ease)}
+.slide.red .slide-fill{background:rgba(255,69,58,.55)}
+.slide.springing .slide-fill{transition:width .55s var(--spring)}
+.slide.done .slide-fill{width:100% !important;background:var(--blue)}
+.slide.red.done .slide-fill{background:var(--hot)}
+.slide-lab{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding-left:var(--knob);
+  font-size:14px;font-weight:var(--w-semibold);color:var(--muted);pointer-events:none;
+  opacity:calc(1 - var(--slide-t, 0) * 1.6);
+  /* 文字の上を光の帯が流れ続ける（shimmer） */
+  background:linear-gradient(100deg,var(--muted) 40%,#fff 50%,var(--muted) 60%) 0 0/300% 100% no-repeat;
+  -webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;
+  animation:slideShimmer 2.6s linear infinite}
+@keyframes slideShimmer{from{background-position:100% 0}to{background-position:-50% 0}}
+.slide-knob{position:relative;z-index:1;width:var(--knob);height:var(--knob);padding:0;border:none;border-radius:50%;
+  display:grid;place-items:center;color:#111;cursor:grab;touch-action:none;
+  background:linear-gradient(180deg,#FFFFFF 0%,#E4E4E4 100%);box-shadow:0 2px 10px rgba(0,0,0,.45),inset 0 1px 0 #fff;
+  will-change:transform}
+.slide.held .slide-knob{cursor:grabbing}
+.slide.springing .slide-knob{transition:transform .6s var(--spring)}
+/* ふだんは白いすりガラス。ガラスの文字の色は暗くする（ライブラリは白いガラスに黒い矢印） */
+.glass-on .slide-knob{--glass-tint:#F2F2F2}
+.slide-knob svg path{transition:opacity .2s var(--ease),stroke-dashoffset .32s var(--ease)}
+.slide-ok{opacity:0;stroke-dasharray:24;stroke-dashoffset:24}
+.slide.done .slide-ch{opacity:0}
+.slide.done .slide-ok{opacity:1;stroke-dashoffset:0}
+.slide.done .slide-knob{color:var(--blue);animation:knobDone .5s var(--glass-bounce, var(--spring)) both}
+.slide.red.done .slide-knob{color:var(--hot)}
+@keyframes knobDone{0%{scale:1}40%{scale:1.12}100%{scale:1}}
+.slide-knob:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
+
+/* ---------- ④ 開いた一覧（Popover・Dropdown Menu・Select の一覧・日時のリール）---------- */
+.gmenu{position:fixed;left:0;top:0;z-index:var(--z-menu);max-height:60vh;display:flex;flex-direction:column;overflow:hidden;overflow:clip;
+  padding:6px;border-radius:var(--r-card);border:1px solid transparent;
+  background:linear-gradient(180deg,rgba(46,46,46,.97) 0%,rgba(34,34,34,.97) 100%) padding-box,var(--rim) border-box;
+  box-shadow:0 18px 48px -12px rgba(0,0,0,.8);transform-origin:var(--menu-origin,50% 0);-webkit-tap-highlight-color:transparent;
+  --menu-from:-10px}
+/*
+ * スクロールは板の中の箱でする。板そのものをスクロールさせると、スクロールバーの溝にはガラス（板の子の canvas）が描かれず、
+ * 後ろが直角の四角のまま角に出る。中の箱なら、バーは板の余白の内側に収まり、ガラスも中身と一緒に動かない
+ */
+.gmenu-in{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+.gmenu[data-side="top"]{--menu-from:10px}
+/*
+ * 開く：ボタンの側（--menu-origin、popover.js が入れる）から、少し小さく薄い所で広がって出る。閉じるときは同じ道を戻る（menuOut）。
+ * 角の丸みは動かさず、縦横は同じ倍率にする（角の形が最初から最後まで変わらず、ガラスも同じ角のまま描ける）。
+ * 中の選択肢は、首がちぎれたあとに1つずつ降りてくる
+ */
+.gmenu.opening{animation:menuIn .5s var(--spring) both}
+.glass-on .gmenu.opening{animation:menuIn .62s var(--glass-bounce) both}
+/* 閉じる動きは別の名前にする。同じ名前の reverse に替えるだけだと、ブラウザは動きを流し直さず、終わった形へ一瞬で飛ぶ */
+.gmenu.closing{animation:menuOut .22s var(--ease) both;pointer-events:none}
+@keyframes menuIn{
+  from{opacity:0;transform:translate3d(0,var(--menu-from),0) scale(.9)}
+  45%{opacity:1}
+  to{opacity:1;transform:none}}
+@keyframes menuOut{
+  from{opacity:1;transform:none}
+  to{opacity:0;transform:translate3d(0,var(--menu-from),0) scale(.9)}}
+.gmenu.opening .gopt,.gmenu.opening .rq{animation:optIn .32s var(--ease) both;animation-delay:calc(140ms + var(--i, 0) * 26ms)}
+.gmenu.opening .reel{animation:optIn .32s var(--ease) .12s both}
+@keyframes optIn{from{opacity:0;transform:translate3d(0,-5px,0)}}
+/* 首：ボタンと一覧の間で伸びて、細くなってちぎれる。閉じるときは逆に流れて、一覧をボタンへ吸い戻す */
+.gneck{position:fixed;z-index:var(--z-menu);pointer-events:none;border-radius:var(--r-chip);opacity:0;
+  background:rgba(120,120,120,.5);transform-origin:50% 0}
+.gneck[data-side="top"]{transform-origin:50% 100%}
+.gneck.opening{animation:neckSnap .46s var(--ease) both}
+.gneck.closing{animation:neckBack .22s var(--ease) both}
+@keyframes neckSnap{
+  0%{opacity:1;transform:scale(1,0)}
+  35%{opacity:1;transform:scale(.7,1)}
+  68%{opacity:1;transform:scale(.14,1)}
+  70%,100%{opacity:0;transform:scale(0,1)}}
+/* neckSnap を逆に流したもの（ちぎれた首がつながり直して、一覧をボタンへ吸い戻す） */
+@keyframes neckBack{
+  0%,30%{opacity:0;transform:scale(0,1)}
+  32%{opacity:1;transform:scale(.14,1)}
+  65%{opacity:1;transform:scale(.7,1)}
+  100%{opacity:1;transform:scale(1,0)}}
+
+/* 選ぶ欄の一覧（Select・Dropdown Menu）。中の角は、板の角（24）から余白（6）を引いて同心にする */
+.selist{display:flex;flex-direction:column;gap:2px}
+.gopt{display:flex;align-items:center;gap:10px;width:100%;min-height:42px;padding:0 12px 0 14px;border:none;
+  border-radius:calc(var(--r-card) - 6px);background:none;color:var(--text);font-size:14px;text-align:left;cursor:pointer;
+  transition:background .14s var(--ease)}
+.gopt > span{flex:1 1 auto;min-width:0}
+.gopt:hover,.gopt:focus-visible{background:rgba(255,255,255,.1)}
+.gopt:focus-visible{outline:none;box-shadow:inset 0 0 0 2px var(--focus-ring)}
+.gopt:active{background:rgba(255,255,255,.16)}
+.gopt-ck{flex:0 0 auto;color:var(--blue);opacity:0}
+.gopt[aria-selected="true"]{font-weight:var(--w-semibold)}
+.gopt[aria-selected="true"] .gopt-ck{opacity:1}
+
+/* ---------- 選ぶ欄（Select）のボタン ---------- */
+.gsel{position:relative;min-width:0}
+.gsel-native{display:none}
+.gsel .gsel-btn{display:flex;align-items:center;gap:8px;margin:0;cursor:pointer;text-align:left;font-family:var(--body)}
+.gsel-v{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gsel-ch{flex:0 0 auto;color:var(--muted);transition:transform .45s var(--spring)}
+.gsel-btn.menu-open{border-color:var(--blue)}
+.gsel-btn.menu-open .gsel-ch{transform:rotate(180deg)}
+
+/* ---------- ④ 日時のリール（Date Reel）---------- */
+.reelmenu{padding:10px}
+/* 5段見せて、真ん中の段（帯）に止まった値が選んだ値。帯は平らな塗りで、ガラスにはしない（ライブラリと同じ） */
+.reel{--item:36px;position:relative;display:flex;align-items:stretch;gap:2px;height:calc(var(--item) * 5);padding:0 4px}
+.wheel{position:relative;z-index:1;flex:1 1 0;min-width:0;height:100%;overflow-y:auto;overscroll-behavior:contain;
+  scroll-snap-type:y mandatory;scrollbar-width:none;border-radius:var(--r-min);
+  -webkit-mask-image:linear-gradient(180deg,transparent 0,#000 34%,#000 66%,transparent 100%);
+  mask-image:linear-gradient(180deg,transparent 0,#000 34%,#000 66%,transparent 100%)}
+.wheel::-webkit-scrollbar{display:none}
+.wheel.wd{flex:1.8 1 0}
+.wheel:focus-visible{outline:2px solid var(--focus-ring);outline-offset:-2px}
+.wtrack{padding:calc(var(--item) * 2) 0}
+.wi{height:var(--item);display:flex;align-items:center;justify-content:center;scroll-snap-align:center;
+  font-size:17px;color:var(--text);white-space:nowrap;cursor:pointer;backface-visibility:hidden}
+.wheel.wd .wi{font-size:15px}
+.wcolon{position:relative;z-index:1;align-self:center;font-family:var(--mono);font-size:17px;color:var(--muted)}
+.wband{position:absolute;left:0;right:0;top:calc(var(--item) * 2);height:var(--item);border-radius:14px;
+  background:rgba(255,255,255,.1);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.1);pointer-events:none}
+/* すぐ選べるボタン（「明日 23:59」など） */
+.rquick{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.rq{flex:1 1 auto;padding:9px 12px;border:none;border-radius:var(--r-chip);background:rgba(255,255,255,.1);color:var(--text);
+  font-size:12.5px;font-weight:var(--w-semibold);cursor:pointer;box-shadow:var(--btn-rim);
+  transition:transform .42s var(--spring),background .14s var(--ease)}
+.rq:active{transform:scale(.94);background:rgba(255,255,255,.18);transition:transform .1s var(--press)}
+.rfoot{display:flex;gap:8px;margin-top:10px}
+.rfoot button{flex:1 1 0;padding:11px 0;border:none;border-radius:var(--r-chip);font-size:14px;font-weight:var(--w-semibold);cursor:pointer;
+  transition:transform .42s var(--spring)}
+.rfoot button:active{transform:scale(.95);transition:transform .1s var(--press)}
+.rclear{background:none;color:var(--hot)}
+.rdone{background:var(--blue);color:#fff}
+
+/* ---------- 入力欄（Input・L3）---------- */
+/* シートの中の入力欄は、L2 の板の上でも文字が読めるよう、白をうっすら重ねた L3 の地に細い縁を付ける */
+.card .f,#side .f{box-shadow:var(--tile-rim)}
+[data-glass-look="pane"][data-glass-ready] .f,
+[data-glass-look="pane"][data-glass-ready] .ig .f{background:linear-gradient(180deg,rgba(255,255,255,.1) 0%,rgba(255,255,255,.065) 100%)}
+[data-glass-look="pane"][data-glass-ready] .f:focus{background:linear-gradient(180deg,rgba(255,255,255,.12) 0%,rgba(255,255,255,.08) 100%)}
+/* 消すボタンのしずく。文字があるときだけ、欄の右の端から芽吹く。空にすると首がもう一度伸びて、溶けて戻る */
+.fdrop-host{position:relative}
+.f.has-drop,#q.has-drop{padding-right:44px}
+.fclear{position:absolute;z-index:2;width:26px;height:26px;padding:0;border:none;border-radius:50%;
+  display:grid;place-items:center;color:var(--text);cursor:pointer;
+  background:rgba(255,255,255,.22);box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 1px 3px rgba(0,0,0,.3);
+  opacity:0;pointer-events:none;transform:translate3d(9px,0,0) scale(.2);
+  transition:transform .26s var(--ease),opacity .22s var(--ease)}
+.fclear.on{opacity:1;pointer-events:auto;transform:none;transition:transform .6s var(--spring),opacity .14s var(--ease)}
+.fclear:active{transform:scale(.88);transition:transform .1s var(--press)}
+.fclear svg{position:relative}
+/* 首：しずくの真ん中から欄の右の端まで。芽吹くと細くなってちぎれる */
+.fneck{position:absolute;left:50%;top:50%;width:calc(50% + 8px);height:12px;margin-top:-6px;border-radius:6px;
+  background:inherit;transform-origin:100% 50%;animation:fneckBack .26s var(--ease) both}
+.fclear.on .fneck{animation:fneckSnap .5s var(--ease) both}
+@keyframes fneckSnap{0%{transform:scale(1,1)}55%{transform:scale(1,.3)}57%,100%{transform:scale(1,0)}}
+@keyframes fneckBack{0%{transform:scale(1,0)}100%{transform:scale(1,1)}}
+
+/* ---------- 検索（Search）のしずく ---------- */
+.qbuds{display:flex;align-items:center;gap:6px;flex:0 0 auto}
+/* ふだんは欄の端に溶けていて、幅も無い。空のまま待つと、近いものから順に芽吹く */
+.qbud{height:30px;max-width:0;margin-left:-6px;padding:0;overflow:hidden;white-space:nowrap;border:none;border-radius:var(--r-chip);
+  background:rgba(255,255,255,.14);box-shadow:var(--btn-rim);color:var(--text);font-size:12px;font-weight:var(--w-semibold);cursor:pointer;
+  opacity:0;transform:translate3d(-10px,0,0) scale(.3);
+  transition:max-width .3s var(--ease),padding .3s var(--ease),margin .3s var(--ease),opacity .18s var(--ease),transform .3s var(--ease)}
+.qfield.budding .qbud,.qbud[aria-pressed="true"]{max-width:120px;margin-left:0;padding:0 12px;opacity:1;transform:none;
+  transition:max-width .55s var(--spring) calc(var(--k, 0) * 90ms),padding .55s var(--spring) calc(var(--k, 0) * 90ms),
+    margin .55s var(--spring) calc(var(--k, 0) * 90ms),opacity .2s var(--ease) calc(var(--k, 0) * 90ms),
+    transform .6s var(--spring) calc(var(--k, 0) * 90ms)}
+.qbud[aria-pressed="true"]{background:var(--blue);color:#fff}
+.qbud:active{scale:.92}
+
+/* ---------- 開け閉めする欄（Accordion・L3）---------- */
+/* 見出しは L3 のピルの形の板。矢印は開くと下を向く */
+details.acc > summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px;
+  padding:12px 16px;border-radius:var(--r-in-sheet);background:var(--mat-card);box-shadow:var(--tile-rim);color:var(--muted);
+  transition:color .18s var(--ease),transform .42s var(--spring)}
+details.acc > summary::-webkit-details-marker{display:none}
+details.acc > summary::after{content:'';flex:0 0 auto;margin-left:auto;width:7px;height:7px;
+  border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(-45deg);
+  transition:transform .45s var(--spring)}
+details.acc[open]:not(.acc-closing) > summary::after{transform:rotate(45deg) translate(-2px,-2px)}
+details.acc > summary:hover{color:var(--text)}
+details.acc > summary:active{transform:scale(.985);transition:transform .1s var(--press)}
+/* 伸び縮みしている間だけ、はみ出しを切る（fieldfx.js が高さを動かす） */
+details.acc.acc-moving{overflow:hidden;overflow:clip}
+details.acc.acc-moving:not(.acc-closing) > :not(summary){animation:optIn .36s var(--ease) both}
+.spdco > summary,.netlog > summary{padding:9px 14px}
+.netlog > summary{justify-content:center}
+.netlog > summary::after{margin-left:6px}
+
+/* ---------- 進むボタン（Action Button）---------- */
+/* 矢印は本体から離れたしずく。押すと本体に溶け込んでから進む（main.js が 0.24 秒待つ） */
+.big.actbtn{position:relative;display:flex;align-items:center;justify-content:center;padding-left:52px;padding-right:52px}
+.ab-l{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ab-drop{position:absolute;right:6px;top:50%;width:36px;height:36px;margin-top:-18px;border-radius:50%;
+  display:grid;place-items:center;background:rgba(255,255,255,.2);box-shadow:inset 0 1px 0 rgba(255,255,255,.3);
+  transition:transform .5s var(--spring),opacity .3s var(--ease),background .2s var(--ease)}
+.big.actbtn.merging .ab-drop{transform:translate3d(-14px,0,0) scale(.55);opacity:0}
+/* ガラスが描けたら、しずくの丸はガラスが描く */
+.glass-on .big.actbtn[data-glass-ready] .ab-drop{background:none;box-shadow:none}
+
+/* ---------- squircle の角の大きさ合わせ ----------
+   上の部品の規則より後ろに置く（同じ強さなので、前に置くと負ける）。角の形が効かないブラウザは丸のまま、元の半径で描く。
+   ガラスは CSS の半径と形を読むので、リールの板のガラスも同じ角になる */
+@supports (corner-shape: squircle){
+  .ig,details.acc > summary{border-radius:var(--r-in-sheet-sq)}
+  .reelmenu{border-radius:var(--r-float-sq)}
+}
+
+/* 透明度を下げる設定では、開いた一覧と確認の板を不透明にし、後ろの暗幕は濃くする。
+   上の部品の規則より後ろに置かないと、同じ強さの規則に負けて半透明のままになる */
+@media (prefers-reduced-transparency:reduce){
+  .gmenu{background:linear-gradient(var(--n-3),var(--n-3)) padding-box,var(--rim) border-box}
+  .dlg{background:linear-gradient(var(--n-2),var(--n-2)) padding-box,var(--rim) border-box}
+  .dlgveil{background:rgba(0,0,0,.85)}
+  .gneck{background:var(--n-3)}
+}
