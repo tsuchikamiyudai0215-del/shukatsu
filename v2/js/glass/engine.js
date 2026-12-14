@@ -1,6 +1,6 @@
 // MIT License — Copyright (c) 2026 Bilal Abdullah Gürşen。全文は js/glass/LICENSE にある。
 // 就活ボードへの移植：Liquid Glass UI（https://github.com/bilalgursen/liquid-glass）の engine.ts から型を外しただけのもの。
-// 中身は変えていない（import の行き先に .js を付けたのと、行末の空白を落としたのを除く）。11か所だけ足した（「就活ボード：」の印）：
+// 中身は変えていない（import の行き先に .js を付けたのと、行末の空白を落としたのを除く）。12か所だけ足した（「就活ボード：」の印）：
 // data-glass-alone の付いたボタンは、近くのガラスと溶け合わせない（cohere）。詳細の下に貼り付くボタンが、後ろを流れるボタンと溶けて形が崩れるため。
 // 別の板（シート・パネル）に乗ったガラスどうしは溶け合わせない（cohere の surfaceOf）。詳細シートのボタンが、シートの後ろに隠れた一覧のカードと溶けて、端の尖った六角形になったため。
 // レンズが squircle を渡したら、本体の角を CSS の corner-shape: squircle と同じ形で描く（uSquircle・sqRect）。円弧のままだと、角だけ CSS の輪郭とずれて途切れた光の弧が出たため。
@@ -12,6 +12,7 @@
 // resolveColor で #hex・rgb()/rgba()・基本色名を直接パースし、DOM 挿入と getImageData を避ける。
 // KHR_parallel_shader_compile が使える環境では、本体・mixer シェーダーのリンクを非同期で待ち、完了までは html.glass-on を付けずに CSS の見た目を保つ（ready()）。
 // このアプリでは一度も使わないシェーダー分岐（COHESION・bezel・GlassPopup の blob・複数しずくチェーン）を定数 0 にして、コンパイル時間とレジスタ圧を約 9 割減らす。
+// 手が空いたときに共有 canvas と大きいすりガラスの下書き（frostRoom）を画面の大きさぶん先に作り、初めて詳細を開くコマの GPU 待ち（約 100ms）をなくす（warmUp）。
 
 // Liquid Glass engine — one shared WebGL2 context that draws every glass surface on the
 // page and copies each result into the surface's own 2D <canvas>, so a page full of
@@ -2154,6 +2155,29 @@ function createEngine()                     {
   const views = new Set           ()
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
   let dead = false
+
+  // 就活ボード：大きいすりガラス（詳細シート・右パネル）を初めて描くとき、共有 canvas を伸ばし、すりガラスの下書き
+  // （frostRoom）を作る。そこで GPU の作業が終わるのを1回待つので、初回の準備がまとめて 100ms ほど出て、初めて詳細を
+  // 開くコマが引っかかる。手が空いたときに画面の大きさぶんを先に作っておき、開くときには待たないようにする
+  const warmUp = () => {
+    if (dead) return
+    const dpr = Math.min(window.devicePixelRatio || 1, 2)
+    const w = Math.ceil(window.innerWidth * dpr)
+    const h = Math.ceil(window.innerHeight * dpr)
+    if (glCanvas.width < w) glCanvas.width = w
+    if (glCanvas.height < h) glCanvas.height = h
+    // 下書きはいちばん粗くても 2 画素で 1 つ（FROST_PASS.texel）なので、半分の大きさがあれば足りる。
+    // 描いている最中の束縛を崩さないよう、使うテクスチャの番号と束縛を元に戻す
+    const unit = gl.getParameter(gl.ACTIVE_TEXTURE)
+    gl.activeTexture(gl.TEXTURE3)
+    const held = gl.getParameter(gl.TEXTURE_BINDING_2D)
+    frostRoom(Math.ceil(w / 2) + 1, Math.ceil(h / 2) + 1)
+    gl.activeTexture(gl.TEXTURE3)
+    gl.bindTexture(gl.TEXTURE_2D, held)
+    gl.activeTexture(unit)
+  }
+  if (window.requestIdleCallback) window.requestIdleCallback(warmUp, { timeout: 3000 })
+  else window.setTimeout(warmUp, 1000)
 
   // 就活ボード：#hex・rgb()/rgba()・基本色名は DOM 挿入と getImageData を通さずに直接パースする
   const fastColor = (css) => {

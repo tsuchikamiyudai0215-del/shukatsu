@@ -613,3 +613,27 @@ test('軽量化：onScroll・restyle・resolveColor 高速化・非同期シェ�
   assert.match(layerSrc, /restyleRef/);
   assert.match(domSrc, /glassClean/);
 });
+
+test('軽量化：手が空いたときに共有 canvas とすりガラスの下書きを先に作り、初めて詳細を開くコマで GPU を待たない', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../js/glass/engine.js'), 'utf8');
+  const at = src.indexOf('const warmUp = () => {');
+  assert.ok(at > 0, 'warmUp が無い');
+  const body = src.slice(at, src.indexOf('\n  }\n', at));
+  /* 画面の大きさ（devicePixelRatio は描くときと同じく 2 まで）ぶん伸ばし、下書きは半分の大きさで作る */
+  assert.match(body, /Math\.min\(window\.devicePixelRatio \|\| 1, 2\)/);
+  assert.match(body, /if \(glCanvas\.width < w\) glCanvas\.width = w/);
+  assert.match(body, /if \(glCanvas\.height < h\) glCanvas\.height = h/);
+  assert.match(body, /frostRoom\(Math\.ceil\(w \/ 2\) \+ 1, Math\.ceil\(h \/ 2\) \+ 1\)/);
+  /* 消えたエンジンでは何もしない。描いている途中の束縛を崩さない */
+  assert.match(body, /if \(dead\) return/);
+  assert.match(body, /gl\.bindTexture\(gl\.TEXTURE_2D, held\)/);
+  assert.match(body, /gl\.activeTexture\(unit\)/);
+  /* 手が空いたときに回す。requestIdleCallback が無いブラウザ（Safari）は少し待ってから */
+  assert.match(src, /window\.requestIdleCallback\(warmUp, \{ timeout: 3000 \}\)/);
+  assert.match(src, /else window\.setTimeout\(warmUp, 1000\)/);
+  /* frostRoom と dead より後ろで組み立てる（呼ぶ前に中身がそろっている） */
+  assert.ok(src.indexOf('const frostRoom = ') < at && src.indexOf('let dead = false') < at);
+  /* 移植ファイルの頭の一覧に書いてある */
+  assert.match(src.slice(0, 3000), /12か所だけ足した/);
+  assert.match(src.slice(0, 3000), /warmUp/);
+});
