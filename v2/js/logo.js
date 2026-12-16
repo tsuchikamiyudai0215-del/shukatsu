@@ -389,7 +389,8 @@ export function hydrate(list) {
       /* 探している間に手動で入れられたら、上書きしない */
       if (!now || isManual(now) || now.logo) return;
       store.setLogoLocal(c.id, url, false);
-      if (url !== 'none') paint(store.company(c.id));
+      /* 見つからなかったときも塗り直す。探す間のつなぎのアイコンを頭文字に替える */
+      paint(store.company(c.id));
       await store.saveLogo(c.id, url, false).catch(() => {});
     });
   });

@@ -339,7 +339,9 @@ test('通信の記録：記録タブの下に出す。鍵や送った中身は�
   const log = JSON.parse(R.w.localStorage.getItem('sk2_netlog'));
   assert.deepEqual(log.map((x) => x.what), ['起動', 'getData']);
   assert.match(log[1].result, /^ok \d+社$/);
-  log.forEach((x) => assert.deepEqual(Object.keys(x).sort(), ['bg', 'ms', 'result', 't', 'what']));
+  log.forEach((x) => assert.deepEqual(Object.keys(x).sort(), ['bg', 'ms', 'ng', 'result', 't', 'what']));
+  /* 失敗だけを赤くする。送り直しや起動のお知らせは赤くしない */
+  assert.deepEqual(log.map((x) => x.ng), [0, 0]);
   R.click('#tb-pass');
   assert.match(R.$('.netlog summary').textContent, /通信の記録/);
   assert.equal(R.$$('.netrows > div').length, 2);
@@ -1227,6 +1229,32 @@ test('パスワード：伏せ字の欄から変える。保存したら欄を�
   R.stop();
 });
 
+test('パスワード：保存できなかったときは、入れた文字を残す', async () => {
+  const R = await boot();
+  R.click(`.row[data-id="${R.ids.b}"]`);
+  R.net.fail = (b) => b.action === 'setPassword' && '鍵が違います。';
+  R.$('#sheet #coPw').value = 'keep-me';
+  R.click('#sheet [data-act="set-pw"]');
+  await until(() => /鍵が違います/.test(R.toast()));
+  assert.equal(R.$('#sheet #coPw').value, 'keep-me');
+  R.stop();
+});
+
+test('「取り消す」を出している間は、うまくいった知らせで上書きしない（だめだった知らせは出す）', async () => {
+  const R = await boot({ undo: 600 });
+  R.click(`.row[data-id="${R.ids.w}"]`);
+  R.click('#sheet [data-act="fail"]');
+  assert.match(R.toast(), /取り消す/);
+  /* うまくいった知らせを出す操作として、「Chrome で開く」を切り替える */
+  const sw = R.$('#sheet #chromeSw');
+  sw.checked = !sw.checked;
+  sw.dispatchEvent(new R.w.Event('change', { bubbles: true }));
+  assert.match(R.toast(), /取り消す/);
+  R.click('#toast button');
+  assert.match(R.toast(), /取り消しました/);
+  R.stop();
+});
+
 test('本選考に引き継ぐ：タブの右端の小さなボタンから。概要のボタンの列には並べない。引き継いだら本選考に切り替えて新しい行を開く', async () => {
   const R = await boot();
   R.click(`.row[data-id="${R.ids.a}"]`);
@@ -1424,6 +1452,28 @@ test('予定タブ：残り日数つきの一覧、追加（終日・連日・�
   assert.ok(R.$('#sheet #evAtWrap').classList.contains('no-time'));
   R.click('#sheet [data-act="delete-event"]');
   await until(() => R.$$('#sheet [data-act="delete-event"]').length === 0);
+  R.stop();
+});
+
+test('予定タブ：追加できたら、終日・自分で入力した種別・日付のボタンも最初の形に戻す', async () => {
+  const R = await boot();
+  R.click(`.row[data-id="${R.ids.b}"]`);
+  R.click('#sheet [data-act="tab"][data-v="events"]');
+  const kind = R.$('#sheet #evKind');
+  kind.value = '__own';
+  kind.dispatchEvent(new R.w.Event('change', { bubbles: true }));
+  assert.equal(R.$('#sheet #evKindOwnWrap').style.display, 'block');
+  R.$('#sheet #evKindOwn').value = 'リクルーター面談';
+  const all = R.$('#sheet #evAll');
+  all.checked = true;
+  all.dispatchEvent(new R.w.Event('change', { bubbles: true }));
+  R.$('#sheet #evAtD').value = '2030-08-01';
+  R.click('#sheet [data-act="add-event"]');
+  await until(() => R.$$('#sheet [data-act="delete-event"]').length === 1);
+  assert.equal(R.$('#sheet #evKindOwnWrap').style.display, 'none');
+  assert.notEqual(R.$('#sheet #evKind').value, '__own');
+  assert.equal(R.$('#sheet #evAtWrap').classList.contains('no-time'), false);
+  assert.equal(R.$('#sheet #evAtLab').textContent, '開始日時');
   R.stop();
 });
 

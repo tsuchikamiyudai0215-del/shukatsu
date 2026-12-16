@@ -150,7 +150,10 @@ export function dropSheet() {
   clearPendingTimers();
   stopOpen();
   const b = box();
-  if (b) b.innerHTML = '';
+  if (b) b.textContent = '';
+  /* 閉じる途中で落としたときに、次に開いたシートが「閉じる途中」と取り違えないようにする。
+     pushed は残す。積んだ履歴は残っているので、次に開いたときに積み増さず、閉じるときにその1つを戻す */
+  st.dismissing = false;
   unlock();
   setSheetOpenClass(false);
 }

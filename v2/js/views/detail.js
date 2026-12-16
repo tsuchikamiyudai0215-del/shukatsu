@@ -6,7 +6,7 @@
  * 会社の追加・削除や予定の追加など、先に画面を変えないものは store.run で待つ。
  */
 import { html, join, setHtml, safeUrl } from '../html.js';
-import { ui, isWide, setSetOpen, setOpenInChrome, stagePalette, rememberStage, eventKindPalette, rememberEventKind } from '../state.js';
+import { ui, saveUi, isWide, setSetOpen, setOpenInChrome, stagePalette, rememberStage, eventKindPalette, rememberEventKind } from '../state.js';
 import * as store from '../store.js';
 import { call } from '../api.js';
 import { logo, keepLogos, manualValue, setManualUrl, refetch, fromFile, forgetLogo } from '../logo.js';
@@ -14,10 +14,11 @@ import { toast, toastUndo, busy, copyText } from '../ui/notice.js';
 import { showSheet, closeSheet, isSheetOpen } from '../ui/sheet.js';
 import { bindReorder } from '../ui/reorder.js';
 import { dtField, dtValue, snapFields, restoreFields } from './fields.js';
+import { syncDts } from '../ui/reel.js';
 import { ask } from '../ui/dialog.js';
-import { selectBox } from '../ui/select.js';
+import { selectBox, syncSelects } from '../ui/select.js';
 import { section, rowBtn } from './ig.js';
-import { rem, since, fdate, ftime, evActive, evOngoing, evWhen, evDays, spanText, byStart, gcalUrl } from '../format.js';
+import { rem, dueRem, since, fdate, ftime, evActive, evOngoing, evWhen, evDays, spanText, byStart, gcalUrl } from '../format.js';
 
 const LABEL = { todo: '対応中', waiting: '結果待ち', offer: '内定', joined: '参加決定', failed: '選考終了', skipped: '見送り' };
 const INDUSTRY_HINTS = ['IT・SIer', 'メーカー', 'インフラ', '通信', '航空・運輸', '金融', '商社', '不動産・建設', 'コンサル',
@@ -192,9 +193,9 @@ function infoTopHtml(c, now, nowDate, st, evs) {
   const parts = [];
 
   if (st === 'todo') {
-    const r = c.dueAt ? rem(c.dueAt, now) : null;
+    const r = dueRem(c, now);
     parts.push(section('due', 'var(--blue)', '締切まで', html`<div class="ig-body">${r
-      ? html`<div class="cd" style="margin-top:0;color:${r.ms < 172800000 ? 'var(--hot)' : 'var(--text)'}"><b style="font-size:50px">${r.d}</b><s>d</s><b style="font-size:50px">${('0' + r.h).slice(-2)}</b><s>h</s><b style="font-size:50px">${('0' + r.m).slice(-2)}</b><s>m</s></div><div class="sub">${fdate(c.dueAt)}${c.dueHasTime ? ' ' + ftime(c.dueAt) : ' 時刻未設定'}</div>`
+      ? html`<div class="cd" style="margin-top:0;color:${r.days <= 2 ? 'var(--hot)' : 'var(--text)'}"><b style="font-size:50px">${r.d}</b><s>d</s><b style="font-size:50px">${('0' + r.h).slice(-2)}</b><s>h</s><b style="font-size:50px">${('0' + r.m).slice(-2)}</b><s>m</s></div><div class="sub">${fdate(c.dueAt)}${c.dueHasTime ? ' ' + ftime(c.dueAt) : ' 時刻未設定'}</div>`
       : html`<div style="font-size:15px;color:var(--muted)">締切が未設定です。</div>`}${dueLinkNote(c, evs)}</div><div class="ig-body">${dtField('coDue', c.dueAt, '23:59', false, { quick: 'due' })}</div><div class="ig-row ibtns"><button data-act="set-due">締切を保存</button>${c.dueAt && html`<button data-act="clear-due">未定にする</button>`}</div>`));
   }
   if (st === 'waiting') {
@@ -207,7 +208,7 @@ function infoTopHtml(c, now, nowDate, st, evs) {
     const rr = ev ? rem(ev.startAt, now) : null;
     const big = (t) => html`<div class="cd" style="margin-top:0;color:var(--go)"><b style="font-size:34px">${t}</b></div><div class="sub">${evWhen(ev)}</div>`;
     parts.push(section('day', 'var(--go)', '実施日まで', html`<div class="ig-body">${rr
-      ? html`<div class="cd" style="margin-top:0;color:var(--go)"><b style="font-size:50px">${rr.d}</b><s>日</s></div><div class="sub">${evWhen(ev)}${evDays(ev) > 1 ? '（' + evDays(ev) + '日間）' : ''}</div>`
+      ? html`<div class="cd" style="margin-top:0;color:var(--go)">${rr.days === 0 ? html`<b style="font-size:50px">今日</b>` : html`<b style="font-size:50px">${rr.days}</b><s>日</s>`}</div><div class="sub">${evWhen(ev)}${evDays(ev) > 1 ? '（' + evDays(ev) + '日間）' : ''}</div>`
       : ev ? big(evActive(ev, now) ? '開催中' : '終わりました')
         : html`<div style="font-size:14px;color:var(--muted);line-height:1.7">実施日が未登録です。「予定」タブで、種別「インターン」として日時を入れてください。</div>`}${ev ? dayLinkNote(c, ev) : ''}</div>${ev ? dayFields(ev) : ''}`));
   }
@@ -401,6 +402,8 @@ function paintInto(card, c, force) {
       if (!topSame) {
         setHtml(pane, parts.top);
         card._infoTopHtml = parts.top.s;
+        /* 中身の全体はもう前と違うので、次の比べで「同じ」と取り違えないよう控えを捨てる */
+        card._paneHtml = '';
       }
       pane.appendChild(oldSet);
       restoreFields(card, snap);
@@ -605,6 +608,15 @@ async function addEvent() {
   /* 描き直しは書きかけを残すので、追加できた分は先に空にしておく */
   ['evAtD', 'evEndD', 'evPlace', 'evKindOwn'].forEach((id) => { const el = r.querySelector('#' + id); if (el) el.value = ''; });
   ['evAll', 'evDaily'].forEach((id) => { const el = r.querySelector('#' + id); if (el) el.checked = false; });
+  /* 種別は最初の候補に戻し、「自分で入力…」の欄を閉じる */
+  const kindSel = r.querySelector('#evKind');
+  if (kindSel && kindSel.options.length) kindSel.value = kindSel.options[0].value;
+  const kindBox = r.querySelector('#evKindOwnWrap');
+  if (kindBox) kindBox.style.display = 'none';
+  /* 描き直しは変わった所しか書き換えないので、日付のボタンや終日の見た目は、ここで空の欄に合わせる */
+  toggleAllDay(false);
+  syncDts(r);
+  syncSelects(r);
   renderDetail();
 }
 
@@ -722,8 +734,10 @@ export const detailActions = {
     if (!el || !el.value) { toast('パスワードを入れてください。'); return; }
     const r = await runBusy('setPassword', { id: ui.openId, pw: el.value }, 'パスワードを保存しました。');
     /* 保存の間に描き直していることがあるので、欄は探し直してから空にする */
+    /* 保存できなかったときは、入れた文字を残してもう一度押せるようにする */
+    if (!r) return;
     const now = field('coPw');
-    if (r && now) now.value = '';
+    if (now) now.value = '';
     el.value = '';
   },
 
@@ -733,6 +747,8 @@ export const detailActions = {
     const r = await runBusy('carryOver', { id: c.id }, '本選考に引き継ぎました。');
     if (!r) return;
     ui.term = '本選考';
+    /* 区分は端末に覚えているので、開き直しても本選考のままにする（検索から開いたときと同じ） */
+    saveUi();
     ui.openId = r.company.id;
     ui.tab = 'info';
     rerenderAll(true);     // 区分が切り替わるので、切り替えの動きを見せる
@@ -830,7 +846,7 @@ export const detailActions = {
   'logo-set': async () => {
     const v = val('logoUrl');
     if (!v) { toast('画像のURLを入れてください。'); return; }
-    if (!/^https?:\/\//i.test(v)) { toast('画像のURLは https:// から始めてください。'); return; }
+    if (!/^https:\/\//i.test(v)) { toast('画像のURLは https:// から始めてください。'); return; }
     try {
       await setManualUrl(ui.openId, v);
       toast('ロゴを設定しました。', true);
@@ -884,7 +900,8 @@ export const detailChanges = {
   },
   'industry-pick': (el) => {
     if (el.value === IND_OWN) {
-      const box = document.getElementById('indOwn');
+      /* 広い画面では前の会社の詳細が裏に残ることがあるので、開いている詳細の中から探す */
+      const box = field('indOwn');
       if (box) box.style.display = 'block';
       const input = field('indVal');
       if (input) input.focus();

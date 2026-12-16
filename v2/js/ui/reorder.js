@@ -25,6 +25,7 @@ export function bindReorder(list, { onMove, onRemove }) {
     list.addEventListener('pointermove', onPointerMove);
     list.addEventListener('pointerup', onPointerEnd);
     list.addEventListener('pointercancel', onPointerEnd);
+    list.addEventListener('lostpointercapture', onLost);
   };
   const unwatch = () => {
     if (!watching) return;
@@ -32,6 +33,7 @@ export function bindReorder(list, { onMove, onRemove }) {
     list.removeEventListener('pointermove', onPointerMove);
     list.removeEventListener('pointerup', onPointerEnd);
     list.removeEventListener('pointercancel', onPointerEnd);
+    list.removeEventListener('lostpointercapture', onLost);
   };
 
   /* つかんだ行の真ん中が、どの行の真ん中を越えたかで行き先を決める */
@@ -91,6 +93,18 @@ export function bindReorder(list, { onMove, onRemove }) {
       sw.dx = dx;
       if (!sw.raf) sw.raf = requestAnimationFrame(drawSwipe);
     }
+  }
+
+  /* 指を離さないまま捕まえが外れた（着信や通知で取られたなど）ときは、並べ替えずに元へ戻す。
+     そのままだと route-dragging が残り、裏の再取得でいつまでも描き直さなくなる */
+  function onLost(e) {
+    if (!drag || e.pointerId !== drag.id) return;
+    if (drag.raf) cancelAnimationFrame(drag.raf);
+    const { all } = drag;
+    drag = null;
+    unwatch();
+    all.forEach((r) => { r.style.transform = ''; r.classList.remove('lift'); });
+    document.body.classList.remove('route-dragging');
   }
 
   function onPointerEnd(e) {

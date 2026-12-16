@@ -54,12 +54,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
    鍵・送った中身・返ってきた中身は残さない（パスワードが混ざりうるので） */
 const LOG_MAX = 40;
 
-export function note(what, result, ms) {
+/* ng はうまくいかなかった記録。記録タブで赤くする。送り直しや起動のお知らせは赤くしない */
+export function note(what, result, ms, ng) {
   const d = new Date();
   const p = (v) => ('0' + v).slice(-2);
   const t = (d.getMonth() + 1) + '/' + d.getDate() + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
   const log = storage.getJson('netlog', []);
-  log.push({ t, what, result: String(result), ms: ms == null ? null : ms, bg: typeof document !== 'undefined' && document.hidden ? 1 : 0 });
+  log.push({ t, what, result: String(result), ms: ms == null ? null : ms, bg: typeof document !== 'undefined' && document.hidden ? 1 : 0, ng: ng ? 1 : 0 });
   storage.setJson('netlog', log.slice(-LOG_MAX));
 }
 
@@ -141,7 +142,7 @@ async function attempt(action, args, opts, cancel) {
     note(action, (Array.isArray(j.companies) ? 'ok ' + j.companies.length + '社' : 'ok') + gas, Date.now() - t0);
     return j;
   } catch (e) {
-    if (!e.cancelled) note(action, e.message, Date.now() - t0);
+    if (!e.cancelled) note(action, e.message, Date.now() - t0, true);
     throw e;
   }
 }

@@ -166,6 +166,9 @@ export function closeMenu(reason = 'close') {
   el.classList.add('closing');
   neck.classList.add('closing');
   el.setAttribute('inert', '');
+  /* 閉じる動きの間に同じ id の一覧を開き直すと、id が2つになって古い方を探してしまうので、先に外す */
+  el.removeAttribute('id');
+  c.anchor.removeAttribute('aria-controls');
   const gone = () => { el.remove(); neck.remove(); };
   /* 閉じる動きのあいだも、もう押せないようにしておく。テスト（jsdom）と動きを減らす設定では待たない */
   if (reduced() || !el.animate || reason === 'gone') gone(); else setTimeout(gone, OUT_MS);

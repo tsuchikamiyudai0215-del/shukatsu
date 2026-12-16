@@ -15,7 +15,7 @@ import { initSheet, closeSheet, closeThen, dropSheet, isSheetOpen } from './ui/s
 import { attachLiquid } from './ui/liquid.js';
 import { attachPressGlow } from './ui/glow.js';
 import { renderList, tickHero, applyFilter, syncCollapsibleLane, resetListCache } from './views/list.js';
-import { renderPassport, resetPassportCache } from './views/passport.js';
+import { renderPassport, resetPassportCache, passportUntil } from './views/passport.js';
 import { isEditing } from './views/fields.js';
 import { ask, closeDialog } from './ui/dialog.js';
 import { closeMenu } from './ui/popover.js';
@@ -30,15 +30,21 @@ let addMod = null, addLoading = null;
 let searchMod = null, searchLoading = null;
 let setupMod = null, setupLoading = null;
 
+/* 読み込みに失敗したら控えを空に戻し、次に押したときにもう一度読みに行く。
+   残したままだと、圏外で一度失敗しただけで再読み込みするまで開けなくなる */
+function retryable(p, reset) {
+  return p.catch((e) => { reset(); throw e; });
+}
+
 function loadDetail() {
   if (detailMod) return Promise.resolve(detailMod);
   if (!detailLoading) {
-    detailLoading = import('./views/detail.js').then((m) => {
+    detailLoading = retryable(import('./views/detail.js').then((m) => {
       detailMod = m;
       m.onDetailRerender((changed) => renderAll(!!changed));
       Object.assign(actions, m.detailActions);
       return m;
-    });
+    }), () => { detailLoading = null; });
   }
   return detailLoading;
 }
@@ -46,24 +52,24 @@ function loadDetail() {
 function loadAdd() {
   if (addMod) return Promise.resolve(addMod);
   if (!addLoading) {
-    addLoading = import('./views/add.js').then((m) => {
+    addLoading = retryable(import('./views/add.js').then((m) => {
       addMod = m;
       Object.assign(actions, m.addActions);
       return m;
-    });
+    }), () => { addLoading = null; });
   }
   return addLoading;
 }
 
 function loadSearch() {
   if (searchMod) return Promise.resolve(searchMod);
-  if (!searchLoading) searchLoading = import('./views/search.js').then((m) => { searchMod = m; return m; });
+  if (!searchLoading) searchLoading = retryable(import('./views/search.js').then((m) => { searchMod = m; return m; }), () => { searchLoading = null; });
   return searchLoading;
 }
 
 function loadSetup() {
   if (setupMod) return Promise.resolve(setupMod);
-  if (!setupLoading) setupLoading = import('./views/setup.js').then((m) => { setupMod = m; return m; });
+  if (!setupLoading) setupLoading = retryable(import('./views/setup.js').then((m) => { setupMod = m; return m; }), () => { setupLoading = null; });
   return setupLoading;
 }
 
@@ -360,7 +366,7 @@ function renderAll(pageChanged) {
     }
     const pp = activatePane('pass');
     const canReusePass = pageChanged && !passDirty && passMeta && passMeta.term === ui.term
-      && passMeta.day === jstDay() && passMeta.logSig === netlogRaw() && pp && pp.querySelector('.pwrap');
+      && passMeta.day === jstDay() && passMeta.logSig === netlogRaw() && Date.now() < passportUntil() && pp && pp.querySelector('.pwrap');
     passDirty = false;
     if (!canReusePass) {
       passMeta = null;

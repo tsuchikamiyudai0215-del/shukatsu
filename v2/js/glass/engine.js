@@ -1,6 +1,6 @@
 // MIT License — Copyright (c) 2026 Bilal Abdullah Gürşen。全文は js/glass/LICENSE にある。
 // 就活ボードへの移植：Liquid Glass UI（https://github.com/bilalgursen/liquid-glass）の engine.ts から型を外しただけのもの。
-// 中身は変えていない（import の行き先に .js を付けたのと、行末の空白を落としたのを除く）。12か所だけ足した（「就活ボード：」の印）：
+// 中身は変えていない（import の行き先に .js を付けたのと、行末の空白を落としたのを除く）。13か所だけ足した（「就活ボード：」の印）：
 // data-glass-alone の付いたボタンは、近くのガラスと溶け合わせない（cohere）。詳細の下に貼り付くボタンが、後ろを流れるボタンと溶けて形が崩れるため。
 // 別の板（シート・パネル）に乗ったガラスどうしは溶け合わせない（cohere の surfaceOf）。詳細シートのボタンが、シートの後ろに隠れた一覧のカードと溶けて、端の尖った六角形になったため。
 // レンズが squircle を渡したら、本体の角を CSS の corner-shape: squircle と同じ形で描く（uSquircle・sqRect）。円弧のままだと、角だけ CSS の輪郭とずれて途切れた光の弧が出たため。
@@ -13,6 +13,7 @@
 // KHR_parallel_shader_compile が使える環境では、本体・mixer シェーダーのリンクを非同期で待ち、完了までは html.glass-on を付けずに CSS の見た目を保つ（ready()）。
 // このアプリでは一度も使わないシェーダー分岐（COHESION・bezel・GlassPopup の blob・複数しずくチェーン）を定数 0 にして、コンパイル時間とレジスタ圧を約 9 割減らす。
 // 手が空いたときに共有 canvas と大きいすりガラスの下書き（frostRoom）を画面の大きさぶん先に作り、初めて詳細を開くコマの GPU 待ち（約 100ms）をなくす（warmUp）。
+// WebGL を失ったら、ページ全体に付けた見張り（scroll・pointer・key・テーマの MutationObserver など）を外す。作り直した engine と二重にならないようにする（off・watchers）。
 
 // Liquid Glass engine — one shared WebGL2 context that draws every glass surface on the
 // page and copies each result into the surface's own 2D <canvas>, so a page full of
@@ -3412,7 +3413,17 @@ function createEngine()                     {
     scrolling.beside.clear()
     if (any) wake()
   }
-  window.addEventListener(
+  // 就活ボード：ページ全体に付ける見張りは、ここから1つの止め札（off）で外せるようにする。
+  // WebGL を失うと次のガラスで engine が作り直されるので、外さないと見張りが二重になり、古い engine も手放せない
+  const off = new AbortController()
+  const on = (target, type, fn, opt) => {
+    const o = typeof opt === 'boolean' ? { capture: opt } : { ...(opt || {}) }
+    o.signal = off.signal
+    target.addEventListener(type, fn, o)
+  }
+  const watchers = []
+  const keep = (mo) => { watchers.push(mo); return mo }
+  on(window,
     'scroll',
     (e) => {
       const box = e.target instanceof Element ? e.target : null
@@ -3438,7 +3449,7 @@ function createEngine()                     {
     { passive: true, capture: true },
   )
 
-  window.addEventListener(
+  on(window,
     'pointermove',
     (e) => {
       if (e.pointerType !== 'mouse') return
@@ -3450,14 +3461,14 @@ function createEngine()                     {
     },
     { passive: true },
   )
-  document.documentElement.addEventListener('pointerleave', () => {
+  on(document.documentElement, 'pointerleave', () => {
     pointer.active = false
     pointer.moved = true
     wake()
   })
   // Pull (PULL): a press holds the innermost glass under it that asks to be pulled, and it is
   // followed over the whole window until it lets go.
-  window.addEventListener(
+  on(window,
     'pointerdown',
     (e) => {
       if (!PULL.on || e.button !== 0 || reduced.matches || !(e.target instanceof Node) || HANDED_ON.has(e)) return
@@ -3487,7 +3498,7 @@ function createEngine()                     {
     },
     { passive: true, capture: true },
   )
-  window.addEventListener(
+  on(window,
     'pointermove',
     (e) => {
       for (const p of pulls.values()) {
@@ -3506,15 +3517,15 @@ function createEngine()                     {
       wake()
     }
   }
-  window.addEventListener('pointerup', unhold, { passive: true, capture: true })
-  window.addEventListener('pointercancel', unhold, { passive: true, capture: true })
+  on(window, 'pointerup', unhold, { passive: true, capture: true })
+  on(window, 'pointercancel', unhold, { passive: true, capture: true })
   // Pointer light (LIGHT): where the lighting pointer is, what it is over and whether it is held.
   // Which glass that lights is decided when each glass is drawn, so every change asks for a frame.
   const lightMoved = () => {
     pointer.moved = true
     wake()
   }
-  window.addEventListener(
+  on(window,
     'pointermove',
     (e) => {
       // Only the held pointer counts (a lens may come under it): one that moves over the page without pressing asks for nothing.
@@ -3526,7 +3537,7 @@ function createEngine()                     {
     },
     { passive: true, capture: true },
   )
-  window.addEventListener(
+  on(window,
     'pointerdown',
     (e) => {
       if (!LIGHT.on || e.button !== 0 || HANDED_ON.has(e)) return
@@ -3544,11 +3555,11 @@ function createEngine()                     {
     for (const s of lights.values()) s.press = false
     lightMoved()
   }
-  window.addEventListener('pointerup', lift, { passive: true, capture: true })
-  window.addEventListener('pointercancel', lift, { passive: true, capture: true })
+  on(window, 'pointerup', lift, { passive: true, capture: true })
+  on(window, 'pointercancel', lift, { passive: true, capture: true })
   // A button's flash (GLOW): a press lights the innermost button under it where it lands, and
   // holds it until that pointer lets go; Space or Enter lights the focused button's centre.
-  window.addEventListener(
+  on(window,
     'pointerdown',
     (e) => {
       if (e.button !== 0 || HANDED_ON.has(e) || !(e.target instanceof Node)) return
@@ -3578,8 +3589,8 @@ function createEngine()                     {
       wake()
     }
   }
-  window.addEventListener('pointerup', unflash, { passive: true, capture: true })
-  window.addEventListener('pointercancel', unflash, { passive: true, capture: true })
+  on(window, 'pointerup', unflash, { passive: true, capture: true })
+  on(window, 'pointercancel', unflash, { passive: true, capture: true })
   const flashKey = (e               ) => {
     if (e.key !== ' ' && e.key !== 'Enter') return
     const down = e.type === 'keydown'
@@ -3614,9 +3625,9 @@ function createEngine()                     {
     }
     wake()
   }
-  window.addEventListener('keydown', flashKey, true)
-  window.addEventListener('keyup', flashKey, true)
-  window.addEventListener(
+  on(window, 'keydown', flashKey, true)
+  on(window, 'keyup', flashKey, true)
+  on(window,
     'focusout',
     () => {
       for (const f of flashes.values()) f.key = false
@@ -3640,9 +3651,9 @@ function createEngine()                     {
     }
     wake()
   }
-  window.addEventListener('keydown', key, true)
-  window.addEventListener('keyup', key, true)
-  window.addEventListener(
+  on(window, 'keydown', key, true)
+  on(window, 'keyup', key, true)
+  on(window,
     'focusout',
     () => {
       for (const s of lights.values()) s.key = false
@@ -3656,7 +3667,7 @@ function createEngine()                     {
   const rootThemeBase = () => `${rootEl.classList.contains('dark') ? 1 : 0}|${rootEl.dataset.theme ?? ''}|${rootEl.style.colorScheme}`
   let lastThemeBase = rootThemeBase()
   let lastThemeFull = `${lastThemeBase}|${getComputedStyle(rootEl).colorScheme}`
-  new MutationObserver((records) => {
+  keep(new MutationObserver((records) => {
     const base = rootThemeBase()
     if (base === lastThemeBase && records.every((r) => r.attributeName === 'style' || r.attributeName === 'data-theme')) return
     const full = `${base}|${getComputedStyle(rootEl).colorScheme}`
@@ -3664,16 +3675,19 @@ function createEngine()                     {
     lastThemeBase = base
     lastThemeFull = full
     invalidateAll()
-  }).observe(rootEl, {
+  })).observe(rootEl, {
     attributes: true,
     attributeFilter: ['class', 'data-theme', 'style'],
   })
-  new MutationObserver(invalidateAll).observe(document.body, { attributes: true, attributeFilter: ['data-theme'], subtree: true })
-  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', invalidateAll)
+  keep(new MutationObserver(invalidateAll)).observe(document.body, { attributes: true, attributeFilter: ['data-theme'], subtree: true })
+  on(window.matchMedia('(prefers-color-scheme: dark)'), 'change', invalidateAll)
   // A radial bend scales with the viewport.
-  window.addEventListener('resize', invalidateAll, { passive: true })
+  on(window, 'resize', invalidateAll, { passive: true })
   glCanvas.addEventListener('webglcontextlost', () => {
     dead = true
+    // 就活ボード：ページ全体の見張りを外す（上の off・watchers）
+    off.abort()
+    for (const mo of watchers) mo.disconnect()
     for (const v of views) {
       v.lost()
       v.ctx.clearRect(0, 0, v.canvas.width, v.canvas.height)

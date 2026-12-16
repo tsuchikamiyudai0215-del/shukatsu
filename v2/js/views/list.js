@@ -6,7 +6,7 @@ import { html, join, setHtml } from '../html.js';
 import { ui, saveUi } from '../state.js';
 import * as store from '../store.js';
 import { logo, keepLogos, collectLogos } from '../logo.js';
-import { rem, since, fdate, ftime, instant, evActive, evOngoing, evEndAt, evTile, evShort, byStart } from '../format.js';
+import { rem, dueRem, dueInstant, since, fdate, ftime, instant, evActive, evOngoing, evEndAt, evTile, evShort, byStart } from '../format.js';
 
 /* 終了・見送りの開け閉めの矢印（Accordion）。開くと下を向く */
 const ACC_CH = html`<svg class="acc-ch" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5.5l6.5 6.5L9 18.5"/></svg>`;
@@ -43,10 +43,6 @@ function tag(text, color) {
   return html`<span class="tag" style="color:${color}">${text}</span>`;
 }
 
-function nextEvent(id, evs, now) {
-  return evs.filter((e) => e.companyId === id && evActive(e, now))[0] || null;
-}
-
 /* 入場の動きの順番。浮き上がるのは画面に見えている最初の数枚だけ（60社分を1枚ずつ動かすと、スマホでは切り替えのたびに重い）。
    描いたあとに全行を探して書き込むと、そのぶん見た目の計算がやり直しになるので、組み立てるときに入れておく。
    CSS 変数ではなく animation-delay を直接書くのは、変数が子要素まで継承して Style の計算が広がるのを防ぐため */
@@ -68,11 +64,11 @@ function shortNameCached(name) {
 const cmpAsc = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const cmpDesc = (a, b) => (b < a ? -1 : b > a ? 1 : 0);
 
-export function rowHtml(c, evs, now, idx, stHint, evMap, remHint) {
+export function rowHtml(c, evs, now, idx, stHint, remHint) {
   const nowDate = now instanceof Date ? now : new Date(now);
   const nowMs = now instanceof Date ? now.getTime() : now;
   const st = stHint || Domain.viewStatus(c, nowDate);
-  const r = remHint !== undefined ? remHint : (c.dueAt ? rem(c.dueAt, nowMs) : null);
+  const r = remHint !== undefined ? remHint : dueRem(c, nowMs);
   let left = '', right = '', sub = '';
 
   if (st === 'waiting') {
@@ -81,7 +77,8 @@ export function rowHtml(c, evs, now, idx, stHint, evMap, remHint) {
     right = c.submittedAt ? fdate(c.submittedAt) + ' 提出' : '';
     if (c.status !== 'waiting') sub = html`<div class="sub" style="color:var(--wait)">締切経過で自動送り</div>`;
   } else if (st === 'joined') {
-    const ev = evMap ? (evMap.get(c.id) || null) : nextEvent(c.id, evs, nowMs);
+    /* 詳細の「実施日まで」と同じ予定を出す（つないだ予定 → これからのインターン → これからの予定） */
+    const ev = Domain.dayEvent(c, evs, new Date(nowMs));
     const rr = ev ? rem(ev.startAt, nowMs) : null;
     /* 日数の欄は狭いので、2行に折れない短い語にする */
     left = rr ? dayCell(rr.days === 0 ? 'TODAY' : rr.days, 'var(--go)') : tag(ev ? '開催中' : '参加', 'var(--go)');
@@ -123,7 +120,7 @@ function eventRowHtml(ev, c, now, idx) {
 function stripHtml(mgmt, now) {
   if (!mgmt.length) return '';
   return html`<div class="strip">${mgmt.map((c) => {
-    const r = c.dueAt ? rem(c.dueAt, now) : null;
+    const r = dueRem(c, now);
     const lab = r ? (r.days === 0 ? '今日' : r.days + '日後') : c.dueAt ? '期限切れ' : '日程未定';
     return html`<button class="stripitem" data-act="open" data-id="${c.id}"><span class="k">受験予定</span><span class="n">${c.name}</span><span class="d" style="color:${r && r.days <= 2 ? 'var(--hot)' : 'var(--text)'}">${lab}</span>${c.dueAt && html`<span class="w">${fdate(c.dueAt)}${c.dueHasTime ? ' ' + ftime(c.dueAt) : ''}</span>`}</button>`;
   })}</div>`;
@@ -137,7 +134,7 @@ function heroHtml(hero, now) {
   const showTime = !(hero.kind === 'due' && !c.dueHasTime) && !(hero.kind === 'event' && hero.ev.allDay);
   /* 開催中の予定は、終わるまで「開催中」と出す */
   const until = hero.kind === 'event' ? evEndAt(hero.ev) : '';
-  return html`<div class="hero" data-act="open" data-id="${c.id}"><div class="lab" style="margin:0">${head}</div><div style="display:flex;align-items:center;gap:10px;margin-top:10px">${logo(c, 46)}<h1>${c.name}</h1></div><div style="font-family:var(--mono);font-size:11px;color:var(--muted);margin-top:6px;letter-spacing:.06em">${stage} ${fdate(hero.at)}${showTime ? ' ' + ftime(hero.at) : ''}</div><div class="cd" id="heroCd" data-hero="1" data-at="${hero.at}" data-until="${until}"></div></div>`;
+  return html`<div class="hero" data-act="open" data-id="${c.id}"><div class="lab" style="margin:0">${head}</div><div style="display:flex;align-items:center;gap:10px;margin-top:10px">${logo(c, 46)}<h1>${c.name}</h1></div><div style="font-family:var(--mono);font-size:11px;color:var(--muted);margin-top:6px;letter-spacing:.06em">${stage} ${fdate(hero.at)}${showTime ? ' ' + ftime(hero.at) : ''}</div><div class="cd" id="heroCd" data-hero="1" data-at="${hero.at}" data-ms="${hero.kind === 'due' ? dueInstant(c) : ''}" data-until="${until}"></div></div>`;
 }
 
 /* 一覧枠ごとの描画控え（HTML 文字列・折りたたみレーン・直前の先頭行）を消す */
@@ -222,16 +219,14 @@ export function renderList(onEmptyReset) {
   const agenda = [];
   const todoRem = new Map();
   groups.todo.forEach((c) => {
-    const r = c.dueAt ? rem(c.dueAt, now) : null;
+    const r = dueRem(c, now);
     todoRem.set(c.id, r);
     if (r) agenda.push({ kind: 'due', at: c.dueAt, c });
   });
-  const firstActiveEv = new Map();
   evs.forEach((ev) => {
     const c = byId.get(ev.companyId);
     /* カレンダーと同じく、落選・見送りの会社のこれからの予定は出さない */
     if (c && !Domain.isClosed(c) && evActive(ev, now)) {
-      if (!firstActiveEv.has(ev.companyId)) firstActiveEv.set(ev.companyId, ev);
       agenda.push({ kind: 'event', at: ev.startAt, ev, c });
       groups.event.push({ ev, c });
     }
@@ -252,7 +247,7 @@ export function renderList(onEmptyReset) {
   let ri = 0;
   const rows = (k) => join(k === 'event'
     ? groups.event.map((a) => eventRowHtml(a.ev, a.c, now, ri++))
-    : groups[k].map((c) => rowHtml(c, evs, nowDate, ri++, statusOf.get(c.id), firstActiveEv, k === 'todo' ? todoRem.get(c.id) : null)));
+    : groups[k].map((c) => rowHtml(c, evs, nowDate, ri++, statusOf.get(c.id), k === 'todo' ? todoRem.get(c.id) : null)));
   const total = groups.event.length + groups.todo.length + groups.offer.length + groups.fixed.length + groups.wait.length;
   const hidden = (k) => ui.filt !== 'all' && ui.filt !== k;
 
@@ -299,7 +294,7 @@ export function renderList(onEmptyReset) {
   };
   /* 見出しに出ていない締切や予定も、時刻を過ぎればレーンやタイルが変わる。一番近い時刻を覚えておき、過ぎたら組み直す */
   const soon = [];
-  all.forEach((c) => { if (c.dueAt && statusOf.get(c.id) === 'todo') soon.push(instant(c.dueAt)); });
+  all.forEach((c) => { if (c.dueAt && statusOf.get(c.id) === 'todo') soon.push(dueInstant(c)); });
   evs.forEach((ev) => soon.push(instant(ev.startAt), evEndAt(ev)));
   /* 日数は日本時間のカレンダーで数えるので、0時をまたいだら組み直す（明日の「1」を「TODAY」にする） */
   const JST = 9 * 3600000;
@@ -330,10 +325,11 @@ export function tickHero(rerender) {
 const pad2 = (v) => (v < 10 ? '0' + v : '' + v);
 
 function tickCountdown(el, now, rerender) {
-  const atAttr = el.dataset.at || '';
-  if (el._atRaw !== atAttr) {
-    el._atRaw = atAttr;
-    el._atMs = instant(atAttr);
+  /* 締切は切れる時刻（data-ms）まで数える。日付だけの締切は表示の 23:59 ではなく翌日 0:00 に切れる */
+  const atAttr = el.dataset.at || '', msAttr = el.dataset.ms || '';
+  if (el._atRaw !== atAttr + '|' + msAttr) {
+    el._atRaw = atAttr + '|' + msAttr;
+    el._atMs = msAttr ? parseInt(msAttr, 10) : instant(atAttr);
   }
   const t = el._atMs;
   const ms = t == null ? 0 : t - now;
@@ -364,11 +360,13 @@ function tickCountdown(el, now, rerender) {
     return;
   }
   /* 毎秒 DOM 属性（data-*）や同じスタイルを書くとスタイル無効化が走るため、JS 側の控えと比べて変わった数字だけ書く */
-  const col = ms < 172800000 ? 'var(--hot)' : 'var(--text)';
-  if (el._col !== col) { el._col = col; el.style.color = col; }
   const x = Math.floor(ms / 1000);
   if (el._sec === x && el._u) return;
   el._sec = x;
+  /* 赤くするのは、行と同じく日本時間のカレンダーで2日以内 */
+  const r2 = rem(atAttr, now, t);
+  const col = r2 && r2.days <= 2 ? 'var(--hot)' : 'var(--text)';
+  if (el._col !== col) { el._col = col; el.style.color = col; }
   const d = Math.floor(x / 86400);
   const h = Math.floor((x % 86400) / 3600);
   const m = Math.floor((x % 3600) / 60);
@@ -422,7 +420,7 @@ export function syncCollapsibleLane(k) {
       wrap = document.createElement('div');
       wrap.className = 'rows';
       const st = k === 'end' ? 'failed' : 'skipped';
-      const rowsHtml = join(list.map((c, i) => rowHtml(c, null, col.nowDate, i, st, null, null)));
+      const rowsHtml = join(list.map((c, i) => rowHtml(c, null, col.nowDate, i, st, null)));
       keepLogos(wrap, () => setHtml(wrap, rowsHtml));
       if (col.built) col.built[k] = wrap;
     }

@@ -5,8 +5,11 @@ import { html, setHtml } from '../html.js';
 import { ui, TERMS, isTwoCol } from '../state.js';
 import * as store from '../store.js';
 import { termCompanies } from './list.js';
-import { collectLogos } from '../logo.js';
 import { netlog } from '../api.js';
+import { dueInstant } from '../format.js';
+
+/* ng を持たない記録（前に残した分）は、結果の書き出しで見分ける */
+const isNg = (x) => ('ng' in x ? !!x.ng : !/^ok|^控え/.test(x.result));
 
 const rateColor = (pc) => (pc === null ? 'var(--dim)' : pc >= 50 ? 'var(--go)' : 'var(--hot)');
 
@@ -15,12 +18,30 @@ let lastPassView = null;
 let lastPassHtml = '';
 let lastStatsKey = '';
 let lastStats = null;
+/* 集計が変わる次の時刻。締切を過ぎた対応中は結果待ちに数えるので、一番近い締切までしか使い回さない */
+let statsUntil = Infinity;
 
 export function resetPassportCache() {
   lastPassView = null;
   lastPassHtml = '';
   lastStatsKey = '';
   lastStats = null;
+  statsUntil = Infinity;
+}
+
+/** 今の記録タブを、いつまで描き直さずに使えるか（ミリ秒の時刻） */
+export function passportUntil() {
+  return statsUntil;
+}
+
+function nextDueAt(list, now) {
+  let next = Infinity;
+  list.forEach((c) => {
+    if (c.status !== 'todo' || !c.dueAt) return;
+    const at = dueInstant(c);
+    if (at != null && at > now && at < next) next = at;
+  });
+  return next;
 }
 
 export function renderPassport() {
@@ -28,10 +49,12 @@ export function renderPassport() {
   if (!view) return;
   const day = Math.floor((Date.now() + 9 * 3600000) / 86400000);
   const statsKey = store.rev() + '|' + ui.term + '|' + day;
-  if (statsKey !== lastStatsKey || !lastStats) {
+  if (statsKey !== lastStatsKey || !lastStats || Date.now() >= statsUntil) {
     const list = termCompanies();
+    const now = Date.now();
     lastStatsKey = statsKey;
-    lastStats = { t: Domain.tally(list, new Date()), sp: Domain.resultSpeed(list) };
+    lastStats = { t: Domain.tally(list, new Date(now)), sp: Domain.resultSpeed(list) };
+    statsUntil = nextDueAt(list, now);
   }
   const { t, sp } = lastStats;
   const intern = Domain.goalOf(ui.term) === 'joined';
@@ -100,13 +123,11 @@ export function renderPassport() {
   const log = netlog().slice().reverse();
   /* 裏の取り直しで描き直しても、開いたままにする */
   const was = view.querySelector('.netlog');
-  const logHtml = html`<details class="netlog acc"${was && was.open ? html` open` : ''}><summary>通信の記録（直近${log.length}件）</summary>${log.length ? html`<div class="netrows">${log.map((x) => html`<div class="${/^ok|^控え/.test(x.result) ? '' : 'ng'}"><span>${x.t}</span><span>${x.what}${x.bg ? '（裏）' : ''}</span><span>${x.result}</span><span>${x.ms == null ? '' : (x.ms / 1000).toFixed(1) + '秒'}</span></div>`)}</div>` : html`<div class="netrows">まだありません。</div>`}</details>`;
+  const logHtml = html`<details class="netlog acc"${was && was.open ? html` open` : ''}><summary>通信の記録（直近${log.length}件）</summary>${log.length ? html`<div class="netrows">${log.map((x) => html`<div class="${isNg(x) ? 'ng' : ''}"><span>${x.t}</span><span>${x.what}${x.bg ? '（裏）' : ''}</span><span>${x.result}</span><span>${x.ms == null ? '' : (x.ms / 1000).toFixed(1) + '秒'}</span></div>`)}</div>` : html`<div class="netrows">まだありません。</div>`}</details>`;
 
   /* 接続先を変えるのは、本番へ切り替える日くらいなので、目立たない下の方に置く */
   const out = html`<div class="ptitle">${ui.term} 記録</div><div class="pwrap"><div class="pcol">${A}</div><div class="pcol">${B}</div></div><div class="pacts"><div class="btngroup" role="group" aria-label="記録の操作"><button type="button" data-act="swap-terms">${TERMS[1]}を先に並べる</button><span class="gsep" aria-hidden="true"></span><button type="button" data-act="setup-open">接続先を変える</button></div></div>${logHtml}`;
   if (!(view === lastPassView && out.s === lastPassHtml && view.querySelector('.pwrap'))) {
-    /* 一覧から切り替えるとき、一覧のロゴの画像を取っておく（記録タブ自体にはロゴが無いので差し戻しは不要） */
-    collectLogos(view);
     setHtml(view, out);
     lastPassView = view;
     lastPassHtml = out.s;

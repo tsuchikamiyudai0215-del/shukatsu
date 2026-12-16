@@ -634,6 +634,23 @@ test('軽量化：手が空いたときに共有 canvas とすりガラスの下
   /* frostRoom と dead より後ろで組み立てる（呼ぶ前に中身がそろっている） */
   assert.ok(src.indexOf('const frostRoom = ') < at && src.indexOf('let dead = false') < at);
   /* 移植ファイルの頭の一覧に書いてある */
-  assert.match(src.slice(0, 3000), /12か所だけ足した/);
-  assert.match(src.slice(0, 3000), /warmUp/);
+  assert.match(src.slice(0, 3200), /13か所だけ足した/);
+  assert.match(src.slice(0, 3200), /warmUp/);
+});
+
+test('WebGL を失ったら、engine がページ全体に付けた見張りを外す（作り直しで二重にしない）', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'js', 'glass', 'engine.js'), 'utf8');
+  const body = src.slice(src.indexOf('const off = new AbortController()'));
+  /* 見張りはすべて on() か keep() を通す。直接 window に付けたものが残っていたら、外し忘れになる */
+  const setup = body.slice(0, body.indexOf("glCanvas.addEventListener('webglcontextlost'"));
+  assert.doesNotMatch(setup, /window\.addEventListener\(|documentElement\.addEventListener\(|\n\s*new MutationObserver\(/);
+  const lost = body.slice(body.indexOf("glCanvas.addEventListener('webglcontextlost'"));
+  assert.match(lost.slice(0, 400), /off\.abort\(\)/);
+  assert.match(lost.slice(0, 400), /mo\.disconnect\(\)/);
+});
+
+test('スイッチを引いて離した直後に外されたら、外した input には change を出さない', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'js', 'glass', 'glass-switch.js'), 'utf8');
+  assert.match(src, /setTimeout\(\(\) => \{\n\s*\/\/ 就活ボード：[^\n]*\n\s*if \(disposed\) return/);
+  assert.match(src.slice(0, 1500), /3か所だけ足した/);
 });

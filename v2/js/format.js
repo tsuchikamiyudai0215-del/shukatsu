@@ -70,14 +70,26 @@ function todayStart(now) {
  * days は日本時間のカレンダーで何日先か（今日なら 0、明日なら 1）。一覧の「TODAY」と日数はこちらで出す。
  * 24時間で割ると、夜に翌朝の締切を見たときも 0 になって「TODAY」と出てしまうため
  */
-export function rem(s, now = Date.now()) {
-  const t = instant(s);
+export function rem(s, now = Date.now(), at) {
+  /* 日数は s の日付で数え、残り時間は at（渡されたとき）までで数える */
+  const t = at === undefined ? instant(s) : at;
   if (t == null) return null;
   const ms = t - now;
   if (ms <= 0) return null;
   const x = Math.floor(ms / 1000);
   const days = Math.round((dayStart(s) - todayStart(now)) / 86400000);
   return { ms, d: Math.floor(x / 86400), h: Math.floor((x % 86400) / 3600), m: Math.floor((x % 3600) / 60), s: x % 60, days };
+}
+
+/* 締切が切れる瞬間（日付だけの締切は翌日 0:00）。無ければ null */
+export function dueInstant(c) {
+  const w = Domain.dueEnd(c);
+  return w == null ? null : w - JST_MS;
+}
+
+/* 締切までの残り。見出し・行・詳細で、切れる時刻を Domain.isOverdue とそろえる */
+export function dueRem(c, now = Date.now()) {
+  return c && c.dueAt ? rem(c.dueAt, now, dueInstant(c)) : null;
 }
 
 export function since(date, now = Date.now()) {

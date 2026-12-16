@@ -5,9 +5,10 @@
 // （data-change での保存・ラベルを押したとき・キーボードは今までどおり input が受ける）。
 // MIT License — Copyright (c) 2026 Bilal Abdullah Gürşen — https://github.com/bilalgursen/liquid-glass
 // 全文は js/glass/LICENSE にある。
-// 2か所だけ足した（「就活ボード：」の印）：
+// 3か所だけ足した（「就活ボード：」の印）：
 // 1. canvas に data-glass-clean を付ける。ほかのガラスが後ろを撮るとき（dom-snapshot.js の isClean）、汚れないと分かっている絵で読み戻しを起こさないため。
 // 2. 外すときに canvas の大きさを 0 にする。iPhone の Safari は Canvas2D のメモリの上限がきつく、開け閉めを繰り返すと溜まるため。
+// 3. 引いて離したあとの切り替え（setTimeout）は、その間に外されていたらやめる。外した input に change を出して、消えた会社に保存しないため。
 
 import { drawTrack, scaleOptics } from './controls/draw.js'
 import { PRESS, pressedLens, saturate, sliderOptics, stepSpring } from './controls/physics.js'
@@ -141,6 +142,8 @@ export function glassSwitch(input, { lensScale = 1.55, refraction = 26, knobBoun
     // 引いて離した所が input の外だと click が来ないので、ここで切り替えて change を出す
     want = next
     setTimeout(() => {
+      // 就活ボード：この間に外されていたら（描き直しで設定欄を作り直したなど）、もう切り替えない
+      if (disposed) return
       if (want === null) return
       const v = want
       want = null

@@ -23,6 +23,9 @@ function bodyOf(el) {
 export function toast(msg, ok) {
   const el = document.getElementById('toast');
   if (!el) return;
+  /* 「取り消す」を出している間は、うまくいった知らせで上書きしない。消すと、まだ間に合うのに取り消せなくなる。
+     だめだった知らせは、気づいてほしいので上書きする */
+  if (ok && el.classList.contains('undo') && el.classList.contains('on')) return;
   clearTimeout(toastCleanTimer);
   bodyOf(el).textContent = msg;
   el.classList.remove('undo');

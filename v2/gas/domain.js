@@ -184,11 +184,16 @@ var Domain = (function () {
     return i >= 0 && isGoalStage(c.term, r, r[Math.min(i + 1, r.length - 1)]);
   }
 
-  /* 日付だけの締切は 23:59 として持つが、その日のうちは出せるので、切れるのは翌日 0:00 */
-  function isOverdue(c, now) {
+  /* 締切が切れる時刻。日付だけの締切は 23:59 として持つが、その日のうちは出せるので、切れるのは翌日 0:00 */
+  function dueEnd(c) {
     var d = parseWall(c && c.dueAt);
-    if (d == null) return false;
-    return d + (c.dueHasTime === false ? MIN_MS : 0) <= wallNow(now);
+    if (d == null) return null;
+    return d + (c.dueHasTime === false ? MIN_MS : 0);
+  }
+
+  function isOverdue(c, now) {
+    var d = dueEnd(c);
+    return d != null && d <= wallNow(now);
   }
 
   /* 画面上の状態。締切を過ぎた対応中は、保存はそのままで結果待ちとして見せる */
@@ -1494,6 +1499,7 @@ var Domain = (function () {
     termOf: termOf,
     goalOf: goalOf,
     isFinalStep: isFinalStep,
+    dueEnd: dueEnd,
     eventEnd: eventEnd,
     isGoalStage: isGoalStage,
     isOverdue: isOverdue,

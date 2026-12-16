@@ -21,7 +21,13 @@ function eligible(el) {
 }
 
 const drops = new WeakMap();
-let hideTimer = 0;
+/* 外すのを待っている欄ごとのタイマー。1つで持つと、欄から欄へ移ったときに前の欄のしずくが外れずに残る */
+const hideTimers = new Map();
+
+function cancelHide(input) {
+  const t = hideTimers.get(input);
+  if (t) { clearTimeout(t); hideTimers.delete(input); }
+}
 
 function dropFor(input) {
   let b = drops.get(input);
@@ -58,8 +64,11 @@ function dropFor(input) {
 /* しずくを欄の右の端に置く。親を重なりの基準にしているので、欄の offset から測る */
 function placeDrop(input, b) {
   const h = input.offsetHeight || 44;
-  b.style.left = (input.offsetLeft + (input.offsetWidth || 0) - DROP - INSET) + 'px';
-  b.style.top = (input.offsetTop + (h - DROP) / 2) + 'px';
+  const left = (input.offsetLeft + (input.offsetWidth || 0) - DROP - INSET) + 'px';
+  const top = (input.offsetTop + (h - DROP) / 2) + 'px';
+  /* 1文字ごとに呼ばれるので、位置が変わったときだけ書く（同じ値でもスタイルの計算し直しが走る） */
+  if (b._left !== left) { b._left = left; b.style.left = left; }
+  if (b._top !== top) { b._top = top; b.style.top = top; }
 }
 
 function refresh(input) {
@@ -74,7 +83,7 @@ function refresh(input) {
 function onFocusIn(e) {
   const t = e.target;
   if (!eligible(t)) return;
-  clearTimeout(hideTimer);
+  cancelHide(t);
   refresh(t);
 }
 
@@ -85,12 +94,13 @@ function onFocusOut(e) {
   /* 溶けて戻る動きを見せてから外す */
   b.classList.remove('on');
   t.classList.remove('has-drop');
-  clearTimeout(hideTimer);
-  hideTimer = setTimeout(() => {
+  cancelHide(t);
+  hideTimers.set(t, setTimeout(() => {
+    hideTimers.delete(t);
     if (document.activeElement === t) return;
     if (b.parentNode) { b.parentNode.classList.remove('fdrop-host'); b.remove(); }
     drops.delete(t);
-  }, reduced() ? 0 : 320);
+  }, reduced() ? 0 : 320));
 }
 
 function onInput(e) {
@@ -156,7 +166,8 @@ export function installFieldFx() {
   document.addEventListener('click', onClick, true);
   document.addEventListener('click', onSummary);
   return () => {
-    clearTimeout(hideTimer);
+    hideTimers.forEach((t) => clearTimeout(t));
+    hideTimers.clear();
     document.removeEventListener('focusin', onFocusIn);
     document.removeEventListener('focusout', onFocusOut);
     document.removeEventListener('input', onInput);
