@@ -75,7 +75,7 @@ export function rowHtml(c, evs, now, idx, stHint, remHint) {
     const d = since(Domain.waitingSince(c), nowMs);
     left = html`<b style="font-size:32px;color:${d >= 14 ? 'var(--hot)' : 'var(--wait)'}">${d == null ? '—' : d}</b><s>DAYS 経過</s>`;
     right = c.submittedAt ? fdate(c.submittedAt) + ' 提出' : '';
-    if (c.status !== 'waiting') sub = html`<div class="sub" style="color:var(--wait)">締切経過で自動送り</div>`;
+    if (c.status !== 'waiting') sub = html`<div class="sub" style="color:var(--wait)">締切を過ぎたので結果待ちにしました。</div>`;
   } else if (st === 'joined') {
     /* 詳細の「実施日まで」と同じ予定を出す（つないだ予定 → これからのインターン → これからの予定） */
     const ev = Domain.dayEvent(c, evs, new Date(nowMs));
@@ -313,7 +313,7 @@ export function renderList(onEmptyReset) {
 export function tickHero(rerender) {
   const now = Date.now();
   const view = document.getElementById('view');
-  /* #heroCd は常に表示中の枠にだけ付くので getElementById で直接引き、毎秒の一覧木走査を省く */
+  /* #heroCd は常に表示中の枠にだけ付くので getElementById で直接引き、毎秒一覧を探し回らない */
   const el = document.getElementById('heroCd');
   if (el && (!view || view.contains(el))) tickCountdown(el, now, rerender);
   /* 見出しが「期限切れ」を見せている間は、そちらの組み直しを待つ */

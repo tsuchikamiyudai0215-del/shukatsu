@@ -1,3 +1,6 @@
+/*
+ * GAS のテスト。模擬環境（gas_mock.js）でシート・カレンダー・キャッシュ・鍵の扱いを確かめる。本物の Google にはつながない。
+ */
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

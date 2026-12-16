@@ -4,7 +4,7 @@
 import { start } from './main.js';
 
 const app = start();
-/* ページに直接書いた「始まらなかったとき」の見張りに、始まったことを知らせる */
+/* 「始まらなかったとき」の見張り（js/fallback.js）に、始まったことを知らせる */
 window.__started = true;
 
 if ('serviceWorker' in navigator) {

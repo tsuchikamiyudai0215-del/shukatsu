@@ -500,6 +500,14 @@ export function importLegacyManual(list) {
   storage.setJson('file_logos', L.files);
 }
 
+/** 端末にだけ置いた画像のロゴを、別の行にも写す（本選考に引き継ぐ・別の選考を足すとき） */
+export function copyFileLogo(from, to) {
+  if (!L.files[from] || !to || L.files[to]) return;
+  L.files[to] = L.files[from];
+  storage.setJson('file_logos', L.files);
+  if (L.onChange) L.onChange();
+}
+
 export function forgetLogo(id) {
   if (L.files[id]) { delete L.files[id]; storage.setJson('file_logos', L.files); }
   if (L.dead) L.dead.delete(id);

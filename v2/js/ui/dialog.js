@@ -10,6 +10,7 @@
  *   キーボードでは → で進み、End で右端まで行く（どちらも右端に着いたら決まる）
  */
 import { html, setHtml } from '../html.js';
+import { reduced } from '../state.js';
 
 /** 開いている確認：{ wrap, resolve, back, inerted } */
 let cur = null;
@@ -19,8 +20,6 @@ let seq = 0;
 const OUT_MS = 180;
 /** 引き切ったあと、チェックの印を見せてから閉じるまで */
 const DONE_MS = 380;
-
-const reduced = () => !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
 export function isDialogOpen() { return !!cur; }
 

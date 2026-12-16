@@ -126,3 +126,8 @@ export function isTwoCol() {
   if (mqTwo) return twoCol;
   return window.innerWidth >= 820;
 }
+
+/* 「視差を減らす」を毎回その場で読む。途中で設定を変えても、次の動きから従う */
+export function reduced() {
+  return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+}

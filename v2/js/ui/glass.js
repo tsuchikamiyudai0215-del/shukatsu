@@ -445,7 +445,7 @@ function inClosedDetails(el) {
   return !!d && !el.closest('summary');
 }
 
-/* 全ルールのセレクタを1本にまとめ、DOM 追加のたびに21回走査するのを1回に減らす */
+/* 全ルールのセレクタを1本にまとめ、DOM が足されるたびに21回見て回るのを1回に減らす */
 const ALL_SEL = [...new Set(RULES.map((r) => r.sel))].join(',');
 
 function mountOne(el, rule, accentMap) {
@@ -498,7 +498,7 @@ export function mountGlass(root) {
   const found = root.querySelectorAll(ALL_SEL);
   for (let i = 0; i < found.length; i++) targets.push(found[i]);
   if (!targets.length) return;
-  /* 属性書き込み・canvas 挿入の前にボタンの色判定（getComputedStyle）をまとめて済ませ、毎ボタンのスタイル再計算を防ぐ */
+  /* 属性書き込み・canvas 挿入の前にボタンの色判定（getComputedStyle）をまとめて済ませ、ボタンごとにスタイルを計算し直さないようにする */
   const work = [];
   const accentMap = new Map();
   for (let i = 0; i < targets.length; i++) {

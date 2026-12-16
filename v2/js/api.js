@@ -120,6 +120,8 @@ async function once(action, args, opts, cancel) {
     /* Apps Script が止まったり混み合ったりすると、HTML のエラーページが返る */
     throw /<html/i.test(text) ? transient('GAS でエラーが起きました。少し待ってから試してください。') : new Error('応答の形が違います。');
   }
+  /* "null" や数字だけの応答も読めてしまうので、形を確かめる。そのまま進むと、あとで中身を読むところで止まる */
+  if (!j || typeof j !== 'object') throw new Error('応答の形が違います。');
   /* 「ok」なのに、あるはずの中身（一覧なら companies、保存なら company）が無いことがある。届いたとはみなさず、やり直す */
   if (j && j.ok !== false && opts.expect && j[opts.expect] == null) throw transient('応答の中身が足りませんでした。');
   if (j && j.ok === false) {

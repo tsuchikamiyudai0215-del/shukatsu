@@ -86,7 +86,7 @@ function view(id) {
 export function loaded() { return s.loaded; }
 export function rev() { return s.rev || 0; }
 
-/* 本選考に同名の会社があるかを O(1) で引く（詳細見出しの「本選考へ ›」判定で全社走査を避ける） */
+/* 本選考に同名の会社があるかを O(1) で引く（詳細見出しの「本選考へ ›」判定で全社を見て回らない） */
 export function hasMainCompany(name) {
   if (!s.mainNames) {
     s.mainNames = new Set();
@@ -431,7 +431,7 @@ async function send(id, item, keepalive) {
       adoptCompany(e.company, e.events);
       /* 古い一覧を見て押した操作でも、最新の中身にそのままかけられるなら、かけ直して1回だけ送り直す。
          起動直後に一覧の取得が失敗して、端末の控え（少し古い）の上で保存したときに、「保存できない」にしないため。
-         かけられない操作（もう結果待ちなのに「完了」など）は、今までどおり捨てて知らせる */
+         かけられない操作（もう結果待ちなのに「完了」など）は、捨てて知らせる */
       const latest = s.confirmed.get(id);
       let fits = false;
       /* 進み具合を変える操作は、ほかで進み具合が変わっていたらかけ直さない（押したときの前提が崩れている） */

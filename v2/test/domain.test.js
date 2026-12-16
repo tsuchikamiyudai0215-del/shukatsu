@@ -1,3 +1,6 @@
+/*
+ * domain.js のテスト。状態の変わり方・締切と予定のつながり・カレンダーのあるべき予定・集計を、画面やシートを通さずに確かめる。
+ */
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -1303,4 +1306,12 @@ test('選考中に今の段階を消して、次が行き着く段階（内定�
   assert.equal(m.stage, '面接');
   /* 先頭で次が行き着く段階なら、消せない */
   assert.throws(() => D.apply(co({ term: 'インターン', stage: 'ES', route: ['ES', 'インターン', '内定'] }), { type: 'removeStage', stage: 'ES' }, NOW), /最後の段階/);
+});
+
+test('60日を超える連日の予定は60日目まで作り、件名の分母も60にする', () => {
+  const c = co({ name: '長い商事' });
+  const e = D.createEvent('e1', c.id, { kind: 'インターン', startAt: '2030-01-01T10:00', endAt: '2030-03-06T17:00', daily: true });
+  const items = D.desiredCalendar(c, [e], NOW).filter((x) => x.key.startsWith('ev:'));
+  assert.equal(items.length, 60);
+  assert.match(items[59].title, /（60\/60日目）/);
 });

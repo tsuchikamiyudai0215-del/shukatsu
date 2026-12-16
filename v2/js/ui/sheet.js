@@ -1,7 +1,7 @@
 /*
  * スマホで下から出るシート（詳細・追加・検索）の開閉。
  *
- * ・開くと背景が縮み、下へスワイプすると閉じる
+ * ・下へスワイプすると閉じる（引いている間はシートが少し縮んでついてくる）
  * ・端末の「戻る」で閉じられるよう、開くときに履歴を1つ積む
  * ・追加と検索は、背景を押して離したときだけ閉じる（入力欄から指を滑らせて外で離したときに閉じないように）。詳細は背景では閉じない
  */
@@ -101,7 +101,7 @@ function closeOverlay() {
   if (st.dismissing || !sh) {
     st.dismissing = false;
     clearTimeout(st.closeTimer);
-    b.innerHTML = '';
+    b.textContent = '';
     unlock();
     if (st.onClosed) st.onClosed();
     return;
@@ -112,7 +112,7 @@ function closeOverlay() {
   st.closeTimer = setTimeout(() => {
     /* 閉じている間に別のシートが開いていたら、そちらは消さない */
     if (sh.parentNode !== b) return;
-    b.innerHTML = '';
+    b.textContent = '';
     unlock();
     if (st.onClosed) st.onClosed();
   }, 300);
@@ -140,7 +140,7 @@ export function closeThen(fn) {
   }
   clearPendingTimers();
   stopOpen();
-  box().innerHTML = '';
+  box().textContent = '';
   unlock();
   fn();
 }

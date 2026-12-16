@@ -1022,12 +1022,14 @@ var Domain = (function () {
       var span = Math.round((last - first) / DAY_MS);
       var sTime = start.slice(11), eTime = end.slice(11);
       var out = [];
-      for (var i = 0; i <= span && i < DAILY_MAX_DAYS; i++) {
+      /* 作るのは DAILY_MAX_DAYS 日まで。件名の「何日目」の分母も作る日数にそろえる */
+      var days = Math.min(span + 1, DAILY_MAX_DAYS);
+      for (var i = 0; i < days; i++) {
         var day = addDays(start.slice(0, 10), i);
         var s1 = day + 'T' + sTime, e1 = day + 'T' + eTime;
         if (parseWall(e1) <= parseWall(s1)) e1 = addMinutes(s1, 60);
         out.push({ key: key + '#' + i, allDay: false, start: s1, end: e1, description: desc,
-          title: span > 0 ? title + '（' + (i + 1) + '/' + (span + 1) + '日目）' : title,
+          title: span > 0 ? title + '（' + (i + 1) + '/' + days + '日目）' : title,
           reminders: (i === 0 ? REMIND_DAILY_FIRST : REMIND_DAILY_REST).slice() });
       }
       return out;
@@ -1322,8 +1324,8 @@ var Domain = (function () {
   }
 
   /**
-   * 提出（無ければ締切）から結果までの日数の集計。companies は表示中の区分の分だけを渡す。
-   * 履歴の1件ごとに数える。提出日も締切も無い結果（ルートで現在地を付け替えたなど）は数えない。
+   * 締切（無ければ提出）から結果までの日数の集計。companies は表示中の区分の分だけを渡す。
+   * 履歴の1件ごとに数える。締切も提出日も無い結果（ルートで現在地を付け替えたなど）は数えない。
    * 戻り値：{ all, pass, fail, stages: [{ stage, ... }], industries: [{ name, ... }], companies: [{ id, name, items, ... }] }（どれも summarize の形）
    * companies は返事の早い順。同じ会社の別の選考（sameCompany）は1社にまとめる。
    * items はその会社の結果の1件ずつ（{ course, stage, resultAt, days, outcome }、結果日の古い順）。course はまとめたときだけ入る。

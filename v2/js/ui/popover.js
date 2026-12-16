@@ -10,6 +10,7 @@
  * ・外を押す・Esc・Tab で閉じる。開いたボタンが描き直しで消えたら閉じる。スクロールしたら付いていく
  */
 import { setHtml } from '../html.js';
+import { reduced } from '../state.js';
 
 /** ボタンと一覧の間（首の長さ）。ライブラリは「12px ほどあける」 */
 const GAP = 12;
@@ -18,8 +19,6 @@ const OUT_MS = 220;
 
 /** 開いている一覧：{ el, neck, anchor, opts, raf } */
 let cur = null;
-
-const reduced = () => !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
 export function isMenuOpen() { return !!cur; }
 export function menuAnchor() { return cur ? cur.anchor : null; }

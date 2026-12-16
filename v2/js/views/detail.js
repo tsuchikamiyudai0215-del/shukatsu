@@ -9,7 +9,7 @@ import { html, join, setHtml, safeUrl } from '../html.js';
 import { ui, saveUi, isWide, setSetOpen, setOpenInChrome, stagePalette, rememberStage, eventKindPalette, rememberEventKind } from '../state.js';
 import * as store from '../store.js';
 import { call } from '../api.js';
-import { logo, keepLogos, manualValue, setManualUrl, refetch, fromFile, forgetLogo } from '../logo.js';
+import { logo, keepLogos, manualValue, setManualUrl, refetch, fromFile, forgetLogo, copyFileLogo } from '../logo.js';
 import { toast, toastUndo, busy, copyText } from '../ui/notice.js';
 import { showSheet, closeSheet, isSheetOpen } from '../ui/sheet.js';
 import { bindReorder } from '../ui/reorder.js';
@@ -139,7 +139,7 @@ const ARROW = html`<svg viewBox="0 0 24 24" width="18" height="18" fill="none" s
 const btn = (style, act, text, extra) => html`<button class="big" style="${style}" data-act="${act}"${extra || ''}>${text}</button>`;
 
 
-/* 結果待ちの目安。全社の履歴を毎回走査するのは重いので、store の版と会社の日時が変わらない間は控える */
+/* 結果待ちの目安。全社の履歴を毎回見て回るのは重いので、store の版と会社の日時が変わらない間は控える */
 let expectKey = '';
 let expectVal = null;
 function expectHtml(c) {
@@ -201,7 +201,7 @@ function infoTopHtml(c, now, nowDate, st, evs) {
   if (st === 'waiting') {
     const d = since(Domain.waitingSince(c), now);
     const goal = Domain.goalOf(c.term) === 'joined' ? '参加決定' : '内定';
-    parts.push(section('wait', 'var(--wait)', '結果待ち', html`<div class="ig-body"><div class="cd" style="margin-top:0;color:var(--wait)"><b style="font-size:50px">${d == null ? '—' : d}</b><s>日経過</s></div>${Domain.isAutoSent(c, nowDate) && html`<div class="sub" style="color:var(--wait)">締切経過で自動送り</div>`}${expectHtml(c)}<div style="display:flex;gap:10px;margin-top:16px"><button class="big" style="flex:1;margin:0;background:var(--go);color:#00220E" data-act="pass">${Domain.isFinalStep(c) ? goal : '通過'}</button><button class="big" style="flex:1;margin:0;background:rgba(255,255,255,.1);color:var(--text);font-weight:500" data-act="fail">落選</button></div></div>`));
+    parts.push(section('wait', 'var(--wait)', '結果待ち', html`<div class="ig-body"><div class="cd" style="margin-top:0;color:var(--wait)"><b style="font-size:50px">${d == null ? '—' : d}</b><s>日経過</s></div>${Domain.isAutoSent(c, nowDate) && html`<div class="sub" style="color:var(--wait)">締切を過ぎたので結果待ちにしました。</div>`}${expectHtml(c)}<div style="display:flex;gap:10px;margin-top:16px"><button class="big" style="flex:1;margin:0;background:var(--go);color:#00220E" data-act="pass">${Domain.isFinalStep(c) ? goal : '通過'}</button><button class="big" style="flex:1;margin:0;background:rgba(255,255,255,.1);color:var(--text);font-weight:500" data-act="fail">落選</button></div></div>`));
   }
   if (st === 'joined') {
     const ev = Domain.dayEvent(c, evs, nowDate);
@@ -746,6 +746,7 @@ export const detailActions = {
     if (!(await ask({ title: '本選考に引き継ぎますか？', message: c.name + ' の会社名・マイページ・パスワード・ロゴ・書類フォルダを写した行を作ります。', ok: '引き継ぐ' }))) return;
     const r = await runBusy('carryOver', { id: c.id }, '本選考に引き継ぎました。');
     if (!r) return;
+    copyFileLogo(c.id, r.company.id);
     ui.term = '本選考';
     /* 区分は端末に覚えているので、開き直しても本選考のままにする（検索から開いたときと同じ） */
     saveUi();
@@ -761,6 +762,7 @@ export const detailActions = {
     if (!(await ask({ title: '別の選考を追加しますか？', message: '「' + v + '」を追加します。' + c.name + ' のマイページURL・ID・パスワード・ロゴ・業種を引き継ぎます。', ok: '追加する' }))) return;
     const r = await runBusy('splitCompany', { id: c.id, name: v }, v + ' を追加しました。');
     if (!r) return;
+    copyFileLogo(c.id, r.company.id);
     ui.openId = r.company.id;
     ui.tab = 'info';
     rerenderAll(false);
@@ -810,12 +812,17 @@ export const detailActions = {
     const c = current();
     const rt = Domain.routeOf(c), s = rt[+el.dataset.v];
     if (Domain.position(c) === s) return;
-    const goal = Domain.goalOf(c.term) === 'joined' ? '参加決定' : '内定';
-    const toGoal = Domain.isGoalStage(c.term, rt, s) && (c.status === 'todo' || c.status === 'waiting');
-    const back = !Domain.isGoalStage(c.term, rt, s) && (c.status === 'offer' || c.status === 'joined');
+    /* 知らせる文言は、同じ操作を Domain で先にかけた結果から作る（状態の変わり方をここに書かない）。
+       かけられないときは文言なしで送り、理由は保存のところで出る */
+    let next = null;
+    try { next = Domain.apply(c, { type: 'setRoute', route: rt, stage: s }, new Date()); } catch (e) { /* 下で送って理由を出す */ }
+    const goalNow = next && (next.status === 'offer' || next.status === 'joined');
+    const goalWas = c.status === 'offer' || c.status === 'joined';
+    const goal = next && next.status === 'joined' ? '参加決定' : '内定';
     /* 締切は前の段階のものなので外れる。黙って消えると驚くので知らせる */
-    const dueOff = !toGoal && c.dueAt ? '締切は外しました。' : '';
-    saveRoute(rt, s, s + ' を現在地にしました。' + (toGoal ? goal + 'にしました。' : back ? '対応中に戻しました。' : '') + dueOff);
+    const dueOff = next && c.dueAt && !next.dueAt ? '締切は外しました。' : '';
+    const label = next ? s + ' を現在地にしました。' + (goalNow && !goalWas ? goal + 'にしました。' : goalWas && !goalNow ? '対応中に戻しました。' : '') + dueOff : '';
+    saveRoute(rt, s, label);
   },
   'route-rm': (el) => removeStageAt(+el.dataset.v),
   'route-link': (el) => {

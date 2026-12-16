@@ -5,12 +5,12 @@
  *   しずくは、いま文字を入れている欄にだけ1つ出す（欄ごとにガラスを持たせると、設定欄だけで十数枚になって重いため）。
  *   欄の材質は CSS（app.css の L3 の地）。ボタンは押してもフォーカスを奪わないので、そのまま打ち続けられる
  * Accordion：details（この会社の設定・会社ごと・通信の記録）を、高さを伸び縮みさせて開け閉めする。
- *   open の付け外しは今までどおりなので、開閉を覚える処理（toggle）とテストはそのまま動く
+ *   開け閉めは details の open で持つので、開閉を覚える処理（toggle）がそのまま使える
  */
+import { reduced } from '../state.js';
 
 const DROP = 26;
 const INSET = 8;
-const reduced = () => !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
 /* しずくを出す欄。日付などのボタンや隠した欄、読むだけの欄には出さない */
 const TEXTY = /^(text|search|url|email|tel|password|number|)$/;

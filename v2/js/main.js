@@ -149,7 +149,7 @@ function clearPane(key) {
     resetListCache(el);
     delete listMeta[key.slice(5)];
   }
-  if (el.firstChild) el.innerHTML = '';
+  if (el.firstChild) el.textContent = '';
 }
 
 function clearInactivePanes() {
@@ -233,7 +233,7 @@ function ensureShell() {
 }
 
 /* 表示するタブ・区分の枠へ id="view" と id="heroCd" を移し、裏側の枠は DOM に残したまま隠す。
-   すでに出ている枠と隠す枠の2つだけを触り、関係ない3つ目の裏枠は走査しない */
+   すでに出ている枠と隠す枠の2つだけを触り、関係ない3つ目の裏枠は見に行かない */
 function activatePane(key) {
   const target = paneEl(key);
   if (!target) return null;
@@ -483,7 +483,7 @@ async function refreshOnce(quiet) {
     if (e.unauthorized && !store.companies().length) { (await loadSetup()).renderSetup(e.message); return false; }
     /* アプリに戻ったときの裏の取り直しは、一覧が出ていれば黙って次の機会に回す。
        スマホは戻った直後につながっていないことが多く、そのたびに赤い知らせを出すとうるさい */
-    if (quiet &&!e.unauthorized && store.companies().length) { lastFetch = 0; return false; }
+    if (quiet && !e.unauthorized && store.companies().length) { lastFetch = 0; return false; }
     staleShow(e.unauthorized ? '鍵が違うと言われました。記録タブの下の「接続先を変える」から確かめてください。' : '最新を取得できませんでした。');
     return false;
   }
@@ -583,7 +583,7 @@ const actions = {
     const prev = ui.filt;
     ui.filt = ui.filt === k && k !== 'all' ? 'all' : k;
     saveUi();
-    /* 終了・見送りの欄は絞り込みで開け閉めが変わるので、該当するレーンだけを差し替える */
+    /* 終了・見送りの欄は絞り込みで開け閉めが変わるので、変わったレーンだけを差し替える */
     const shut = (f) => (f === 'end' && !ui.endOpen) || (f === 'skip' && !ui.skipOpen);
     let ok = true;
     if (shut(prev)) ok = syncCollapsibleLane(prev) && ok;
@@ -608,6 +608,8 @@ const actions = {
       ui.openId = id;
       ui.tab = 'info';
       renderAll(true);
+      /* 広い画面では renderAll が詳細も描くので、もう一度は描かない */
+      if (isWide()) return;
       if (detailMod) detailMod.renderDetail();
       else loadDetail().then((m) => m.renderDetail());
     });

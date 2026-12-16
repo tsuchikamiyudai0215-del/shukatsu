@@ -672,12 +672,12 @@ test('管理用の行は上の帯に出し、レーンには入れない', async
   R.stop();
 });
 
-test('締切を過ぎた対応中は結果待ちとして扱い、「締切経過で自動送り」と出す', async () => {
+test('締切を過ぎた対応中は結果待ちとして扱い、「締切を過ぎたので結果待ちにしました。」と出す', async () => {
   const R = await boot();
   assert.equal(R.chip('wait'), 2);
   const row = R.$(`#view .lane[data-lane="wait"] .row[data-id="${R.ids.late}"]`);
   assert.ok(row);
-  assert.match(row.textContent, /締切経過で自動送り/);
+  assert.match(row.textContent, /締切を過ぎたので結果待ちにしました。/);
   R.stop();
 });
 
@@ -1253,6 +1253,22 @@ test('「取り消す」を出している間は、うまくいった知らせ�
   R.click('#toast button');
   assert.match(R.toast(), /取り消しました/);
   R.stop();
+});
+
+test('本選考に引き継いだら、端末にだけ置いた画像のロゴも新しい行に写し、区分を端末に覚える', async () => {
+  const PNG = 'data:image/png;base64,iVBORw0KGgo=';
+  /* 端末の保存は、会社の id が決まってから（after）入れる */
+  const ls = {};
+  const R2 = await boot({ ls, after: (T, ids) => { ls.sk2_file_logos = JSON.stringify({ [ids.a]: PNG }); } });
+  R2.click(`.row[data-id="${R2.ids.a}"]`);
+  R2.click('#sheet .tabs [data-act="carry"]');
+  await until(() => R2.$('#sg1.on'));
+  const files = JSON.parse(R2.w.localStorage.getItem('sk2_file_logos'));
+  const ids = Object.keys(files);
+  assert.equal(ids.length, 2);
+  assert.ok(ids.every((id) => files[id] === PNG));
+  assert.equal(JSON.parse(R2.w.localStorage.getItem('sk2_ui')).term, '本選考');
+  R2.stop();
 });
 
 test('本選考に引き継ぐ：タブの右端の小さなボタンから。概要のボタンの列には並べない。引き継いだら本選考に切り替えて新しい行を開く', async () => {

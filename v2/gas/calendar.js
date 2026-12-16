@@ -141,15 +141,13 @@ function syncCalendar_(company, events, now) {
 function removeAllCalendar_(company) {
   var cal = calendar_();
   var failed = 0;
-  Object.keys(company.cal || {}).forEach(function (k) {
-    var cur = company.cal[k];
-    var id = cur && typeof cur === 'object' ? cur.id : cur;
-    if (!id) return;
+  /* あるべき予定が1つも無いときの差分。消すものの決め方を syncCalendar_ と同じにする */
+  Domain.calendarDiff([], company.cal || {}).remove.forEach(function (r) {
     try {
-      var ev = ownEvent_(cal, id);
+      var ev = ownEvent_(cal, r.id);
       if (ev) ev.deleteEvent();
     } catch (e) {
-      console.warn('予定を消せませんでした（' + k + '）：' + e);
+      console.warn('予定を消せませんでした（' + r.key + '）：' + e);
       failed++;
     }
   });

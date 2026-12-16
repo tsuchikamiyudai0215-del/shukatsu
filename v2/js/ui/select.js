@@ -1,7 +1,7 @@
 /*
  * 選ぶ欄（Liquid Glass UI の Select）。業種・段階・予定の種別で使う。
  *
- * ・本物の <select> は隠して残し、値はそこに持つ。保存のコード（val('nS') など）・data-change・テストは今までどおり
+ * ・本物の <select> は隠して残し、値はそこに持つ。保存のコード（val('nS') など）・data-change・テストはその <select> を読む
  *   <select> を読む。見せるのはボタン（.gsel-btn）で、押すと一覧（js/ui/popover.js、4段目）が液体の首でつながって開く
  * ・一覧で選ぶと <select> の値を変えて change を流す（ふつうの select を選んだときと同じ）
  * ・キーボード：ボタンで ↓↑・Enter・スペースで開く。一覧の中は ↓↑・Home・End で動き、Enter かスペースで選ぶ。
