@@ -845,8 +845,19 @@ input[type="date"],input[type="time"]{
    本来の位置までスクロールしたら、そこに収まる。後ろの文字と重ならないよう、上を板の色でぼかす */
 /* 中身の欄は下に 32px の余白があり、貼り付く位置はその上になる。そのぶん下げて、板の下の端まで埋める */
 /* 帯の色（--l2-veil）はシートの地と同じにする。ガラスのシートでは、下で地の黒に合わせる */
-.primary{position:sticky;bottom:-32px;z-index:3;margin:14px 0 -20px;padding:12px 0 20px;
+/* 帯は欄の左右の余白まで広げる。中身の幅で止めると、ガラスのシートは地の黒より少し明るいので、帯の四角が縁になって見える */
+.primary{position:sticky;bottom:-32px;z-index:3;margin:14px 0 -20px;padding:12px 0 20px}
+.primary::before{content:'';position:absolute;inset:0 -16px 0 -12px;z-index:-2;pointer-events:none;
   background:linear-gradient(180deg,transparent 0%,var(--l2-veil) 18px)}
+/* 帯を塗るのは下に貼り付いている間だけ（後ろを中身が流れるときだけ要る）。本来の位置にいるときは何も隠さないので塗らず、
+   すぐ下のまとまりの角に帯の端が縁のように重ならないようにする。貼り付いているかは、すぐ下の要素が欄の下の端から
+   入ってきたかで見る（その要素の見え方を時計にしたアニメーション）。使えないブラウザはいつも塗る */
+@supports (animation-timeline: view()){
+  .card{timeline-scope:--after-primary}
+  .primary + *{view-timeline:--after-primary block}
+  .primary::before{animation:veilStuck linear both;animation-timeline:--after-primary;animation-range:entry 0px entry 24px}
+}
+@keyframes veilStuck{from{opacity:1}to{opacity:0}}
 /* 帯は下の余白（20px）まで塗るので、すぐ下のカードがそこにもぐると、上の角が帯に隠れて欠けて見える。
    すぐ下のカードの上の余白を帯の下の余白と同じにして、帯の下の端とカードの上の端をちょうど接させる */
 .primary + .ig{margin-top:20px}
