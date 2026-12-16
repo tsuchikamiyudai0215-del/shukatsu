@@ -1,6 +1,6 @@
 // MIT License — Copyright (c) 2026 Bilal Abdullah Gürşen。全文は js/glass/LICENSE にある。
 // 就活ボードへの移植：Liquid Glass UI（https://github.com/bilalgursen/liquid-glass）の engine.ts から型を外しただけのもの。
-// 中身は変えていない（import の行き先に .js を付けたのと、行末の空白を落としたのを除く）。13か所だけ足した（「就活ボード：」の印）：
+// 中身は変えていない（import の行き先に .js を付けたのと、行末の空白を落としたのを除く）。15か所だけ足した（「就活ボード：」の印）：
 // data-glass-alone の付いたボタンは、近くのガラスと溶け合わせない（cohere）。詳細の下に貼り付くボタンが、後ろを流れるボタンと溶けて形が崩れるため。
 // 別の板（シート・パネル）に乗ったガラスどうしは溶け合わせない（cohere の surfaceOf）。詳細シートのボタンが、シートの後ろに隠れた一覧のカードと溶けて、端の尖った六角形になったため。
 // レンズが squircle を渡したら、本体の角を CSS の corner-shape: squircle と同じ形で描く（uSquircle・sqRect）。円弧のままだと、角だけ CSS の輪郭とずれて途切れた光の弧が出たため。
@@ -14,6 +14,8 @@
 // このアプリでは一度も使わないシェーダー分岐（COHESION・bezel・GlassPopup の blob・複数しずくチェーン）を定数 0 にして、コンパイル時間とレジスタ圧を約 9 割減らす。
 // 手が空いたときに共有 canvas と大きいすりガラスの下書き（frostRoom）を画面の大きさぶん先に作り、初めて詳細を開くコマの GPU 待ち（約 100ms）をなくす（warmUp）。
 // WebGL を失ったら、ページ全体に付けた見張り（scroll・pointer・key・テーマの MutationObserver など）を外す。作り直した engine と二重にならないようにする（off・watchers）。
+// sqRect の4乗根を pow の重ねから sqrt に替え、影の無い画素では caster を呼ばない（シェーダーの手間を減らす。見た目は同じ）。
+// 使わなくなったひと目の絵（glance の canvas・glanceOf・unlike）を外す。
 
 // Liquid Glass engine — one shared WebGL2 context that draws every glass surface on the
 // page and copies each result into the surface's own 2D <canvas>, so a page full of
@@ -1074,7 +1076,9 @@ float sqRect(vec2 p, vec2 b, float r) {
   if (uSquircle < 0.5 || r <= 0.0) return roundRect(p, b, r);
   vec2 q = abs(p) - b + r;
   vec2 m = max(q, 0.0) / r;
-  return r * pow(pow(m.x, 4.0) + pow(m.y, 4.0), 0.25) + min(max(q.x, q.y), 0.0) - r;
+  // 就活ボード：4乗の和の4乗根は、pow を重ねずに 2 乗と平方根で出す（速く、一部の GPU の pow(0, …) の乱れも避ける）
+  vec2 m2 = m * m;
+  return r * sqrt(sqrt(dot(m2, m2))) + min(max(q.x, q.y), 0.0) - r;
 }
 // The body: a rounded box with a radius of its own in each corner. (The four distances agree
 // where the quadrants meet: away from a corner, a rounded box does not depend on its radius.)
@@ -1319,8 +1323,12 @@ void main() {
   float vFade = smoothstep(-0.1, 0.9, ny) * 0.92 + 0.08;
   // (uShadowFlush: the shadow is whole from the edge on, with no lighter band between it and the glass.)
   float outside = mix(smoothstep(-4.0 * scale, 14.0 * scale, dist), 1.0, uShadowFlush);
-  float near = 1.0 - smoothstep(-6.0 * scale, shadowSoft, caster(local - vec2(0.0, shadowOffset)));
-  float far = 1.0 - smoothstep(-10.0 * scale, shadowSoft * 1.5, caster(local - vec2(0.0, shadowOffset * 1.6)));
+  // 就活ボード：影の無い画素（shadowAmount が 0）では、下の sh が 0 になるので、重い caster を2回呼ばない
+  float near = 0.0, far = 0.0;
+  if (shadowAmount > 0.0) {
+    near = 1.0 - smoothstep(-6.0 * scale, shadowSoft, caster(local - vec2(0.0, shadowOffset)));
+    far = 1.0 - smoothstep(-10.0 * scale, shadowSoft * 1.5, caster(local - vec2(0.0, shadowOffset * 1.6)));
+  }
   float border = min(min(px.x, px.y), min(uSize.x - px.x, uSize.y - px.y));
   float sh = clamp((near + far) * shadowAmount * vFade * outside, 0.0, 0.85) * smoothstep(0.0, 14.0, border);
   // One glass over the other, the upper one's shadow falls across the line between the two, onto
@@ -1942,35 +1950,7 @@ function createEngine()                     {
   const AROUND_SCALE = 0.5
   /** The views whose picture of the surroundings is going over to a new one: each is drawn on every frame until it has. */
   const turning = new Set           ()
-  /**
-   * A picture at a glance: a quarter of its size each way, which is still finer than the glass
-   * ever sees it (the rim reads it blurred over its reach). Two pictures alike at a glance, to
-   * within `GLANCE_APART` levels of 255, show the same on the rim: the new one starts no fade.
-   * The canvas only grows, and is read on the CPU (it is never drawn on the GPU).
-   */
-  const GLANCE = 0.25
-  const GLANCE_APART = 2
-  const glance = document.createElement('canvas')
-  const glanceCtx = glance.getContext('2d', { willReadFrequently: true })
-  const glanceOf = (from                   ) => {
-    if (!glanceCtx) return null
-    const w = Math.max(1, Math.round(from.width * GLANCE))
-    const h = Math.max(1, Math.round(from.height * GLANCE))
-    if (glance.width < w || glance.height < h) {
-      glance.width = Math.max(glance.width, w)
-      glance.height = Math.max(glance.height, h)
-    }
-    glanceCtx.globalCompositeOperation = 'copy'
-    glanceCtx.imageSmoothingQuality = 'high'
-    // ('copy' clears the whole canvas first: what is read is this picture alone.)
-    glanceCtx.drawImage(from, 0, 0, from.width, from.height, 0, 0, w, h)
-    return glanceCtx.getImageData(0, 0, w, h).data
-  }
-  const unlike = (a                   , b                   ) => {
-    if (a.length !== b.length) return true
-    for (let i = 0; i < a.length; i++) if (Math.abs(a[i] - b[i]) > GLANCE_APART) return true
-    return false
-  }
+  // 就活ボード：ひと目の絵（glance・glanceOf・unlike）は読み戻しを省いてから使っていないので、canvas ごと外した
   /**
    * What mixes two pictures of the surroundings into a third (MIX), made when glass first takes
    * such a picture: a program of a few lines and the framebuffer it draws through. null = it could not be

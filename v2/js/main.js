@@ -16,7 +16,7 @@ import { attachLiquid } from './ui/liquid.js';
 import { attachPressGlow } from './ui/glow.js';
 import { renderList, tickHero, applyFilter, syncCollapsibleLane, resetListCache } from './views/list.js';
 import { renderPassport, resetPassportCache, passportUntil } from './views/passport.js';
-import { isEditing } from './views/fields.js';
+import { isEditing } from './ui/editing.js';
 import { ask, closeDialog } from './ui/dialog.js';
 import { closeMenu } from './ui/popover.js';
 import { installSelect } from './ui/select.js';

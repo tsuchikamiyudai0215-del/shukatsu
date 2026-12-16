@@ -1292,3 +1292,15 @@ test('予定の終わり：終日は翌日 0:00、終わりの無い予定は1�
   assert.equal(D.eventEnd(all), D.parseWall('2026-10-12T00:00'));
   assert.equal(D.eventEnd({ startAt: 'bad' }), null);
 });
+
+test('選考中に今の段階を消して、次が行き着く段階（内定）なら、1つ前の段階へ戻す', () => {
+  const c = co({ stage: '面接', route: ['ES', 'テスト', '面接', '内定'] });
+  const n = D.apply(c, { type: 'removeStage', stage: '面接' }, NOW);
+  assert.deepEqual([n.stage, n.status], ['テスト', 'todo']);
+  assert.deepEqual(n.route, ['ES', 'テスト', '内定']);
+  /* 次が行き着く段階でなければ、今までどおり次の段階へ */
+  const m = D.apply(co({ stage: 'テスト', route: ['ES', 'テスト', '面接', '内定'] }), { type: 'removeStage', stage: 'テスト' }, NOW);
+  assert.equal(m.stage, '面接');
+  /* 先頭で次が行き着く段階なら、消せない */
+  assert.throws(() => D.apply(co({ term: 'インターン', stage: 'ES', route: ['ES', 'インターン', '内定'] }), { type: 'removeStage', stage: 'ES' }, NOW), /最後の段階/);
+});

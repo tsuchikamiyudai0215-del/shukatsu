@@ -17,7 +17,7 @@
  *
  * 保存するファイルや方針を変えたら VERSION を上げること。古い保存分が捨てられる。
  */
-const VERSION = 'v10';
+const VERSION = 'v11';
 /* 保存版が無いときにネットを待つ上限 */
 const NET_WAIT_MS = 4000;
 /* 裏の更新を重ねて走らせないための最小間隔 */
@@ -39,7 +39,6 @@ const CODE_URLS = [
   './js/format.js',
   './js/glass/controls/draw.js',
   './js/glass/controls/physics.js',
-  './js/glass/controls/refractionMap.js',
   './js/glass/controls/runtime.js',
   './js/glass/controls/tokens.js',
   './js/glass/dom-snapshot.js',
@@ -54,6 +53,7 @@ const CODE_URLS = [
   './js/storage.js',
   './js/store.js',
   './js/ui/dialog.js',
+  './js/ui/editing.js',
   './js/ui/fieldfx.js',
   './js/ui/glass.js',
   './js/ui/glow.js',
@@ -258,8 +258,9 @@ function isCode(url, req) {
   return p.endsWith('/') || /\.(html|js|css)$/.test(p);
 }
 
-/* 保存版が無いときのネット取得。待ち時間の上限を設け、決着したらタイマーをすぐ消す */
-function fetchWithFallback(req, key, nav, fallback) {
+/* 保存版が無いときのネット取得。待ち時間の上限を設け、決着したらタイマーをすぐ消す。
+   keep は e.waitUntil。保存し終わる前に SW が眠らされると、次に開いたときもネットを待つことになる */
+function fetchWithFallback(req, key, nav, fallback, keep) {
   let timer = 0;
   let settled = false;
   const clear = function () { if (timer) { clearTimeout(timer); timer = 0; } };
@@ -267,7 +268,7 @@ function fetchWithFallback(req, key, nav, fallback) {
     /* /v2 → /v2/ のような転送を中身ごと返すと、Safari が表示を拒む。転送は転送として返す */
     if (res.redirected && nav) return Response.redirect(res.url, 302);
     if (res.ok) {
-      putSafe(CODE, key, res.clone());
+      keep(putSafe(CODE, key, res.clone()));
       return res;
     }
     return fallback().then(function (hit) { return hit || res; });
@@ -323,7 +324,7 @@ self.addEventListener('fetch', function (e) {
     e.respondWith(
       openCache(CODE).then(function (c) { return c.match(key); }).catch(function () { return null; }).then(function (hit) {
         if (hit) return hit;
-        return fetchWithFallback(req, key, nav, fallbackNav);
+        return fetchWithFallback(req, key, nav, fallbackNav, function (p) { e.waitUntil(p); });
       })
     );
     return;

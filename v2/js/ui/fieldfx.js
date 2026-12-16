@@ -75,7 +75,8 @@ function refresh(input) {
   if (!eligible(input)) return;
   const b = dropFor(input);
   const on = input.value !== '' && document.activeElement === input;
-  placeDrop(input, b);
+  /* 位置を測るのは、しずくが出るときだけ。1文字ごとに測ると、そのたびに配置の計算をやり直させる */
+  if (on && !b.classList.contains('on')) placeDrop(input, b);
   b.classList.toggle('on', on);
   input.classList.toggle('has-drop', on);
 }

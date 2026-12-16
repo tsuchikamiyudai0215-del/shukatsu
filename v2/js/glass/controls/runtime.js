@@ -1,8 +1,10 @@
 // MIT License — Copyright (c) 2026 Bilal Abdullah Gürşen。全文は js/glass/LICENSE にある。
 // 就活ボードへの移植：Liquid Glass UI（https://github.com/bilalgursen/liquid-glass）の controls/glass/runtime.ts から型を外したもの。
-// 2か所だけ足した（「就活ボード：」の印）：
+// 4か所だけ足した（「就活ボード：」の印）：
 // 1. KHR_parallel_shader_compile が使える環境では、スイッチ用シェーダーのリンクを非同期で待ち、設定を開いた瞬間のブロックを防ぐ。
 // 2. 表示中のスイッチが 0 件のときはスクロールやポインタ移動で空の rAF を起こさない。
+// 3. WebGL が戻ったら KHR_parallel_shader_compile を取り直す。失った前の拡張の値で待つと、いつまでも終わらない。
+// 4. createView はリンクが終わるまで待ち、失敗したら投げる。待たずに返すと、描けないのに元のスイッチを隠して消えてしまう。
 
 // One shared WebGL2 context draws every glass control and copies the result into each control's
 // own <canvas>, so a page full of controls never runs into the browser's GPU context limit.
@@ -391,7 +393,16 @@ async function createRuntime() {
   if (!context) throw new Error('WebGL2 is not available')
   const gl = context
   // 就活ボード：並列シェーダーコンパイルでスイッチ初回起動のブロックを防ぐ
-  const parallel = gl.getExtension('KHR_parallel_shader_compile')
+  let parallel = gl.getExtension('KHR_parallel_shader_compile')
+  // 就活ボード：リンクが終わった（または失敗した）ことを待つ人たち。createView が描けると分かってから返すため
+  let readyWaiters = []
+  const settleReady = () => {
+    if (pending) return
+    const w = readyWaiters
+    readyWaiters = []
+    for (const f of w) f(alive)
+  }
+  const whenReady = () => (pending ? new Promise((r) => readyWaiters.push(r)) : Promise.resolve(alive))
   let glW = 0
   let glH = 0
   /** Where each member of the Lens block starts, in floats, and the block as it is sent. */
@@ -493,6 +504,7 @@ async function createRuntime() {
     e.preventDefault()
     alive = false
     pending = null
+    settleReady()
   })
   glCanvas.addEventListener('webglcontextrestored', () => {
     for (const v of views) {
@@ -501,7 +513,10 @@ async function createRuntime() {
     }
     glW = glCanvas.width
     glH = glCanvas.height
+    // 就活ボード：失う前の拡張の値は使えないので取り直す
+    parallel = gl.getExtension('KHR_parallel_shader_compile')
     alive = setUp()
+    settleReady()
     wake()
   })
 
@@ -824,7 +839,7 @@ async function createRuntime() {
     }
     // 就活ボード：並列シェーダーリンクが終わるまで描画を待ち、完了フレームで初回描画へ進む
     if (pending) {
-      if (!gl.getProgramParameter(pending.program, parallel.COMPLETION_STATUS_KHR)) {
+      if (parallel && !gl.getProgramParameter(pending.program, parallel.COMPLETION_STATUS_KHR)) {
         raf = requestAnimationFrame(tick)
         return
       }
@@ -836,6 +851,7 @@ async function createRuntime() {
         console.warn('[liquid-glass] control shader failed', e)
         alive = false
       }
+      settleReady()
     }
     const dt = last ? Math.min((now - last) / 1000, 1 / 30) : 1 / 60
     last = now
@@ -902,6 +918,12 @@ async function createRuntime() {
       io.observe(canvas)
       resizeLayers(view, spec())
       wake()
+      // 就活ボード：リンクが終わるまで待つ（待つ間も tick が回るよう、view は先に足しておく）。描けなければ外して投げる
+      if (!(await whenReady())) {
+        views.delete(view)
+        io.unobserve(canvas)
+        throw new Error('control shader failed')
+      }
       return {
         invalidate: () => {
           view.dirty = true

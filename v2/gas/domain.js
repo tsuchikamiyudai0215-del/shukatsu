@@ -165,6 +165,9 @@ var Domain = (function () {
     if (!stage || position(c) !== stage) return '';
     var r = routeOf(c), i = r.indexOf(stage);
     if (i < 0) return '';
+    /* 選考中のまま行き着く段階（内定など）へ移ると、どの操作でも作らない「対応中の内定」になる。
+       そのときは1つ前の段階へ戻す（もう一度通過すれば、ふつうに内定になる）。前が無ければ null（消せない） */
+    if (r[i + 1] && isGoalStage(c.term, r, r[i + 1]) && (c.status === 'todo' || c.status === 'waiting')) return r[i - 1] || null;
     return r[i + 1] || r[i - 1] || '';
   }
 
@@ -478,6 +481,7 @@ var Domain = (function () {
       }
       links = links.filter(function (s) { return s !== stage; });
       var to = removalTarget(c, stage);
+      if (to === null) fail('この段階を消すと、選考中のまま最後の段階になります。先に現在地を変えてください。');
       if (to) {
         if (c.lostStage) c.lostStage = to;
         c.stage = to;

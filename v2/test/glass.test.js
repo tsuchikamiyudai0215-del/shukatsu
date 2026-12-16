@@ -312,7 +312,8 @@ test('ライブラリを使ったファイルには、MIT の著作権表示が�
   const dir = path.join(__dirname, '../js/glass');
   const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
   const files = walk(dir).filter((f) => f.endsWith('.js'));
-  assert.ok(files.length >= 10);
+  /* 使っていない refractionMap.js を外したので 9 本 */
+  assert.ok(files.length >= 9);
   for (const f of files) assert.match(fs.readFileSync(f, 'utf8').slice(0, 800), /MIT License — Copyright \(c\) 2026 Bilal Abdullah Gürşen/, f);
   assert.match(fs.readFileSync(path.join(dir, 'LICENSE'), 'utf8'), /MIT License/);
 });
@@ -634,8 +635,8 @@ test('軽量化：手が空いたときに共有 canvas とすりガラスの下
   /* frostRoom と dead より後ろで組み立てる（呼ぶ前に中身がそろっている） */
   assert.ok(src.indexOf('const frostRoom = ') < at && src.indexOf('let dead = false') < at);
   /* 移植ファイルの頭の一覧に書いてある */
-  assert.match(src.slice(0, 3200), /13か所だけ足した/);
-  assert.match(src.slice(0, 3200), /warmUp/);
+  assert.match(src.slice(0, 3600), /15か所だけ足した/);
+  assert.match(src.slice(0, 3600), /warmUp/);
 });
 
 test('WebGL を失ったら、engine がページ全体に付けた見張りを外す（作り直しで二重にしない）', () => {
@@ -653,4 +654,29 @@ test('スイッチを引いて離した直後に外されたら、外した inpu
   const src = fs.readFileSync(path.join(__dirname, '..', 'js', 'glass', 'glass-switch.js'), 'utf8');
   assert.match(src, /setTimeout\(\(\) => \{\n\s*\/\/ 就活ボード：[^\n]*\n\s*if \(disposed\) return/);
   assert.match(src.slice(0, 1500), /3か所だけ足した/);
+});
+
+test('貼り付いたガラスの見張り：ロゴが読めた印や押した光の付け外しだけでは撮り直さない', async () => {
+  page();
+  const G = await mod('js/ui/glass.js');
+  const el = document.createElement('div');
+  el.className = 'logo';
+  const rec = (old) => ({ type: 'attributes', attributeName: 'class', oldValue: old, target: el });
+  el.className = 'logo rdy';
+  assert.equal(G.quietClassChange(rec('logo')), true);
+  el.className = 'logo rdy glow-a';
+  assert.equal(G.quietClassChange(rec('logo rdy glow-b')), true);
+  /* ほかの印が変わったら撮り直す */
+  el.className = 'logo on';
+  assert.equal(G.quietClassChange(rec('logo')), false);
+  assert.equal(G.quietClassChange({ type: 'childList', target: el }), false);
+});
+
+test('スイッチの描画：WebGL が戻ったら並列コンパイルの拡張を取り直し、リンクが終わるまで createView は返さない', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'js', 'glass', 'controls', 'runtime.js'), 'utf8');
+  const restored = src.slice(src.indexOf("addEventListener('webglcontextrestored'"));
+  assert.match(restored.slice(0, 600), /parallel = gl\.getExtension\('KHR_parallel_shader_compile'\)/);
+  const create = src.slice(src.indexOf('async createView('));
+  assert.match(create.slice(0, 1500), /if \(!\(await whenReady\(\)\)\)/);
+  assert.match(src.slice(0, 1200), /4か所だけ足した/);
 });
