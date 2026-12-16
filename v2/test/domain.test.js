@@ -1243,3 +1243,52 @@ test('カレンダー：締切が予定とつながっているときは、予�
   assert.deepEqual(D.desiredCalendar(c, [ev()]).map((i) => i.key), ['due', 'ev:e_1']);
   assert.deepEqual(D.desiredCalendar(c, [ev({ link: 'due' })]).map((i) => i.key), ['ev:e_1']);
 });
+test('インターンの区分で途中に「インターン」があるルートは、その手前で通過すれば参加決定になる', () => {
+  const r = ['ES', '面接', 'インターン', '内定'];
+  const c = co({ term: 'インターン', stage: '面接', route: r });
+  assert.equal(D.isFinalStep(c), true);
+  const n = D.apply(c, { type: 'pass' }, NOW);
+  assert.deepEqual([n.stage, n.status], ['インターン', 'joined']);
+  /* 本選考なら最後の手前だけ */
+  assert.equal(D.isFinalStep(co({ stage: '面接', route: ['ES', '面接', '最終面接', '内定'] })), false);
+  assert.equal(D.isFinalStep(co({ stage: '最終面接', route: ['ES', '面接', '最終面接', '内定'] })), true);
+});
+
+test('参加決定からルートで前の段階へ戻したら、提出日も消す（対応中は提出日を持たない）', () => {
+  let c = co({ term: 'インターン', stage: '面接', route: ['ES', '面接', 'インターン'] });
+  c = D.apply(c, { type: 'done' }, NOW);
+  c = D.apply(c, { type: 'join' }, NOW);
+  const back = D.apply(c, { type: 'setRoute', route: c.route, stage: '面接' }, NOW);
+  assert.deepEqual([back.status, back.submittedAt], ['todo', '']);
+});
+
+test('面接をつないだまま参加決定になったら、インターンの予定を実施日としてつなぎ直す', () => {
+  const c = co({ term: 'インターン', stage: '面接', route: ['ES', '面接', 'インターン'], dueAt: '2026-10-05T14:00', dueHasTime: true });
+  const iv = Object.assign(D.createEvent('e_iv', c.id, { kind: '面接', startAt: '2026-10-05T14:00', endAt: '2026-10-05T15:00' }), { link: 'due' });
+  const day = D.createEvent('e_day', c.id, { kind: 'インターン', startAt: '2026-11-01T10:00', endAt: '2026-11-01T17:00' });
+  const after = D.apply(c, { type: 'pass' }, NOW);
+  assert.equal(after.status, 'joined');
+  const p = D.syncLinked(c, after, [iv, day], () => 'e_new', { type: 'pass' }, NOW);
+  assert.equal(p.write.find((e) => e.id === 'e_day').link, 'due');
+  /* 面接はまだ先なので、終えた段階の予定として消える */
+  assert.deepEqual(p.remove, ['e_iv']);
+});
+
+test('日付だけの締切は、その日の 23:59 台はまだ対応中で、翌日 0:00 に結果待ちへ', () => {
+  const c = D.apply(co({ stage: 'ES' }), { type: 'setDue', dueAt: '2026-10-10', hasTime: false }, NOW);
+  assert.equal(D.viewStatus(c, new Date(jst('2026-10-10T23:59').getTime() + 30000)), 'todo');
+  assert.equal(D.viewStatus(c, jst('2026-10-11T00:00')), 'waiting');
+  /* 時刻つきの締切はその時刻で切れる */
+  const t = D.apply(co({ stage: 'ES' }), { type: 'setDue', dueAt: '2026-10-10T23:59', hasTime: true }, NOW);
+  assert.equal(D.viewStatus(t, jst('2026-10-10T23:59')), 'waiting');
+});
+
+test('予定の終わり：終日は翌日 0:00、終わりの無い予定は1時間。終日に時刻を付けて渡しても日付だけにする', () => {
+  const e = (f) => D.createEvent('e', 'c', f);
+  assert.equal(D.eventEnd(e({ startAt: '2026-10-10T10:00' })), D.parseWall('2026-10-10T11:00'));
+  assert.equal(D.eventEnd(e({ startAt: '2026-10-10T10:00', endAt: '2026-10-10T12:00' })), D.parseWall('2026-10-10T12:00'));
+  const all = e({ startAt: '2026-10-10T15:00', endAt: '2026-10-11T15:00', allDay: true });
+  assert.deepEqual([all.startAt, all.endAt], ['2026-10-10T00:00', '2026-10-11T00:00']);
+  assert.equal(D.eventEnd(all), D.parseWall('2026-10-12T00:00'));
+  assert.equal(D.eventEnd({ startAt: 'bad' }), null);
+});

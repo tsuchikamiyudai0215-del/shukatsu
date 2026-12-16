@@ -8,13 +8,11 @@
 const JST_MS = 9 * 3600000;
 const WD = ['日', '月', '火', '水', '木', '金', '土'];
 
-/* 終了時刻が入っていない予定を、開始から何時間「開催中」とみなすか */
-export const EV_GRACE_MS = 2 * 3600000;
-
 /* 同じ日時文字列は1回の描画で何度も読まれるので、直近の解釈結果だけ軽く控えておく */
 const wallCache = new Map();
 function parseWallCached(s) {
-  const k = String(s == null ? '' : s).slice(0, 16);
+  /* 後ろを切ってから読むと、「2026-10-10T10:00ゴミ」のような壊れた値まで読めてしまうので、そのまま読む */
+  const k = String(s == null ? '' : s);
   if (!k) return null;
   if (wallCache.has(k)) return wallCache.get(k);
   const w = Domain.parseWall(k);
@@ -92,12 +90,10 @@ export function since(date, now = Date.now()) {
 
 function dayStart(s) { return instant(String(s).slice(0, 10)); }
 
-/* 予定が終わる瞬間。終日は終わりの日の終わり、時刻なしの予定は開始から一定時間 */
+/* 予定が終わる瞬間。長さの決まりはカレンダーやつながりと同じ（Domain.eventEnd）。読めなければ null */
 export function evEndAt(e) {
-  if (e.allDay) return dayStart(e.endAt || e.startAt) + 86400000 - 60000;
-  if (e.endAt) return instant(e.endAt);
-  const s = instant(e.startAt);
-  return s == null ? null : s + EV_GRACE_MS;
+  const w = Domain.eventEnd(e);
+  return w == null ? null : w - JST_MS;
 }
 
 export function evActive(e, now = Date.now()) {

@@ -178,14 +178,17 @@ var Domain = (function () {
     return goalOf(term) === 'joined' && stage === 'インターン';
   }
 
+  /* 通過したら行き着く段階（参加決定・内定）になるか。インターンの区分では、途中の「インターン」も行き着く段階 */
   function isFinalStep(c) {
     var r = routeOf(c), i = r.indexOf(str(c.stage));
-    return i >= 0 && i >= r.length - 2;
+    return i >= 0 && isGoalStage(c.term, r, r[Math.min(i + 1, r.length - 1)]);
   }
 
+  /* 日付だけの締切は 23:59 として持つが、その日のうちは出せるので、切れるのは翌日 0:00 */
   function isOverdue(c, now) {
     var d = parseWall(c && c.dueAt);
-    return d != null && d <= wallNow(now);
+    if (d == null) return false;
+    return d + (c.dueHasTime === false ? MIN_MS : 0) <= wallNow(now);
   }
 
   /* 画面上の状態。締切を過ぎた対応中は、保存はそのままで結果待ちとして見せる */
@@ -310,19 +313,15 @@ var Domain = (function () {
       need(c, ['todo', 'waiting'], 'いまの状態では通過にできません。');
       var r = routeOf(c), i = r.indexOf(str(c.stage));
       if (i < 0) fail('選考ルートに今の段階がありません。');
-      record(c, copy(c), i >= r.length - 2 ? goalOf(c.term) : 'pass', now);
+      var to = r[Math.min(i + 1, r.length - 1)];
+      var goal = isGoalStage(c.term, r, to);
+      record(c, copy(c), goal ? goalOf(c.term) : 'pass', now);
       clearDue(c);
       c.submittedAt = '';
       c.lostStage = '';
-      if (i >= r.length - 2) {
-        c.stage = r[r.length - 1];
-        c.status = goalOf(c.term);
-        c.resultAt = today(now);
-      } else {
-        c.stage = r[i + 1];
-        c.status = 'todo';
-        c.resultAt = '';
-      }
+      c.stage = to;
+      c.status = goal ? goalOf(c.term) : 'todo';
+      c.resultAt = goal ? today(now) : '';
     },
 
     fail: function (c, op, now) {
@@ -436,6 +435,8 @@ var Domain = (function () {
           unrecord(c, ['offer', 'joined']);
           c.status = 'todo';
           c.resultAt = '';
+          /* 対応中は提出日を持たない（normalize と同じ） */
+          c.submittedAt = '';
         }
       } else {
         /* 今の段階がもともとルートに無い行（移行前のデータなど）は、止めずに通す */
@@ -677,6 +678,12 @@ var Domain = (function () {
       if (parseWall(endAt) <= parseWall(startAt)) endAt = '';
     }
     var allDay = !!f.allDay;
+    /* 終日の予定は日付だけで見る。時刻が残ると、終わりの判定が翌日のその時刻までずれる */
+    if (allDay) {
+      startAt = startAt.slice(0, 10) + 'T00:00';
+      if (endAt) endAt = endAt.slice(0, 10) + 'T00:00';
+      if (endAt && parseWall(endAt) < parseWall(startAt)) endAt = '';
+    }
     return {
       id: id, companyId: companyId,
       kind: str(f.kind).trim() || '予定',
@@ -730,11 +737,19 @@ var Domain = (function () {
   function canLinkDay(c, kind) { return !!c && c.status === 'joined' && isDayKind(kind); }
 
   /* まだ終わっていない予定か。終日の終わりの日は、その日いっぱいまで含める */
+  /* 予定が終わる時刻。終日は終わりの日の翌日 0:00、終わりの無い予定はカレンダーと同じく開始から1時間。
+     画面（format.js）もこれを使い、一覧・カレンダー・締切とのつながりで長さをそろえる */
+  function eventEnd(e) {
+    var start = parseWall(e && e.startAt);
+    if (start == null) return null;
+    var end = parseWall(e.endAt);
+    if (e.allDay) return parseWall(str(end != null ? e.endAt : e.startAt).slice(0, 10)) + DAY_MS;
+    return end != null && end > start ? end : start + 60 * MIN_MS;
+  }
+
   function isAhead(e, t) {
-    var start = parseWall(e.startAt), end = parseWall(e.endAt);
-    if (start == null) return false;
-    var last = (end != null ? end : start) + (e.allDay ? DAY_MS : 0);
-    return last >= t;
+    var last = eventEnd(e);
+    return last != null && last >= t;
   }
 
   /* 概要に出す実施日の予定。つないだ予定、無ければこれからのインターンの予定、それも無ければこれからの予定 */
@@ -820,6 +835,12 @@ var Domain = (function () {
    * ・つないだ予定が無く、日程の決まる段階に締切を入れた … 同じ日時の予定があればつなぎ、無ければ作る。
    *   同じ日時のまま「締切を保存」を押したとき（op が setDue）も同じにする。この仕組みより前に入れた締切をつなぐため
    */
+  /* 参加が決まったとき、インターンの予定が1つだけなら、それを実施日としてつなぐ */
+  function linkDay(after, events, out) {
+    var days = (events || []).filter(function (e) { return e && e.companyId === after.id && isDayKind(e.kind); });
+    if (days.length === 1) { var d1 = copy(days[0]); d1.link = 'due'; out.write.push(d1); }
+  }
+
   var FINISH_OPS = { done: 1, pass: 1, fail: 1, skip: 1, join: 1, advance: 1 };
 
   function syncLinked(before, after, events, newId, op, now) {
@@ -828,6 +849,10 @@ var Domain = (function () {
     var stageChanged = position(before) !== position(after);
     var dueChanged = str(before.dueAt) !== str(after.dueAt) || !!before.dueHasTime !== !!after.dueHasTime;
     if (ev) {
+      /* 面接などをつないだまま参加決定になったら、そのつながりは外し、インターンの予定を実施日としてつなぎ直す */
+      if (after.status === 'joined' && before.status !== 'joined' && !canLinkDay(after, ev.kind)) {
+        linkDay(after, (events || []).filter(function (e) { return e && e.id !== ev.id; }), out);
+      }
       /* 参加決定になったインターンは、インターンの予定なら実施日としてつないだままにする */
       var keep = after.status === 'todo' ? !stageChanged && canLinkDue(after, ev.kind) : canLinkDay(after, ev.kind);
       /* ルートで現在地を移した（setRoute）・1段階戻すときは、用事が済んだわけではないので予定は残す */
@@ -873,10 +898,8 @@ var Domain = (function () {
       return out;
     }
     if (after.status === 'joined') {
-      /* 参加が決まったとき、インターンの予定が1つだけなら、それを実施日としてつなぐ */
       if (before.status === 'joined') return out;
-      var days = (events || []).filter(function (e) { return e && e.companyId === after.id && isDayKind(e.kind); });
-      if (days.length === 1) { var d1 = copy(days[0]); d1.link = 'due'; out.write.push(d1); }
+      linkDay(after, events, out);
       return out;
     }
     /* 対応中に戻したとき：終えたときに消した予定を、残っていた締切から戻す */
@@ -1471,6 +1494,7 @@ var Domain = (function () {
     termOf: termOf,
     goalOf: goalOf,
     isFinalStep: isFinalStep,
+    eventEnd: eventEnd,
     isGoalStage: isGoalStage,
     isOverdue: isOverdue,
     viewStatus: viewStatus,
