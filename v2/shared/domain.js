@@ -786,12 +786,18 @@ var Domain = (function () {
    * 会社への操作（apply）のあとで、つないだ予定をどう直すか。{ write: 書く予定, remove: 消す予定の id } を返す。
    * ・段階が変わった・対応中でなくなった … つながりだけ外す（終わった面接は記録として残す）。
    *   ただし参加決定になったインターンは、インターンの予定とのつながりを実施日として残す（無ければ1つだけのときにつなぐ）
+   * ・その段階を終える操作（出した・通過・落選・見送り・参加決定・次へ）で、予定がまだ終わっていない … 予定の区分と
+   *   カレンダーに残ると、終えた用事がこれからの予定に見えるので外す。まだ始まっていなければ消し、
+   *   始まっていれば終わりを今にして記録に残す（終日の予定は、今にそろえる終わりが無いので消す）
+   * ・結果待ちなどから対応中に戻した … 残っていた締切から、つなぎ直すか作り直す
    * ・締切が動いた … つないだ予定も同じだけ動かす（長さは保つ）
    * ・締切を未定にした … つないだ予定を消す
    * ・つないだ予定が無く、日程の決まる段階に締切を入れた … 同じ日時の予定があればつなぎ、無ければ作る。
    *   同じ日時のまま「締切を保存」を押したとき（op が setDue）も同じにする。この仕組みより前に入れた締切をつなぐため
    */
-  function syncLinked(before, after, events, newId, op) {
+  var FINISH_OPS = { done: 1, pass: 1, fail: 1, skip: 1, join: 1, advance: 1 };
+
+  function syncLinked(before, after, events, newId, op, now) {
     var out = { write: [], remove: [] };
     var ev = linkedEvent(after, events);
     var stageChanged = position(before) !== position(after);
@@ -799,7 +805,15 @@ var Domain = (function () {
     if (ev) {
       /* 参加決定になったインターンは、インターンの予定なら実施日としてつないだままにする */
       var keep = after.status === 'todo' ? !stageChanged && canLinkDue(after, ev.kind) : canLinkDay(after, ev.kind);
-      if (!keep) {
+      /* 段階名を直しただけ（setRoute）や1段階戻すときは、用事が済んだわけではないので予定は残す */
+      var finished = !keep && now != null && !!op && FINISH_OPS[op.type] === 1;
+      var t = finished ? wallNow(now) : 0;
+      if (finished && isAhead(ev, t)) {
+        var started = parseWall(ev.startAt) <= t;
+        if (!started || ev.allDay) { out.remove.push(ev.id); return out; }
+        var cut = copy(ev); cut.link = ''; cut.endAt = formatWall(t, true);
+        out.write.push(cut);
+      } else if (!keep) {
         var off = copy(ev); off.link = '';
         out.write.push(off);
       } else if (after.status === 'todo' && dueChanged) {
@@ -828,7 +842,8 @@ var Domain = (function () {
       if (days.length === 1) { var d1 = copy(days[0]); d1.link = 'due'; out.write.push(d1); }
       return out;
     }
-    var saved = dueChanged || (op && op.type === 'setDue');
+    /* 対応中に戻したとき：終えたときに消した予定を、残っていた締切から戻す */
+    var saved = dueChanged || (op && (op.type === 'setDue' || (op.type === 'reopen' && before.status !== 'todo')));
     if (after.status !== 'todo' || !saved || !str(after.dueAt) || !scheduleKind(position(after))) return out;
     for (var i = 0; i < (events || []).length; i++) {
       var e = events[i];

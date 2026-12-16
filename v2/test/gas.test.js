@@ -388,10 +388,13 @@ test('落選：これから先の予定を消し、落ちた段階を記録す�
   const T = mk();
   const c = addCo(T, { stage: '面接' });
   const r = T.api('addEvent', { companyId: c.id, kind: '面接', startAt: '2030-01-05T10:00' });
-  const f = mutate(T, r.company, 'fail');
+  const r2 = T.api('addEvent', { companyId: c.id, kind: '説明会', startAt: '2030-01-07T10:00' });
+  assert.equal(r.events.find((e) => e.kind === '面接').link, 'due');
+  const f = mutate(T, r2.company, 'fail');
   assert.equal(f.company.lostStage, '面接');
   assert.equal(T.liveIn(DEV_CAL).length, 0);
-  assert.equal(T.rows('events').length, 1);   // 予定の行そのものは残す
+  /* 締切とつないだ、まだ始まっていない面接は消す。つないでいない予定の行は残す */
+  assert.deepEqual(T.rows('events').map((e) => e.kind), ['説明会']);
 });
 
 test('改名：同じ区分の重複は弾く。カレンダーの見出しも直す', () => {
@@ -1274,7 +1277,7 @@ test('つながっていると：締切を動かせば予定も動き、予定�
   assert.equal(T.liveIn(DEV_CAL).length, 0);
 });
 
-test('つながっていると：面接の締切を入れれば予定ができ、未定にすれば予定も消える。通過したら予定は残してつながりを外す', () => {
+test('つながっていると：面接の締切を入れれば予定ができ、未定にすれば予定も消える。終わった面接を通過したら予定は残してつながりを外す', () => {
   const T = mk();
   const c = addCo(T, { stage: '面接' });
   const set = mutate(T, c, 'setDue', { dueAt: '2030-02-01T15:00', hasTime: true });
@@ -1284,11 +1287,31 @@ test('つながっていると：面接の締切を入れれば予定ができ�
   const cleared = mutate(T, set.company, 'setDue', { dueAt: '' });
   assert.equal(cleared.events.length, 0);
 
-  const again = mutate(T, cleared.company, 'setDue', { dueAt: '2030-02-03T15:00', hasTime: true });
+  const again = mutate(T, cleared.company, 'setDue', { dueAt: '2020-02-03T15:00', hasTime: true });
   const passed = mutate(T, again.company, 'pass');
   assert.equal(passed.ok, true, passed.error);
   assert.equal(passed.events.length, 1);
   assert.equal(passed.events[0].link, '');
+});
+
+test('つながっていると：始まる前に出し終えたら予定を消し、対応中に戻せば締切から作り直す', () => {
+  const T = mk();
+  const c = addCo(T, { stage: 'AI面接', route: ['ES', 'AI面接', '内定'] });
+  const set = mutate(T, c, 'setDue', { dueAt: '2030-02-01T23:59', hasTime: true });
+  assert.equal(set.events.length, 1);
+  assert.equal(T.liveIn(DEV_CAL).length, 1);
+  const done = mutate(T, set.company, 'done');
+  assert.equal(done.ok, true, done.error);
+  assert.equal(done.company.status, 'waiting');
+  assert.equal(done.events.length, 0);
+  assert.equal(T.liveIn(DEV_CAL).length, 0);
+  /* 締切は残っているので、戻せば同じ日時の予定がまたつながる */
+  const back = mutate(T, done.company, 'reopen');
+  assert.equal(back.ok, true, back.error);
+  assert.equal(back.events.length, 1);
+  assert.equal(back.events[0].startAt, '2030-02-01T23:59');
+  assert.equal(back.events[0].link, 'due');
+  assert.equal(T.liveIn(DEV_CAL).length, 1);
 });
 
 test('別の日時の締切があるときは、replaceDue が無ければ締切を変えず、予定もつながない', () => {

@@ -235,7 +235,7 @@ function mutate_(args) {
   var now = new Date();
   var next = Domain.apply(c, op, now);
   next.updatedAt = stampAfter_(c.updatedAt);
-  applyLinked_(Domain.syncLinked(c, next, eventsOf_(c.id), function () { return newId_('e'); }, op));
+  applyLinked_(Domain.syncLinked(c, next, eventsOf_(c.id), function () { return newId_('e'); }, op, now));
   return saveWithCalendar_(next, now);
 }
 

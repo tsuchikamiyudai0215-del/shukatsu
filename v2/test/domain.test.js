@@ -1042,6 +1042,58 @@ test('段階が変わった・対応中でなくなったら、予定は残し�
   }
 });
 
+test('段階を終える操作で、つないだ予定がまだ終わっていなければ外す（始まる前は消す、途中なら終わりを今にする）', () => {
+  const before = co({ stage: '面接', dueAt: '2026-10-05T14:00', dueHasTime: true });
+  const linkedEv = ev({ link: 'due' });
+  /* 始まる前（NOW は 9/24、面接は 10/5）：どの終え方でも消す */
+  for (const type of ['done', 'pass', 'fail', 'skip']) {
+    const after = D.apply(before, { type }, NOW);
+    const p = D.syncLinked(before, after, [linkedEv], () => 'e_new', { type }, NOW);
+    assert.deepEqual(p, { write: [], remove: ['e_1'] }, type);
+  }
+  /* 面接の途中（14:00〜15:30 の 14:40）：記録に残し、終わりを今にする */
+  const mid = jst('2026-10-05T14:40');
+  let after = D.apply(before, { type: 'done' }, mid);
+  let p = D.syncLinked(before, after, [linkedEv], () => 'e_new', { type: 'done' }, mid);
+  assert.equal(p.remove.length, 0);
+  assert.equal(p.write[0].endAt, '2026-10-05T14:40');
+  assert.equal(p.write[0].link, '');
+  /* 終わったあと：今まで通りつながりだけ外す */
+  const later = jst('2026-10-06T09:00');
+  after = D.apply(before, { type: 'pass' }, later);
+  p = D.syncLinked(before, after, [linkedEv], () => 'e_new', { type: 'pass' }, later);
+  assert.equal(p.remove.length, 0);
+  assert.equal(p.write[0].endAt, '2026-10-05T15:30');
+  assert.equal(p.write[0].link, '');
+  /* 終日の予定は、その日の途中でも消す（今にそろえる終わりが無い） */
+  const allDay = ev({ link: 'due', allDay: true, startAt: '2026-10-05T00:00', endAt: '' });
+  const dayDue = co({ stage: '面接', dueAt: '2026-10-05', dueHasTime: false });
+  after = D.apply(dayDue, { type: 'done' }, mid);
+  assert.deepEqual(D.syncLinked(dayDue, after, [allDay], () => 'e_new', { type: 'done' }, mid).remove, ['e_1']);
+  /* 段階名を直しただけ・1段階戻すのは、用事が済んだわけではないので消さない */
+  const renamed = Object.assign({}, before, { stage: '一次面接', route: ['ES', '一次面接', '内定'] });
+  p = D.syncLinked(before, renamed, [linkedEv], () => 'e_new', { type: 'setRoute' }, NOW);
+  assert.equal(p.remove.length, 0);
+  /* 今の時刻を渡さない呼び方は、今まで通りつながりだけ外す */
+  p = D.syncLinked(before, D.apply(before, { type: 'done' }, NOW), [linkedEv], () => 'e_new', { type: 'done' });
+  assert.equal(p.remove.length, 0);
+});
+
+test('結果待ちから対応中に戻したら、残っていた締切から予定をつなぎ直す（無ければ作る）', () => {
+  const todo = co({ stage: '面接', dueAt: '2026-10-05T14:00', dueHasTime: true });
+  const waiting = D.apply(todo, { type: 'done' }, NOW);
+  const back = D.apply(waiting, { type: 'reopen' }, NOW);
+  let p = D.syncLinked(waiting, back, [], () => 'e_new', { type: 'reopen' }, NOW);
+  assert.equal(p.write.length, 1);
+  assert.equal(p.write[0].id, 'e_new');
+  assert.equal(p.write[0].startAt, '2026-10-05T14:00');
+  assert.equal(p.write[0].link, 'due');
+  /* 同じ日時の予定が残っていれば、作らずにそれをつなぐ */
+  p = D.syncLinked(waiting, back, [ev()], () => 'e_new', { type: 'reopen' }, NOW);
+  assert.equal(p.write[0].id, 'e_1');
+  assert.equal(p.write[0].link, 'due');
+});
+
 test('日程の決まる段階に締切を入れたら、予定を作る。同じ日時の予定がもうあれば、それをつなぐ', () => {
   const before = co({ stage: '一次面接', route: ['ES', '一次面接', '内定'] });
   const after = D.apply(before, { type: 'setDue', dueAt: '2026-10-05T14:00', hasTime: true }, NOW);
