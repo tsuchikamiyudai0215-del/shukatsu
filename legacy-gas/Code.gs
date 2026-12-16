@@ -1,4 +1,4 @@
-const PARENT_FOLDER_ID = '1uP4LgaMzmCfqusbhNKDqxtYnH66pkwYC';
+const PARENT_FOLDER_ID = ''; // 本番のフォルダ ID は公開リポジトリに置かないため消してある
 const TARGET_SHEET_NAME = 'Sheet1';
 
 // ============================================================

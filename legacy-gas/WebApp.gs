@@ -9,7 +9,7 @@
  */
 
 /* このスプレッドシートのID（URLの /d/ と /edit の間） */
-const WA_SS_ID = '1v-nnIz3VQE2ksGTTc6YgQ6pHJapJVKusuaVpjreQE2A';
+const WA_SS_ID = ''; // 本番のシート ID は公開リポジトリに置かないため消してある
 const WA_SHEET = 'Sheet1';
 const WA_EVENTS = '予定';
 const WA_DEFAULT_TERM = '夏インターン';

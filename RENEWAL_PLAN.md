@@ -433,5 +433,5 @@ sw.js / manifest.json
 - **ID を置く場所**：スクリプト ID は `v2/.clasp.dev.json`・`v2/.clasp.prod.json`、デプロイ ID は `list-deployments` で見る。どちらもリポジトリ（公開）には書かない。`v2/.clasp.json` はいつも開発用にしておく
 - **手元で画面を試すサーバー**：本人は 8787 番を使うことがあるので、Claude が試すときは `.claude/launch.json` の `v2-dev-8788`（8788番）を使う。中身は作り物のデータで、Google にはつながない。接続設定は URL `http://localhost:8788/api`・鍵 `dev-key`
 - **スマホの使い方**：iPhone も Chrome で使い、ホーム画面の「就活」アイコンから全画面で開く。アイコンは置き直さない（保存領域が別なので、旧版で手で入れたロゴや接続設定が消える）。Android の Chrome では軽く、iPhone（中身は WebKit）では重く出やすい
-- **旧版のファイル**：`legacy-gas/` の `WebAppApi.gs` は鍵を空にしてある。本番の旧版の GAS に貼ってはいけない
+- **旧版のファイル**：`legacy-gas/` の `WebAppApi.gs` は鍵を、`WebApp.gs` と `Code.gs` は本番のシートとフォルダの ID を空にしてある。本番の旧版の GAS に貼ってはいけない
 - **legacy-logos.json**：リポジトリの一番上に置いてあるが `.gitignore` に入れてあり、commit しない
