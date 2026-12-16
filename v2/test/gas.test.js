@@ -1390,6 +1390,35 @@ test('別の日時の締切があるときは、replaceDue が無ければ締切
   assert.equal(r2.events.filter((e) => e.link === 'due').length, 1);
 });
 
+test('予定の操作で締切も変わるとき、画面が見ていた updatedAt が古ければ書かず、最新の会社と予定を返す', () => {
+  const T = mk();
+  const c = addCo(T, { stage: '面接', dueAt: '2030-03-01T10:00' });
+  const ev = T.api('getData').events.find((e) => e.companyId === c.id);
+  /* ほかの端末で締切が動いた */
+  const moved = mutate(T, c, 'setDue', { dueAt: '2030-03-02T10:00', hasTime: true });
+  const r = T.api('moveEvent', { id: ev.id, startAt: '2030-03-05T10:00', updatedAt: c.updatedAt });
+  assert.equal(r.ok, false);
+  assert.equal(r.conflict, true);
+  assert.equal(r.company.dueAt, '2030-03-02T10:00');
+  assert.equal(r.events[0].startAt, '2030-03-02T10:00');
+  assert.equal(T.api('deleteEvent', { id: ev.id, updatedAt: c.updatedAt }).conflict, true);
+  assert.equal(T.rows('events').length, 1);
+  /* 見ていた値が今と同じなら通る。付けてこなければ今までどおり確かめない */
+  assert.equal(T.api('moveEvent', { id: ev.id, startAt: '2030-03-05T10:00', updatedAt: moved.company.updatedAt }).ok, true);
+  assert.equal(T.api('deleteEvent', { id: ev.id }).ok, true);
+  /* 締切に触らない予定（説明会）は、updatedAt が古くても足せる */
+  assert.equal(T.api('addEvent', { companyId: c.id, kind: '説明会', startAt: '2030-03-09T10:00', updatedAt: c.updatedAt }).ok, true);
+});
+
+test('ぶつかったときの応答に、その会社の予定も載せる', () => {
+  const T = mk();
+  const c = addCo(T, { stage: '面接', dueAt: '2030-03-01T10:00' });
+  mutate(T, c, 'setIndustry', { industry: '金融' });
+  const r = mutate(T, c, 'done');
+  assert.equal(r.conflict, true);
+  assert.equal(r.events.length, 1);
+});
+
 test('ES の締切と説明会はつながない（今までどおり）', () => {
   const T = mk();
   const c = addCo(T, { stage: 'ES' });

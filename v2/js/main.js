@@ -517,6 +517,9 @@ async function boot() {
     lastFetch = Date.now();
     hideSplash();
     renderAll(true);
+    /* 控えが無い起動でも、前に送れなかった操作があれば送り直す */
+    const n = store.replayOutbox();
+    if (n) note('送り直し', n + '件');
     await warmViewsAfterPaint();
   } catch (e) {
     if (e.unauthorized) { const m = await loadSetup(); hideSplash(); m.renderSetup(e.message); return; }
@@ -616,7 +619,7 @@ const actions = {
   reload: () => window.location.reload(),
   'reset-cfg': async () => {
     if (!(await ask({ title: '接続設定をやり直しますか？', message: 'この端末に保存した URL と鍵を消して、設定の画面に戻ります。', ok: 'やり直す', tone: 'red' }))) return;
-    const reset = (m) => { clearConfig(); store.clearData(); ui.openId = null; dropStashes(); resetShellRefs(); m.renderSetup(); };
+    const reset = (m) => { clearConfig(); stopTickTimer(); store.clearData(); ui.openId = null; dropStashes(); resetShellRefs(); m.renderSetup(); };
     return setupMod ? reset(setupMod) : loadSetup().then(reset);
   }
 };

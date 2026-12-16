@@ -30,7 +30,8 @@ const CHEVRON = html`<svg viewBox="0 0 24 24" width="20" height="20" fill="none"
 function inertBack(on, list) {
   if (on) {
     const out = [];
-    ['app', 'sheet', 'side'].forEach((id) => {
+    /* 下のタブバーも止める。押せると、確認の途中で別の画面へ移れてしまう */
+    ['app', 'sheet', 'side', 'tabbar'].forEach((id) => {
       const el = document.getElementById(id);
       if (el && !el.inert && !el.hasAttribute('inert')) { el.setAttribute('inert', ''); out.push(el); }
     });
@@ -160,6 +161,8 @@ function wireSlide(box, onDone) {
  *   ok / cancel：ボタンの文字（ok は slide のときは使わない）
  *   tone：'blue'（ふつう）か 'red'（消すなど）
  *   slide：渡すと、ボタンの代わりにつまみを右端まで引かせる。文字は溝の中に出す（例：「引いて削除」）
+ *   dismiss：Esc や外側を押して閉じたときの答え（ふだんは false）。キャンセルのボタンが「〇〇だけする」のように
+ *            何かをする確認では null などを渡し、閉じただけのときは何もしないようにする
  */
 export function ask(opts) {
   const o = typeof opts === 'string' ? { message: opts } : (opts || {});
@@ -169,7 +172,8 @@ export function ask(opts) {
   const tid = 'dlgT' + n, mid = 'dlgM' + n;
   const wrap = document.createElement('div');
   wrap.className = 'dlgwrap';
-  setHtml(wrap, html`<div class="dlgveil" data-dlg="cancel"></div><div class="dlg" role="alertdialog" aria-modal="true" aria-labelledby="${o.title ? tid : mid}"${o.title ? html` aria-describedby="${mid}"` : ''}>${o.title && html`<div class="dlg-t" id="${tid}">${o.title}</div>`}<div class="dlg-m" id="${mid}">${o.message || ''}</div>${o.slide && html`<div class="slide ${tone}"><div class="slide-fill" aria-hidden="true"></div><span class="slide-lab" aria-hidden="true">${o.slide}</span><button type="button" class="slide-knob" role="slider" aria-label="${o.slide}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="0%">${CHEVRON}</button></div>`}<div class="dlg-btns"><button type="button" class="big dlg-no" data-dlg="cancel">${o.cancel || 'キャンセル'}</button>${!o.slide && html`<button type="button" class="big dlg-ok ${tone}" data-dlg="ok">${o.ok || 'OK'}</button>`}</div></div>`);
+  const dismiss = 'dismiss' in o ? o.dismiss : false;
+  setHtml(wrap, html`<div class="dlgveil" data-dlg="dismiss"></div><div class="dlg" role="alertdialog" aria-modal="true" aria-labelledby="${o.title ? tid : mid}"${o.title ? html` aria-describedby="${mid}"` : ''}>${o.title && html`<div class="dlg-t" id="${tid}">${o.title}</div>`}<div class="dlg-m" id="${mid}">${o.message || ''}</div>${o.slide && html`<div class="slide ${tone}"><div class="slide-fill" aria-hidden="true"></div><span class="slide-lab" aria-hidden="true">${o.slide}</span><button type="button" class="slide-knob" role="slider" aria-label="${o.slide}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="0%">${CHEVRON}</button></div>`}<div class="dlg-btns"><button type="button" class="big dlg-no" data-dlg="cancel">${o.cancel || 'キャンセル'}</button>${!o.slide && html`<button type="button" class="big dlg-ok ${tone}" data-dlg="ok">${o.ok || 'OK'}</button>`}</div></div>`);
   const back = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;
   return new Promise((resolve) => {
     const onKey = (e) => {
@@ -178,7 +182,7 @@ export function ask(opts) {
         /* シートの Esc（main.js）まで届くと、確認と一緒にシートも閉じるので止める */
         e.preventDefault();
         e.stopPropagation();
-        close(false);
+        close(dismiss);
         return;
       }
       if (e.key !== 'Tab') return;
@@ -195,7 +199,7 @@ export function ask(opts) {
       if (!b || !cur || cur.wrap !== wrap) return;
       e.preventDefault();
       e.stopPropagation();
-      close(b.dataset.dlg === 'ok');
+      close(b.dataset.dlg === 'ok' ? true : b.dataset.dlg === 'dismiss' ? dismiss : false);
     });
     window.addEventListener('keydown', onKey, true);
     document.body.appendChild(wrap);

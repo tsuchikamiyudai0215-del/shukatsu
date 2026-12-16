@@ -147,7 +147,7 @@ function route_(payload) {
     }
   } catch (err) {
     if (err && err.conflict) {
-      return JSON.stringify({ ok: false, conflict: true, error: err.message, company: err.company });
+      return JSON.stringify({ ok: false, conflict: true, error: err.message, company: err.company, events: err.events });
     }
     return JSON.stringify({ ok: false, error: String(err && err.message ? err.message : err) });
   }
@@ -220,12 +220,7 @@ function getData_() {
 function mutate_(args) {
   var c = mustFind_(args.id);
   if (!has_(args, 'updatedAt')) throw new Error('updatedAt がありません。');
-  if (str_(args.updatedAt) !== str_(c.updatedAt)) {
-    var err = new Error('ほかの端末で先に書き換えられました。最新の内容を読み込みました。');
-    err.conflict = true;
-    err.company = publicCompany_(c);
-    throw err;
-  }
+  checkFresh_(c, args.updatedAt);
   var op = {};
   var given = args.args && typeof args.args === 'object' ? args.args : {};
   for (var k in given) if (has_(given, k)) op[k] = given[k];
@@ -237,6 +232,22 @@ function mutate_(args) {
   next.updatedAt = stampAfter_(c.updatedAt);
   applyLinked_(Domain.syncLinked(c, next, eventsOf_(c.id), function () { return newId_('e'); }, op, now));
   return saveWithCalendar_(next, now);
+}
+
+/* 画面が見ていた updatedAt が今と違えば書かない。最新の会社と予定を付けて返し、画面に読み直させる */
+function checkFresh_(c, updatedAt) {
+  if (str_(updatedAt) === str_(c.updatedAt)) return;
+  var err = new Error('ほかの端末で先に書き換えられました。最新の内容を読み込みました。');
+  err.conflict = true;
+  err.company = publicCompany_(c);
+  err.events = eventsOf_(c.id).map(publicEvent_);
+  throw err;
+}
+
+/* 予定の操作で締切（会社）も変えるとき。画面が updatedAt を付けてきたときだけ確かめる
+   （保存を待っている操作がある間は、画面は付けずに送る。待ち中の自分の保存とぶつけないため） */
+function checkFreshIfGiven_(c, args) {
+  if (args && has_(args, 'updatedAt') && str_(args.updatedAt)) checkFresh_(c, args.updatedAt);
 }
 
 /* 締切とつないだ予定の直し（Domain.syncLinked の結果）をシートに書く */
@@ -310,6 +321,7 @@ function addEvent_(f) {
   var c = mustFind_(f.companyId);
   var now = new Date();
   var plan = Domain.linkOnAdd(c, Domain.createEvent(newId_('e'), c.id, f), eventsOf_(c.id), { replaceDue: !!f.replaceDue });
+  if (plan.due) checkFreshIfGiven_(c, f);
   events_().write(plan.event);
   if (plan.due) {
     var next = Domain.apply(c, { type: 'setDue', dueAt: plan.due.dueAt, hasTime: plan.due.hasTime }, now);
@@ -327,6 +339,7 @@ function moveEvent_(args) {
   var c = mustFind_(e.companyId);
   var now = new Date();
   var plan = Domain.moveEvent(c, e, args, eventsOf_(c.id));
+  if (plan.due) checkFreshIfGiven_(c, args);
   events_().write(plan.event);
   if (plan.due) {
     var next = Domain.apply(c, { type: 'setDue', dueAt: plan.due.dueAt, hasTime: plan.due.hasTime }, now);
@@ -339,11 +352,13 @@ function moveEvent_(args) {
 function deleteEvent_(args) {
   var e = events_().find(str_(args.id));
   if (!e) throw new Error('予定が見つかりません。');
-  events_().removeMany([e.id]);
   var c = mustFind_(e.companyId);
+  var linked = str_(e.link) === 'due' && c.status === 'todo' && str_(c.dueAt);
+  if (linked) checkFreshIfGiven_(c, args);
+  events_().removeMany([e.id]);
   var now = new Date();
   /* 締切とつないだ予定を消したら、締切も未定にする（同じものなので） */
-  if (str_(e.link) === 'due' && c.status === 'todo' && str_(c.dueAt)) {
+  if (linked) {
     var next = Domain.apply(c, { type: 'setDue', dueAt: '' }, now);
     next.updatedAt = stampAfter_(c.updatedAt);
     c = next;

@@ -67,6 +67,12 @@ function standard(T) {
   return ids;
 }
 
+/* 裏で取り直したときに中身が変わるよう、サーバー側で1社を書き換える（同じ中身なら画面は作り直さない） */
+function touchServer(R) {
+  const c = R.T.api('getData', {}).companies[0];
+  R.T.api('mutate', { id: c.id, op: 'setIndustry', args: { industry: c.industry === '金融' ? '商社' : '金融' }, updatedAt: c.updatedAt });
+}
+
 async function boot(opts = {}) {
   /* opts.T を渡すと、前の起動と同じ模擬のサーバーにつなぐ（アプリを閉じて開き直すのを試すため） */
   const T = opts.T || mk({ API_KEY: 'k' });
@@ -107,7 +113,7 @@ async function boot(opts = {}) {
   const calls = [];
   /* drop：届く前に切れる（true を返した回だけ）。lose：GAS では処理されたのに、応答が届く前に切れる */
   const net = { fail: opts.fail || null, delay: opts.delay || null, down: false, drop: null, lose: null, hang: opts.hang || null,
-    http: null, after404: null, hollow: null };
+    http: null, after404: null, hollow: null, late: null };
   /* EP は開発用、EP2 は本番に見立てた別のウェブアプリ（中身は別の模擬環境） */
   const T2 = opts.other || null;
   w.fetch = async (url, o) => {
@@ -127,6 +133,8 @@ async function boot(opts = {}) {
     const msg = net.fail && net.fail(body);
     const backend = String(url) === EP2 && T2 ? T2 : T;
     const text = msg ? JSON.stringify({ ok: false, error: msg }) : backend.ctx.route_(body);
+    /* late：サーバーで読んだあと、返事だけ遅れて届く（その間にほかの保存が先に届く） */
+    if (net.late) await sleep(net.late(body) || 0);
     if (net.lose && net.lose(body)) throw new TypeError('offline');
     /* after404：GAS では書き込まれたのに、返事の転送で 404 になる */
     if (net.after404 && net.after404(body)) return { ok: false, status: 404, text: async () => '<html>404</html>' };
@@ -993,6 +1001,110 @@ test('概要：落選・見送り・完了などは、押した直後の「取�
   await until(() => server().status === 'joined');
   R.click('#sheet [data-act="reopen"]');
   await until(() => server().status === 'todo');
+  R.stop();
+});
+
+test('通信：古い画面で押した「通過」は、ほかの端末でもう通過していたら、かけ直さない（2段階進めない）', async () => {
+  const R = await boot({ undo: 50 });
+  const server = () => R.T.api('getData', {}).companies.find((c) => c.id === R.ids.w);
+  const cur = server();
+  R.T.api('mutate', { id: R.ids.w, op: 'pass', args: {}, updatedAt: cur.updatedAt });   // ほかの端末で通過
+  const once = server().stage;
+  R.click(`.row[data-id="${R.ids.w}"]`);
+  R.click('#sheet [data-act="pass"]');
+  await until(() => /ほかの端末/.test(R.toast()), 3000);
+  await sleep(200);
+  assert.equal(server().stage, once);
+  assert.equal(R.mutates().length, 1);
+  R.stop();
+});
+
+test('通信：1回目が届いていたと分かったあとも、後ろに並んだ操作は捨てずに送る', async () => {
+  const R = await boot();
+  const store = await import(pathToFileURL(path.join(__dirname, '../js/store.js')).href);
+  const server = () => R.T.api('getData', {}).companies.find((c) => c.id === R.ids.b);
+  let n = 0;
+  R.net.lose = (b) => b.action === 'mutate' && n++ === 0;
+  R.click(`.row[data-id="${R.ids.b}"]`);
+  R.click('#sheet [data-act="done"]');
+  store.mutate(R.ids.b, 'setIndustry', { industry: '金融' });
+  await until(() => server().industry === '金融', 4000);
+  assert.equal(server().status, 'waiting');
+  R.stop();
+});
+
+test('通信：送れずに控えた同じ会社の操作が2件あっても、次に開いたときに順に全部送る', async () => {
+  const T = mk({ API_KEY: 'k' });
+  const ids = standard(T);
+  const cur = T.api('getData', {}).companies.find((c) => c.id === ids.b);
+  const at = new Date().toISOString();
+  const outbox = [
+    { id: ids.b, op: 'done', args: {}, at, base: cur.updatedAt },
+    { id: ids.b, op: 'setIndustry', args: { industry: '金融' }, at, base: cur.updatedAt }
+  ];
+  const R = await boot({ T, ids, ls: { sk2_outbox: JSON.stringify(outbox) } });
+  const server = () => R.T.api('getData', {}).companies.find((c) => c.id === ids.b);
+  await until(() => server().industry === '金融', 4000);
+  assert.equal(server().status, 'waiting');
+  await until(() => !R.w.localStorage.getItem('sk2_outbox'));
+  R.stop();
+});
+
+test('通信：一覧を取っている間に予定の追加が届いても、古い一覧で予定を消さない', async () => {
+  const R = await boot();
+  const store = await import(pathToFileURL(path.join(__dirname, '../js/store.js')).href);
+  R.net.late = (b) => (b.action === 'getData' ? 200 : 0);
+  const p = store.refresh();
+  await sleep(20);
+  const r = await store.run('addEvent', { companyId: R.ids.b, kind: '説明会', startAt: '2030-06-01T10:00', endAt: '2030-06-01T11:00' });
+  await p;
+  assert.ok(store.eventsOf(R.ids.b).some((e) => e.id === r.events.find((x) => x.kind === '説明会').id));
+  R.stop();
+});
+
+test('通信：一覧を取り直して中身が同じなら、裏の枠を捨てずに使い回す', async () => {
+  const R = await boot();
+  const store = await import(pathToFileURL(path.join(__dirname, '../js/store.js')).href);
+  const first = R.$('#view .row');
+  R.click('#tb-pass');
+  await store.refresh();
+  R.click('#tb-list');
+  assert.equal(R.$('#view .row'), first);
+  R.stop();
+});
+
+test('接続設定：やり直したあとに別の URL を入れたら、前の接続先の控え（送れていない操作も）を捨てる', async () => {
+  const R = await boot();
+  const api = await import(pathToFileURL(path.join(__dirname, '../js/api.js')).href);
+  const setup = await import(pathToFileURL(path.join(__dirname, '../js/views/setup.js')).href);
+  R.w.localStorage.setItem('sk2_outbox', '[{"id":"x"}]');
+  R.w.localStorage.setItem('sk2_file_logos', '{"x":"data:"}');
+  api.clearConfig();
+  for (const [id, v] of [['cfgEp', 'https://script.google.com/macros/s/OTHER/exec'], ['cfgKey', 'k2']]) {
+    const el = R.w.document.createElement('input');
+    el.id = id;
+    el.value = v;
+    R.w.document.body.appendChild(el);
+  }
+  assert.equal(setup.readSetup().changed, true);
+  assert.equal(R.w.localStorage.getItem('sk2_outbox'), null);
+  assert.equal(R.w.localStorage.getItem('sk2_file_logos'), null);
+  R.stop();
+});
+
+test('確認を出している間に別の会社を開いたら、確認のあとでその会社に操作をかけない', async () => {
+  const R = await boot();
+  const server = (id) => R.T.api('getData', {}).companies.find((c) => c.id === id);
+  const ui = (await import(pathToFileURL(path.join(__dirname, '../js/state.js')).href)).ui;
+  const nameW = server(R.ids.w).name;
+  /* 確認に答える前に、ほかの会社を開いた */
+  R.w.confirm = () => { ui.openId = R.ids.w; return true; };
+  R.click(`.row[data-id="${R.ids.b}"]`);
+  R.$('#sheet #renName').value = '新しい名前';
+  R.click('#sheet [data-act="rename"]');
+  await sleep(200);
+  assert.equal(server(R.ids.w).name, nameW);
+  assert.equal(R.mutates().length, 0);
   R.stop();
 });
 
@@ -2055,6 +2167,7 @@ test('記録タブから一覧へ戻るとき、変化が無ければ使い回�
 
   /* 記録タブを見ている間に更新が来たら、戻るときに作り直す */
   R.click('#tb-pass');
+  touchServer(R);
   await store.refresh();
   R.click('#tb-list');
   const afterRefresh = R.$('#view .row');
@@ -2143,6 +2256,7 @@ test('記録タブも変化が無ければ使い回し、間に更新・区分�
 
   /* 一覧を見ている間に更新が来たら作り直す */
   R.click('#tb-list');
+  touchServer(R);
   await store.refresh();
   R.click('#tb-pass');
   const afterRefresh = R.$('#view .pwrap');
@@ -2223,6 +2337,7 @@ test('インターンと本選考の一覧は別枠で使い回し、データ�
   assert.equal(R.$('#view .row'), mainFirst);
 
   /* 本選考を見ている間に更新が来たら、インターンへ戻るときに作り直す */
+  touchServer(R);
   await store.refresh();
   R.click('#sg0');
   assert.notEqual(R.$('#view .row'), internFirst);
@@ -2396,6 +2511,7 @@ test('終了レーンは同じ一覧の間は組み立て済みの行要素を�
 
   /* データを取り直したあとは新しく作り直す */
   R.click('#view [data-act="toggle-lane"][data-v="end"]');
+  touchServer(R);
   await store.refresh();
   R.click('#view [data-act="toggle-lane"][data-v="end"]');
   assert.notEqual(R.$('#view .lane[data-lane="end"] .row'), firstEndRow);

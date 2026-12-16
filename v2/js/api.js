@@ -20,6 +20,9 @@ export function saveConfig(ep, key) {
 }
 
 export function clearConfig() {
+  /* やり直したあとに別の URL を入れたかを見分けられるよう、前の接続先だけ控えておく（setup.js） */
+  const ep = storage.get('ep', '');
+  if (ep) storage.set('prev_ep', ep);
   ['ep', 'key', 'cache', 'ui'].forEach(storage.remove);
 }
 
@@ -122,7 +125,7 @@ async function once(action, args, opts, cancel) {
     const msg = j.error === 'unauthorized' ? '鍵が違います。' : String(j.error || 'エラーが起きました。');
     const err = j.error !== 'unauthorized' && !j.conflict && TRANSIENT.test(msg) ? transient(msg) : new Error(msg);
     if (j.error === 'unauthorized') err.unauthorized = true;
-    if (j.conflict) { err.conflict = true; err.company = j.company; }
+    if (j.conflict) { err.conflict = true; err.company = j.company; err.events = j.events; }
     throw err;
   }
   return j;

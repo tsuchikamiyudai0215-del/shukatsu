@@ -496,10 +496,12 @@ function root() { return isWide() ? document.getElementById('side') : document.q
 function field(id) { const r = root(); return r ? r.querySelector('#' + id) : null; }
 function val(id) { const el = field(id); return el ? el.value.trim() : ''; }
 
-/* 状態を変える操作。できない操作ならここで理由を出す */
-function act(op, args, label) {
+/* 状態を変える操作。できない操作ならここで理由を出す。
+   確認を挟む操作は、確認を出す前の会社（id）を渡す。確認の間に別の会社を開いていたら、その会社にかけないため */
+function act(op, args, label, id = ui.openId) {
+  if (!id) return;
   try {
-    store.mutate(ui.openId, op, args || {});
+    store.mutate(id, op, args || {});
     if (label) toast(label, true);
   } catch (e) {
     toast(e.message);
@@ -512,8 +514,8 @@ let UNDO_MS = 5000;
 export function setUndoWait(ms) { UNDO_MS = ms; }
 
 /* 完了・通過・落選・見送りなど、状態が大きく変わる操作。押し間違いは直後の「取り消す」で直す */
-function actUndo(op, label) {
-  const id = ui.openId;
+function actUndo(op, label, id = ui.openId) {
+  if (!id) return;
   let item;
   try {
     item = store.mutate(id, op, {}, { delay: UNDO_MS, alone: true, durable: true });
@@ -578,19 +580,25 @@ async function addEvent() {
     toast(all ? '終了日は開始日より後にしてください。' : '終了は開始より後にしてください。');
     return;
   }
+  const id = ui.openId;
   const fields = {
-    companyId: ui.openId, kind, startAt: at, endAt: all && end === at ? '' : end,
+    companyId: id, kind, startAt: at, endAt: all && end === at ? '' : end,
     allDay: all, daily: !all && !!(r.querySelector('#evDaily') || {}).checked, place: val('evPlace')
   };
   let plan;
-  try { plan = Domain.linkOnAdd(current(), Domain.createEvent('check', ui.openId, fields), store.eventsOf(ui.openId), {}); } catch (e) { toast(e.message); return; }
+  try { plan = Domain.linkOnAdd(current(), Domain.createEvent('check', id, fields), store.eventsOf(id), {}); } catch (e) { toast(e.message); return; }
   /* 今の段階の締切がもう別の日時で入っているときは、勝手に上書きせず聞く */
   if (plan.conflict) {
     const c = current();
-    fields.replaceDue = await ask({ message: '今の締切（' + fdate(c.dueAt) + (c.dueHasTime ? ' ' + ftime(c.dueAt) : '') + '）も、この予定の日時に変えますか？\n「予定だけ足す」なら、締切はそのままで予定だけを足します。', ok: '締切も変える', cancel: '予定だけ足す' });
+    /* Esc や外側で閉じただけのときは、足すのをやめる（「予定だけ足す」と同じにしない） */
+    const ans = await ask({ message: '今の締切（' + fdate(c.dueAt) + (c.dueHasTime ? ' ' + ftime(c.dueAt) : '') + '）も、この予定の日時に変えますか？\n「予定だけ足す」なら、締切はそのままで予定だけを足します。', ok: '締切も変える', cancel: '予定だけ足す', dismiss: null });
+    if (ans === null || ui.openId !== id) return;
+    fields.replaceDue = ans;
   }
   const linked = plan.event.link === 'due' || fields.replaceDue;
-  const msg = linked ? '予定を追加して、締切にも入れました。' : fields.daily && fields.endAt ? '連日の予定を追加しました。' : '予定を追加しました。';
+  /* 参加決定のインターンでつながるのは、締切ではなく実施日 */
+  const into = current() && current().status === 'joined' ? '実施日' : '締切';
+  const msg = linked ? '予定を追加して、' + into + 'にも入れました。' : fields.daily && fields.endAt ? '連日の予定を追加しました。' : '予定を追加しました。';
   const res = await runBusy('addEvent', fields, msg);
   if (!res) return;
   if (own) rememberEventKind(kind);
@@ -656,10 +664,13 @@ export const detailActions = {
   /* 落選と見送りは、取り消せるようになったので確かめない（押してすぐ「取り消す」で戻せる） */
   fail: () => actUndo('fail', '選考終了として記録しました。'),
   reopen: async () => {
+    const c = current();
+    if (!c) return;
     /* 戻すと落ちた段階と結果日が消え、記録タブの落選も減る。受け直しは別の行で記録を残すのが決まり */
-    if (current().status === 'failed'
+    if (c.status === 'failed'
       && !(await ask({ title: '対応中に戻しますか？', message: '落選の記録が消えます。受け直すなら、設定の『同じマイページで別の選考を追加』を使うと記録が残ります。', ok: '戻す', tone: 'red' }))) return;
-    actUndo('reopen', '対応中に戻しました。');
+    if (ui.openId !== c.id) return;
+    actUndo('reopen', '対応中に戻しました。', c.id);
   },
   join: () => actUndo('join', '参加決定にしました。'),
   skip: () => actUndo('skip', '見送りにしました。'),
@@ -672,7 +683,8 @@ export const detailActions = {
     const c = current();
     const ev = c && Domain.linkedEvent(c, store.eventsOf(c.id));
     if (ev && !(await ask({ title: '締切を未定にしますか？', message: 'つながっている予定（' + ev.kind + '）も削除します。', ok: '未定にする', tone: 'red' }))) return;
-    act('setDue', { dueAt: '' }, ev ? '締切を未定にして、予定も削除しました。' : '締切を未定にしました。');
+    if (!c || ui.openId !== c.id) return;
+    act('setDue', { dueAt: '' }, ev ? '締切を未定にして、予定も削除しました。' : '締切を未定にしました。', c.id);
   },
   'set-info': () => act('setInfo', { url: val('coUrl'), loginId: val('coId') }, 'マイページを保存しました。'),
   'set-industry': () => {
@@ -689,7 +701,8 @@ export const detailActions = {
     if (v === c.name) { toast('今と同じ名前です。'); return; }
     if (Domain.duplicateOf(store.companies(), v, c.term, c.id)) { toast('その名前はすでに登録されています。'); return; }
     if (!(await ask({ title: '会社名を変えますか？', message: c.name + ' を「' + v + '」に変えます。', ok: '変える' }))) return;
-    act('rename', { name: v }, '会社名を変えました。');
+    if (ui.openId !== c.id) return;
+    act('rename', { name: v }, '会社名を変えました。', c.id);
   },
 
   'copy-id': () => {

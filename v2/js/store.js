@@ -38,6 +38,10 @@ export function clearData() {
   s.viewMap = null;
   s.evByCo = null;
   s.mainNames = null;
+  /* 世代。捨てたあとに前の通信の応答が返ってきても、新しいデータに混ぜない */
+  s.gen = (s.gen || 0) + 1;
+  /* サーバーの応答を1社ぶん取り込むたびに増やす。一覧を取っている間に保存が届いたかを見るため */
+  s.seq = 0;
 }
 
 function invalidateViews() {
@@ -142,24 +146,36 @@ function tidy(c) {
   return c.term === term ? c : Object.assign({}, c, { term });
 }
 
-/* サーバーの一覧を丸ごと取り込む。未確定の操作は列に残るので、見た目は消えない */
+/* サーバーの一覧を丸ごと取り込む。未確定の操作は列に残るので、見た目は消えない。
+   中身が手元と同じなら false を返し、画面の作り直しを省かせる */
 function adopt(data) {
   const prev = s.confirmed;
-  s.confirmed = new Map();
-  s.order = [];
+  const prevEvents = s.events;
+  const confirmed = new Map();
+  const order = [];
+  const kept = new Set();
   for (const raw of data.companies || []) {
     if (!raw || !raw.id) continue;
     const c = tidy(raw);
-    /* 裏で取った一覧が、直前に保存した応答より古いことがある。新しい方を残す */
+    /* 裏で取った一覧が、直前に保存した応答より古いことがある。新しい方を残し、その会社の予定も手元のままにする */
     const old = prev.get(c.id);
-    s.confirmed.set(c.id, old && String(old.updatedAt) > String(c.updatedAt) ? old : c);
-    s.order.push(c.id);
+    if (old && String(old.updatedAt) > String(c.updatedAt)) { confirmed.set(c.id, old); kept.add(c.id); }
+    else confirmed.set(c.id, c);
+    order.push(c.id);
   }
-  s.events = Array.isArray(data.events) ? data.events.slice() : [];
+  let events = Array.isArray(data.events) ? data.events.filter((e) => !kept.has(e.companyId)) : [];
+  if (kept.size) events = events.concat(prevEvents.filter((e) => kept.has(e.companyId)));
+  const body = JSON.stringify({ companies: order.map((id) => confirmed.get(id)), events });
+  const same = s.loaded && body === s.lastCache;
+  s.confirmed = confirmed;
+  s.order = order;
+  s.events = events;
   for (const id of Array.from(s.queues.keys())) if (!s.confirmed.has(id)) s.queues.delete(id);
   s.loaded = true;
+  if (same) return false;
   s.cacheDirty = true;
   invalidateViews();
+  return true;
 }
 
 /* 1社分の応答を取り込む。events を渡したら、その会社の予定も入れ替える */
@@ -170,6 +186,7 @@ function adoptCompany(raw, evs) {
   if (!old || String(c.updatedAt) >= String(old.updatedAt)) s.confirmed.set(c.id, c);
   if (!s.order.includes(c.id)) s.order.push(c.id);
   if (Array.isArray(evs)) s.events = s.events.filter((e) => e.companyId !== c.id).concat(evs);
+  s.seq++;
   s.cacheDirty = true;
   invalidateViews();
 }
@@ -179,6 +196,7 @@ function forget(id) {
   s.queues.delete(id);
   s.order = s.order.filter((x) => x !== id);
   s.events = s.events.filter((e) => e.companyId !== id);
+  s.seq++;
   s.cacheDirty = true;
   invalidateViews();
 }
@@ -190,6 +208,7 @@ export function loadCache() {
   let c = null;
   try { c = JSON.parse(raw); } catch (e) { c = null; }
   if (!c || !Array.isArray(c.companies)) return false;
+  s.loaded = false;
   adopt(c);
   /* 読んだ直後の文字列を控えておき、直後の裏取得で中身が同じなら localStorage への書き直しを省く */
   s.lastCache = raw.replace(/,"at":\d+\}$/, '}');
@@ -198,9 +217,14 @@ export function loadCache() {
   return true;
 }
 
-export async function refresh() {
+export async function refresh(again) {
+  const gen = s.gen, seq = s.seq;
   /* 読むだけなので、通信が一瞬切れたくらいなら2回までやり直す */
   const r = await call('getData', {}, { retry: 2, expect: 'companies', hedge: true });
+  /* 接続先を変えたなど、データを捨てたあとに返ってきた応答は使わない */
+  if (gen !== s.gen) return r;
+  /* 取っている間に追加・削除・予定の保存が届いた。一覧はそれより前の形かもしれないので、1回だけ取り直す */
+  if (seq !== s.seq && !again) return refresh(true);
   /* 手元に会社があるのに0社で返ってきたら、取り込まない。全部消した覚えは無いはずなので、
      GAS 側の一時的な読み違いとみなし、画面と端末の控えを空で上書きしない */
   const had = s.order.length;
@@ -208,9 +232,10 @@ export async function refresh() {
     note('空の一覧', '取り込まずに ' + had + '社を残した');
     throw new Error('サーバーから空の一覧が返ってきました。手元の一覧はそのまま残します。');
   }
-  adopt(r);
+  const changed = adopt(r);
   saveCache();
-  emit('fetched');
+  /* 中身が手元と同じなら、画面に知らせない（裏の枠まで作り直させない） */
+  if (changed) emit('fetched');
   return r;
 }
 
@@ -290,10 +315,19 @@ function saveOutbox() {
 export function replayOutbox() {
   const list = storage.getJson('outbox', []);
   storage.remove('outbox');
+  /* 同じ会社の控えは並んだ順に全部積む。見るのは、その会社の最初の控えがサーバーの今と同じかだけ
+     （2件目以降の base は、1件目が届く前の値なので比べられない） */
+  const busy = new Set();
+  for (const [id, q] of s.queues) if (q.length) busy.add(id);
+  const ok = new Map();
   let n = 0;
   for (const r of Array.isArray(list) ? list : []) {
-    const c = s.confirmed.get(r.id);
-    if (!c || String(c.updatedAt) !== r.base || (s.queues.get(r.id) || []).length) continue;
+    if (!r || busy.has(r.id)) continue;
+    if (!ok.has(r.id)) {
+      const c = s.confirmed.get(r.id);
+      ok.set(r.id, !!c && String(c.updatedAt) === r.base);
+    }
+    if (!ok.get(r.id)) continue;
     queueOf(r.id).push({ op: r.op, args: r.args || {}, at: new Date(r.at), sendAt: 0, sent: false, durable: true, base: r.base });
     n++;
   }
@@ -336,7 +370,16 @@ let RESEND_MS = [5000, 15000, 30000, 60000];
 /* テストで縮めるため */
 export function setResendWait(list) { RESEND_MS = list; }
 
+/* 進み具合を変える操作。古い画面で押したものを、ほかで進んだあとの最新にかけ直すと二重に進む（通過で2段階など） */
+const PROGRESS_KEYS = ['status', 'stage', 'lostStage', 'route', 'routeLinks'];
+const SAME_PROGRESS_OPS = { done: 1, pass: 1, fail: 1, skip: 1, join: 1, advance: 1, prev: 1, reopen: 1, setRoute: 1, removeStage: 1, setLink: 1 };
+
+function sameProgress(a, b) {
+  return !!a && !!b && PROGRESS_KEYS.every((k) => JSON.stringify(a[k] == null ? '' : a[k]) === JSON.stringify(b[k] == null ? '' : b[k]));
+}
+
 async function send(id, item, keepalive) {
+  const gen = s.gen;
   s.inflight.add(id);
   item.sent = true;
   const base = s.confirmed.get(id);
@@ -358,6 +401,7 @@ async function send(id, item, keepalive) {
   try {
     /* 通信が切れたときは1回だけやり直す。1回目が実は届いていたら、やり直しは「ほかの端末で変わっている」と返る（下で扱う） */
     const r = await call('mutate', { id, op: item.op, args: item.args, updatedAt: base ? base.updatedAt : '' }, { keepalive, retry: 1, expect: 'company' });
+    if (gen !== s.gen) return;
     adoptCompany(r.company, r.events);
     if (r.warning) {
       /* 保存はできたが、カレンダーの一部が直せなかった。失敗とは分けて知らせる */
@@ -371,26 +415,28 @@ async function send(id, item, keepalive) {
       report(w, item.op);
     }
   } catch (e) {
+    if (gen !== s.gen) return;
     /* 前の送信で実は届いていたら、やり直しは「ほかの端末で変わっている」と返る */
     if (e.conflict && e.company && (e.retried || item.tries) && landed(item.first || base, item, e.company)) {
       /* やり直しでぶつかり、しかもサーバーの最新がこの操作をかけたあとの形になっている。1回目が届いて保存できていた。
-         最新を出して、失敗とは言わない。形が違うなら、たまたまほかで変わっただけなので、下のふつうの「ぶつかった」として扱う */
-      adoptCompany(e.company);
-      const q = s.queues.get(id);
-      if (q) q.length = 1;
+         最新を出して、失敗とは言わない。後ろに並んでいる操作はそのまま続けて送る（finally で先頭だけ外す）。
+         形が違うなら、たまたまほかで変わっただけなので、下のふつうの「ぶつかった」として扱う */
+      adoptCompany(e.company, e.events);
       const w = new Error('通信が一度切れたので、最新を読み直しました。');
       w.warning = true;
       report(w, item.op);
       return;
     }
     if (e.conflict && e.company) {
-      adoptCompany(e.company);
+      adoptCompany(e.company, e.events);
       /* 古い一覧を見て押した操作でも、最新の中身にそのままかけられるなら、かけ直して1回だけ送り直す。
          起動直後に一覧の取得が失敗して、端末の控え（少し古い）の上で保存したときに、「保存できない」にしないため。
          かけられない操作（もう結果待ちなのに「完了」など）は、今までどおり捨てて知らせる */
       const latest = s.confirmed.get(id);
       let fits = false;
-      if (!item.rebased && latest) {
+      /* 進み具合を変える操作は、ほかで進み具合が変わっていたらかけ直さない（押したときの前提が崩れている） */
+      const stale = SAME_PROGRESS_OPS[item.op] === 1 && !sameProgress(base, latest);
+      if (!item.rebased && latest && !stale) {
         try { Domain.apply(latest, Object.assign({}, item.args, { type: item.op }), item.at); fits = true; } catch (x) { fits = false; }
       }
       if (fits) {
@@ -423,16 +469,21 @@ async function send(id, item, keepalive) {
     }
     report(e, item.op);
   } finally {
-    const q = s.queues.get(id);
-    if (!keep && q && q[0] === item) q.shift();
-    s.inflight.delete(id);
-    invalidateViews();
-    /* 届いた（または失敗を知らせた）ので、控えから外す。応答を受け取れずにページが閉じたら控えは残り、次に開いたときに確かめる */
-    saveOutbox();
-    saveCache();
-    emit('saved');
-    pump(id);
+    /* データを捨てたあとの応答なら、新しい列には触らない */
+    if (gen === s.gen) finishSend(id, item, keep);
   }
+}
+
+function finishSend(id, item, keep) {
+  const q = s.queues.get(id);
+  if (!keep && q && q[0] === item) q.shift();
+  s.inflight.delete(id);
+  invalidateViews();
+  /* 届いた（または失敗を知らせた）ので、控えから外す。応答を受け取れずにページが閉じたら控えは残り、次に開いたときに確かめる */
+  saveOutbox();
+  saveCache();
+  emit('saved');
+  pump(id);
 }
 
 /* 待たせている操作を今すぐ送る。画面を離れるときに呼ぶ */
@@ -451,8 +502,34 @@ export function flush(keepalive, opts = {}) {
  * 会社の追加・削除・予定など、先に画面を変えない操作。結果を取り込んでから返す。
  * パスワードの取り出しはここを通さない（手元に残さないため）。
  */
+/* 予定の操作で締切（会社）も変わるときに、ほかの端末の新しい締切を上書きしないよう、見ていた updatedAt を付ける。
+   その会社の保存を待っている間は付けない（待ち中の自分の保存とぶつかるため。GAS は付いたときだけ確かめる） */
+const EVENT_ACTIONS = { addEvent: 1, moveEvent: 1, deleteEvent: 1 };
+
+function withFresh(action, args) {
+  if (EVENT_ACTIONS[action] !== 1 || !args) return args;
+  const cid = action === 'addEvent' ? args.companyId : (s.events.find((e) => e.id === args.id) || {}).companyId;
+  const c = cid && s.confirmed.get(cid);
+  const q = cid && s.queues.get(cid);
+  if (!c || (q && q.length) || s.inflight.has(cid)) return args;
+  return Object.assign({}, args, { updatedAt: c.updatedAt });
+}
+
 export async function run(action, args) {
-  const r = await call(action, args);
+  const gen = s.gen;
+  let r;
+  try {
+    r = await call(action, withFresh(action, args));
+  } catch (e) {
+    /* ぶつかったら最新の会社と予定を出してから、失敗として返す */
+    if (gen === s.gen && e.conflict && e.company) {
+      adoptCompany(e.company, e.events);
+      saveCache();
+      emit('run');
+    }
+    throw e;
+  }
+  if (gen !== s.gen) return r;
   if (action === 'deleteCompany') forget(args.id);
   else if (r.company) adoptCompany(r.company, r.events);
   saveCache();
@@ -462,7 +539,9 @@ export async function run(action, args) {
 
 /* ロゴだけを書く。updatedAt は変わらないので、ほかの操作とはぶつからない */
 export async function saveLogo(id, logo, manual) {
+  const gen = s.gen;
   const r = await call('saveLogo', { id, logo, manual: !!manual });
+  if (gen !== s.gen) return r;
   const cur = s.confirmed.get(id);
   if (cur && r.company) {
     s.confirmed.set(id, Object.assign({}, cur, { logo: r.company.logo, logoManual: r.company.logoManual }));
