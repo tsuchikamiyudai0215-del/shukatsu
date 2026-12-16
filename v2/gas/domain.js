@@ -846,6 +846,11 @@ var Domain = (function () {
     if (days.length === 1) { var d1 = copy(days[0]); d1.link = 'due'; out.write.push(d1); }
   }
 
+  /* 業種・ドメイン・つなぐ印・ロゴは、締切・予定・カレンダーのどれにも出ない。
+     この操作では GAS が予定を読まずに会社の行だけを書けるので、保存が速くなる */
+  var QUIET_OPS = { setIndustry: 1, setDomain: 1, setLink: 1, setLogo: 1 };
+  function touchesEvents(type) { return QUIET_OPS[str(type)] !== 1; }
+
   var FINISH_OPS = { done: 1, pass: 1, fail: 1, skip: 1, join: 1, advance: 1 };
 
   function syncLinked(before, after, events, newId, op, now) {
@@ -1499,6 +1504,7 @@ var Domain = (function () {
     termOf: termOf,
     goalOf: goalOf,
     isFinalStep: isFinalStep,
+    touchesEvents: touchesEvents,
     dueEnd: dueEnd,
     eventEnd: eventEnd,
     isGoalStage: isGoalStage,

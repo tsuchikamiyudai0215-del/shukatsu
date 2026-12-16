@@ -30,13 +30,13 @@ function migrate() {
   lock.waitLock(LOCK_WAIT_MS);
   try {
     var res = migrate_();
-    bustCache_();
     console.log('移行しました：会社 ' + res.companies + ' 件、予定 ' + res.events + ' 件' +
       (res.orphanEvents ? '、会社が見つからない予定 ' + res.orphanEvents + ' 件（移していません）' : '') +
       (res.badEvents ? '、日時が読めない予定 ' + res.badEvents + ' 件（移していません）' : '') +
       (res.carriedCalendar ? '。カレンダー予定の ID を引き継ぎました。' : '。カレンダー予定は引き継がず、syncAllCalendars で作ります。'));
     return res;
   } finally {
+    doneWriting_();
     lock.releaseLock();
   }
 }
@@ -217,12 +217,12 @@ function importLegacyLogos() {
         updated++;
       });
     });
-    bustCache_();
     console.log('ロゴを ' + updated + ' 行に入れました。手で入れたロゴを残した行 ' + kept + '、もう同じだった行 ' + same + '。');
     if (src.skipped.length) console.log('取り込まなかった記録：' + src.skipped.join('、'));
     if (unmatched.length) console.log('companies に同じ名前の行が無かった会社：' + unmatched.join('、'));
     return { updated: updated, kept: kept, same: same, skipped: src.skipped, unmatched: unmatched };
   } finally {
+    doneWriting_();
     lock.releaseLock();
   }
 }
@@ -248,10 +248,10 @@ function fillEmptyRoutes() {
       table.write({ id: c.id, route: Domain.LEGACY_ROUTE.slice() });
       n++;
     });
-    bustCache_();
     console.log('ルートが空だった ' + n + ' 社に、前の初期のルートを書き込みました。');
     return n;
   } finally {
+    doneWriting_();
     lock.releaseLock();
   }
 }
@@ -274,10 +274,10 @@ function renameOldTerms() {
       table.write({ id: c.id, term: term });
       n++;
     });
-    bustCache_();
     console.log('区分を今の名前に直した行：' + n + ' 行。');
     return n;
   } finally {
+    doneWriting_();
     lock.releaseLock();
   }
 }
@@ -303,10 +303,10 @@ function retryMissingLogos() {
       else return;
       table.write({ id: c.id, logo: '' });
     });
-    bustCache_();
     console.log('ロゴを探し直すようにした行：見つからなかった ' + none + ' 行、ロゴらしくない写真 ' + photo + ' 行。');
     return none + photo;
   } finally {
+    doneWriting_();
     lock.releaseLock();
   }
 }
@@ -335,8 +335,9 @@ function linkExistingDue() { return linkExistingDue_(true); }
 
 function linkExistingDue_(fix) {
   resetRun_();
-  var lock = LockService.getScriptLock();
-  lock.waitLock(LOCK_WAIT_MS);
+  /* 見るだけのときは何も書かないので、ロックも取らず、画面のキャッシュも捨てない */
+  var lock = fix ? LockService.getScriptLock() : null;
+  if (lock) lock.waitLock(LOCK_WAIT_MS);
   try {
     var now = new Date();
     var count = {}, failed = 0;
@@ -362,8 +363,6 @@ function linkExistingDue_(fix) {
         console.warn('つなげませんでした（' + c.name + '）：' + err);
       }
     });
-    bustCache_();
-    if (fix) markWrite_();
     var parts = Object.keys(LINK_LABEL).filter(function (k) { return count[k]; })
       .map(function (k) { return LINK_LABEL[k] + ' ' + count[k] + '社'; });
     console.log((fix ? 'つなぎました。' : '見ただけです（まだ何も変えていません）。') +
@@ -371,7 +370,7 @@ function linkExistingDue_(fix) {
       (failed ? 'カレンダーなどで失敗した会社 ' + failed + '社。' : ''));
     return count;
   } finally {
-    lock.releaseLock();
+    if (lock) { doneWriting_(); lock.releaseLock(); }
   }
 }
 
@@ -421,12 +420,12 @@ function undoMigration() {
         }
       });
     });
-    bustCache_();
     console.log('新版が作った予定を ' + removed + ' 件消しました。旧版の予定 ' + kept + ' 件はそのままです。' +
       (failed ? '消せなかった予定 ' + failed + ' 件。' : '') +
       'このあと companies と events の2枚のシートを手で消してください。');
     return { removed: removed, kept: kept, failed: failed };
   } finally {
+    doneWriting_();
     lock.releaseLock();
   }
 }
@@ -458,6 +457,7 @@ function fillEmptyPasswords_(pw) {
     console.log('パスワードが空だった ' + n + ' 社に入れました。');
     return n;
   } finally {
+    doneWriting_();
     lock.releaseLock();
   }
 }

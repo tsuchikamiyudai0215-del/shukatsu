@@ -58,7 +58,8 @@ function servable(file) {
   const parts = rel.split(path.sep);
   if (parts.some((x) => x.startsWith('.') || x === 'node_modules')) return false;
   const base = parts[parts.length - 1];
-  return !/\.local\.js$/i.test(base) && base !== 'legacy-logos.json';
+  /* Windows ではファイル名の大文字と小文字を区別しないので、比べるときもそろえる */
+  return !/\.local\.js$/i.test(base) && base.toLowerCase() !== 'legacy-logos.json';
 }
 
 http.createServer((req, res) => {
@@ -68,7 +69,9 @@ http.createServer((req, res) => {
     req.on('data', (c) => { body += c; });
     req.on('end', () => {
       let out;
-      try { out = T.ctx.route_(JSON.parse(body)); } catch (e) { out = JSON.stringify({ ok: false, error: 'bad payload' }); }
+      /* 本物の doPost と同じく、GAS の中でかかった時間（gasMs）を付けて返す */
+      const t0 = Date.now();
+      try { out = T.ctx.withTime_(T.ctx.route_(JSON.parse(body)), t0); } catch (e) { out = JSON.stringify({ ok: false, error: 'bad payload' }); }
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(out);
     });
@@ -81,7 +84,7 @@ http.createServer((req, res) => {
   if (!servable(file)) { res.writeHead(403); res.end(); return; }
   fs.readFile(file, (err, data) => {
     if (err) { res.writeHead(404); res.end('not found'); return; }
-    res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    res.writeHead(200, { 'Content-Type': TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
     res.end(data);
   });
   /* このパソコンからだけ受ける。ホストを書かないと、同じ Wi-Fi の人からもつながってしまう */

@@ -481,7 +481,8 @@ test('カレンダーが開けなくても会社と予定のシートは書き�
   /* 会社は結果待ちになり、まだ始まっていない面接の予定はシートから消える。カレンダーの対応は元のまま */
   assert.equal(T.rows('companies')[0].status, 'waiting');
   assert.equal(T.rows('events').length, 0);
-  assert.deepEqual(calOf(T, c.id), before);
+  /* 元の対応に「直し切れなかった」印を足す。業種などの保存でも、この印があればカレンダーを直す */
+  assert.deepEqual(calOf(T, c.id), Object.assign({}, before, { _retry: { retry: true } }));
   assert.equal(T.liveIn(DEV_CAL).length, 1);
   /* 戻ったら、次の保存で消し直す */
   T.calendars[DEV_CAL] = cal;
@@ -1427,4 +1428,75 @@ test('ES の締切と説明会はつながない（今までどおり）', () =>
   const r = T.api('addEvent', { companyId: c.id, kind: '説明会', startAt: '2030-01-05T10:00' });
   assert.equal(r.company.dueAt, '2030-01-10T23:59');
   assert.equal(r.events[0].link, '');
+});
+
+test('業種などカレンダーに出ない値の保存は、予定のシートを読まずに会社の行だけを書く', () => {
+  const T = mk({ API_KEY: 'k' });
+  const c = T.api('addCompany', { name: '速い商事', stage: '面接', dueAt: '2030-01-10T10:00', hasTime: true }).company;
+  const before = JSON.stringify(T.sheet('events').d);
+  T.ctx.resetRun_();
+  const cal = T.ctx.companies_().find(c.id).cal;
+  assert.ok(Object.keys(cal).length > 0);
+  let reads = 0;
+  const sh = T.sheet('events');
+  const orig = sh.getDataRange.bind(sh);
+  sh.getDataRange = () => { reads++; return orig(); };
+  const r = T.api('mutate', { id: c.id, op: 'setIndustry', args: { industry: '商社' }, updatedAt: c.updatedAt });
+  assert.equal(r.ok, true);
+  assert.equal(r.company.industry, '商社');
+  assert.equal(r.events, undefined);
+  assert.equal(reads, 0);
+  assert.equal(JSON.stringify(T.sheet('events').d), before);
+  /* カレンダーの対応表（cal）は消さない */
+  T.ctx.resetRun_();
+  assert.deepEqual(T.ctx.companies_().find(c.id).cal, cal);
+});
+
+test('行を消したあとも読み直さずに正しい行へ書く。同じ id を2回渡しても、ほかの行は消さない', () => {
+  const T = mk({ API_KEY: 'k' });
+  const a = T.api('addCompany', { name: 'A社', stage: 'ES' }).company;
+  const e1 = T.api('addEvent', { companyId: a.id, kind: '説明会', startAt: '2030-02-01T10:00' }).events[0];
+  const e2 = T.api('addEvent', { companyId: a.id, kind: '説明会', startAt: '2030-02-02T10:00' }).events.find((e) => e.id !== e1.id);
+  const e3 = T.api('addEvent', { companyId: a.id, kind: '説明会', startAt: '2030-02-03T10:00' }).events.find((e) => e.id !== e1.id && e.id !== e2.id);
+  T.ctx.resetRun_();
+  T.ctx.events_().removeMany([e1.id, e1.id]);
+  T.ctx.events_().write(Object.assign({}, e3, { place: '本社' }));
+  const rows = T.sheet('events').d.slice(1).map((r) => r[0]);
+  assert.deepEqual(rows.sort(), [e2.id, e3.id].sort());
+  T.ctx.resetRun_();
+  assert.equal(T.ctx.events_().find(e3.id).place, '本社');
+  assert.equal(T.ctx.events_().find(e2.id).place, '');
+});
+
+test('一覧が 100KB（UTF-8）を超えても、分けてキャッシュに入れて、2回目はシートを読まずに返す', () => {
+  const T = mk({ API_KEY: 'k' });
+  /* 日本語の長い場所の名前で、一覧を 100KB より大きくする */
+  const a = T.api('addCompany', { name: '大きい商事', stage: 'ES' }).company;
+  for (let i = 0; i < 60; i++) {
+    T.api('addEvent', { companyId: a.id, kind: '説明会', startAt: '2030-03-01T10:00', place: 'とても長い会場の名前'.repeat(60) + i });
+  }
+  const first = T.ctx.route_({ key: 'k', action: 'getData', args: {} });
+  assert.ok(Buffer.byteLength(first, 'utf8') > 100000);
+  const sh = T.sheet('companies');
+  let reads = 0;
+  /* getDataRange も中で getRange を呼ぶので、シートを読むと必ず数える */
+  const orig = sh.getRange.bind(sh);
+  sh.getRange = (...x) => { reads++; return orig(...x); };
+  const again = T.ctx.route_({ key: 'k', action: 'getData', args: {} });
+  assert.equal(again, first);
+  assert.equal(reads, 0);
+  /* 書いたら捨てる */
+  T.api('mutate', { id: a.id, op: 'setIndustry', args: { industry: '商社' }, updatedAt: JSON.parse(first).companies[0].updatedAt });
+  assert.notEqual(T.ctx.route_({ key: 'k', action: 'getData', args: {} }), first);
+});
+
+test('カレンダーの予定は、変わったところだけ書き換える（会社名を変えたら件名だけ）', () => {
+  const T = mk({ API_KEY: 'k' });
+  const c = T.api('addCompany', { name: '前の名前', stage: 'ES', dueAt: '2030-04-01T12:00', hasTime: true }).company;
+  assert.equal(T.liveIn(DEV_CAL).length, 1);
+  const before = T.calCalls.update;
+  T.api('mutate', { id: c.id, op: 'rename', args: { name: '新しい名前' }, updatedAt: c.updatedAt });
+  assert.match(T.liveIn(DEV_CAL)[0].title, /新しい名前/);
+  /* 件名だけ。説明・時刻・リマインダーは同じなので書かない */
+  assert.equal(T.calCalls.update - before, 1);
 });

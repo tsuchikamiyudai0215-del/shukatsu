@@ -26,6 +26,7 @@ function Table_(name, cols) {
   this.sheet = null;
   this.rows = null;   // 読んだ行（id を持つものだけ）
   this.meta = null;   // id → { row: 行番号, raw: シートの値そのまま }
+  this.values = null; // 開いたときに読んだシート全体（見出しも含む）。load_ で使ったら手放す
 }
 
 Table_.prototype.open = function () {
@@ -36,7 +37,9 @@ Table_.prototype.open = function () {
   if (!sh) sh = ss.insertSheet(this.name);
   this.sheet = sh;
 
-  var head = this.readHead_();
+  /* 見出しと中身を1回で読む。分けて読むと、シートへの問い合わせが1回増える */
+  this.values = this.readAll_();
+  var head = this.headOf_(this.values);
   var missing = this.cols.filter(function (c) { return head.indexOf(c) < 0; });
   if (missing.length) {
     /* 足りない見出しは右端に足す。今ある列は動かさない */
@@ -45,7 +48,8 @@ Table_.prototype.open = function () {
     if (need > 0) sh.insertColumnsAfter(sh.getMaxColumns(), need);
     sh.getRange(1, start, sh.getMaxRows(), missing.length).setNumberFormat('@');
     sh.getRange(1, start, 1, missing.length).setValues([missing]);
-    head = this.readHead_();
+    this.values = this.readAll_();
+    head = this.headOf_(this.values);
   }
   if (created) sh.setFrozenRows(1);
 
@@ -55,11 +59,15 @@ Table_.prototype.open = function () {
   return this;
 };
 
-Table_.prototype.readHead_ = function () {
+Table_.prototype.readAll_ = function () {
   var sh = this.sheet;
-  var n = sh.getLastColumn();
-  if (n < 1) return [];
-  var head = sh.getRange(1, 1, 1, n).getValues()[0].map(function (h) { return str_(h).trim(); });
+  if (sh.getLastRow() < 1 || sh.getLastColumn() < 1) return [];
+  return sh.getDataRange().getValues();
+};
+
+Table_.prototype.headOf_ = function (values) {
+  if (!values.length) return [];
+  var head = values[0].map(function (h) { return str_(h).trim(); });
   while (head.length && !head[head.length - 1]) head.pop();
   return head;
 };
@@ -82,11 +90,16 @@ Table_.prototype.toCell_ = function (col, v) {
 
 Table_.prototype.load_ = function () {
   if (this.rows) return this.rows;
-  var sh = this.sheet, last = sh.getLastRow(), self = this;
+  var self = this;
+  /* 開いたときに読んだ分があればそれを使う。書いたあとに読み直すときだけ、もう一度シートを読む */
+  var values = this.values || this.readAll_();
+  this.values = null;
   this.rows = [];
   this.meta = {};
-  if (last < 2 || !this.width) return this.rows;
-  sh.getRange(2, 1, last - 1, this.width).getValues().forEach(function (raw, i) {
+  if (values.length < 2 || !this.width) return this.rows;
+  values.slice(1).forEach(function (all, i) {
+    var raw = all.slice(0, self.width);
+    while (raw.length < self.width) raw.push('');
     var o = {};
     self.cols.forEach(function (c) { o[c] = self.fromCell_(c, raw[self.index[c]]); });
     if (!o.id || has_(self.meta, o.id)) return;
@@ -133,11 +146,24 @@ Table_.prototype.write = function (obj) {
   this.load_();
   var m = this.meta[obj.id];
   var arr = this.rowOf_(obj, m && m.raw);
-  var row = m ? m.row : this.sheet.getLastRow() + 1;
-  this.ensureRows_(row);
-  var range = this.sheet.getRange(row, 1, 1, this.width);
-  range.setNumberFormat('@');
-  range.setValues([arr.map(cellText_)]);
+  var row;
+  if (m) {
+    row = m.row;
+    /* 今ある行は、変わった列の端から端までだけ書く。書式なしテキストは足したときに付けてある */
+    var from = -1, to = -1;
+    for (var k = 0; k < this.width; k++) {
+      if (String(arr[k]) === String(m.raw[k] == null ? '' : m.raw[k]) && !isDate_(m.raw[k])) continue;
+      if (from < 0) from = k;
+      to = k;
+    }
+    if (from >= 0) this.sheet.getRange(row, from + 1, 1, to - from + 1).setValues([arr.slice(from, to + 1).map(cellText_)]);
+  } else {
+    row = this.sheet.getLastRow() + 1;
+    this.ensureRows_(row);
+    var range = this.sheet.getRange(row, 1, 1, this.width);
+    range.setNumberFormat('@');
+    range.setValues([arr.map(cellText_)]);
+  }
 
   var saved = {};
   var self = this;
@@ -166,14 +192,25 @@ Table_.prototype.ensureRows_ = function (row) {
   if (row > max) this.sheet.insertRowsAfter(max, row - max);
 };
 
-/* id の並びで行を消す。下から消すので、残りの行番号はずれない */
+/* id の並びで行を消す。下から消すので、消している途中の行番号はずれない。
+   同じ id が2回あっても1回だけ消す（同じ行番号を2回消すと、下の別の行まで消える） */
 Table_.prototype.removeMany = function (ids) {
   this.load_();
-  var self = this;
-  var rows = ids.map(function (id) { return self.meta[id] && self.meta[id].row; }).filter(Boolean)
-    .sort(function (a, b) { return b - a; });
+  var self = this, seen = {};
+  var rows = ids.filter(function (id) {
+    if (!has_(self.meta, id) || has_(seen, id)) return false;
+    seen[id] = true;
+    return true;
+  }).map(function (id) { return self.meta[id].row; }).sort(function (a, b) { return b - a; });
   for (var i = 0; i < rows.length; i++) this.sheet.deleteRow(rows[i]);
-  this.rows = null;
+  /* 読み直さずに手元の表を直す。残った行は、上で消えた行の数だけ番号が上がる */
+  this.rows = this.rows.filter(function (o) { return !has_(seen, o.id); });
+  Object.keys(seen).forEach(function (id) { delete self.meta[id]; });
+  Object.keys(this.meta).forEach(function (id) {
+    var m = self.meta[id], above = 0;
+    for (var j = 0; j < rows.length; j++) if (rows[j] < m.row) above++;
+    m.row -= above;
+  });
 };
 
 var tables_ = {};

@@ -6,6 +6,17 @@
  * 見送り・落選・削除・改名のどれでもこの手順だけで済むので、個別の後片付けは書かない。
  */
 
+/*
+ * 直し切れなかった印。cal の中に置き、次に保存したときにカレンダーを合わせ直す。
+ * id を持たないので Domain.calendarDiff は消す予定とみなさず、合わせ直せたら次の cal から自然に落ちる。
+ * 業種などの保存はふだんカレンダーを見ないので（Domain.touchesEvents）、この印があるときだけ見る
+ */
+var CAL_RETRY_KEY = '_retry';
+
+function calendarPending_(company) {
+  return !!(company && company.cal && company.cal[CAL_RETRY_KEY]);
+}
+
 /* ID から予定を開く。ほかのカレンダーの予定だったら触らない（本番の予定を守るため） */
 function ownEvent_(cal, id) {
   var ev = null;
@@ -33,13 +44,22 @@ function createCalEvent_(cal, item) {
 }
 
 /* 中身を書き換える。終日と時刻ありを行き来するときは、作り直した方が確実なので false を返す */
+/* 書き換えは1つごとに Google への更新になるので、変わったところだけ書く。読むのは開いた予定の中身なので問い合わせは増えない */
 function updateCalEvent_(ev, item) {
   if (ev.isAllDayEvent() !== !!item.allDay) return false;
-  ev.setTitle(item.title);
-  ev.setDescription(item.description || '');
-  if (item.allDay) ev.setAllDayDates(wallToDate_(item.start), wallToDate_(item.end));
-  else ev.setTime(wallToDate_(item.start), wallToDate_(item.end));
-  setReminders_(ev, item.reminders);
+  if (str_(ev.getTitle()) !== item.title) ev.setTitle(item.title);
+  var desc = item.description || '';
+  if (str_(ev.getDescription()) !== desc) ev.setDescription(desc);
+  if (item.allDay) {
+    /* 終日の日付は、読むとカレンダーの時差でずれて見えることがあるので、比べずに書く */
+    ev.setAllDayDates(wallToDate_(item.start), wallToDate_(item.end));
+  } else {
+    var s = wallToDate_(item.start), e = wallToDate_(item.end);
+    if (ev.getStartTime().getTime() !== s.getTime() || ev.getEndTime().getTime() !== e.getTime()) ev.setTime(s, e);
+  }
+  var had = (ev.getPopupReminders() || []).slice().sort(function (a, b) { return a - b; }).join(',');
+  var want = item.reminders.slice().sort(function (a, b) { return a - b; }).join(',');
+  if (had !== want) setReminders_(ev, item.reminders);
   return true;
 }
 
@@ -72,6 +92,7 @@ function syncCalendar_(company, events, now) {
     console.warn('カレンダーを開けませんでした：' + e);
     diff.update.forEach(function (u) { next[u.key] = current[u.key]; });
     diff.remove.forEach(function (r) { next[r.key] = current[r.key]; });
+    next[CAL_RETRY_KEY] = { retry: true };
     return { cal: next, failed: diff.update.length + diff.create.length + diff.remove.length };
   }
 
@@ -112,6 +133,7 @@ function syncCalendar_(company, events, now) {
     }
   });
 
+  if (failed) next[CAL_RETRY_KEY] = { retry: true };
   return { cal: next, failed: failed };
 }
 

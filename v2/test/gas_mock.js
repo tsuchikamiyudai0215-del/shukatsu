@@ -91,6 +91,7 @@ class Sheet {
     for (let i = this.d.length; i > 0; i--) if ((this.d[i - 1] || []).some((v) => v !== '' && v !== undefined)) return i;
     return 0;
   }
+  getDataRange() { return this.getRange(1, 1, Math.max(this.getLastRow(), 1), Math.max(this.getLastColumn(), 1)); }
   getLastColumn() {
     let m = 0;
     this.d.forEach((r) => r.forEach((v, j) => { if (v !== '' && v !== undefined) m = Math.max(m, j + 1); }));
@@ -147,13 +148,15 @@ function mk(props) {
       getTitle: () => o.title,
       getDescription: () => o.desc,
       getStartTime: () => o.start,
+      getEndTime: () => o.end,
+      getPopupReminders: () => o.reminders.slice(),
       getOriginalCalendarId: () => o.calId,
       isAllDayEvent: () => o.allDay,
       setTitle(t) { calCalls.update++; o.title = t; return o; },
       setDescription(t) { calCalls.update++; o.desc = t; return o; },
       setTime(s, e) { calCalls.update++; o.start = s; o.end = e; return o; },
       setAllDayDates(s, e) { calCalls.update++; o.start = s; o.end = e; return o; },
-      removeAllReminders() { o.reminders = []; return o; },
+      removeAllReminders() { calCalls.update++; o.reminders = []; return o; },
       addPopupReminder(m) { o.reminders.push(m); return o; },
       deleteEvent() { calCalls.remove++; o.alive = false; }
     };
@@ -232,7 +235,13 @@ function mk(props) {
     CacheService: {
       getScriptCache: () => ({
         get: (k) => (k in cache ? cache[k] : null),
-        put: (k, v) => { if (v.length > 100000) throw new Error('大きすぎる'); cache[k] = v; },
+        /* 本物と同じく、1つの値は UTF-8 で 100KB まで */
+        put: (k, v) => { if (Buffer.byteLength(v, 'utf8') > 100000) throw new Error('大きすぎる'); cache[k] = v; },
+        putAll: (o) => {
+          for (const k of Object.keys(o)) if (Buffer.byteLength(o[k], 'utf8') > 100000) throw new Error('大きすぎる');
+          Object.assign(cache, o);
+        },
+        getAll: (keys) => Object.fromEntries(keys.filter((k) => k in cache).map((k) => [k, cache[k]])),
         remove: (k) => { delete cache[k]; }
       })
     },

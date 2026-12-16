@@ -13,7 +13,8 @@ var LOCK_WAIT_MS = 20000;
 var CACHE_KEY = 'data';
 var CACHE_SEC = 25;
 
-/* read: 書き込まない処理。lock: false ならロックも取らない */
+/* read: 書き込まない処理。lock: false ならロックも取らない。
+   cache: false は、一覧（getData）に載らない値だけを書く処理。一覧のキャッシュを捨てなくてよい */
 var ACTIONS = {
   getData:       { fn: getData_, read: true },
   getPassword:   { fn: getPassword_, read: true, lock: false },
@@ -26,7 +27,7 @@ var ACTIONS = {
   addEvent:      { fn: addEvent_ },
   deleteEvent:   { fn: deleteEvent_ },
   moveEvent:     { fn: moveEvent_ },
-  setPassword:   { fn: setPassword_ }
+  setPassword:   { fn: setPassword_, cache: false }
 };
 
 function doPost(e) {
@@ -134,15 +135,14 @@ function route_(payload) {
 
     var lock = LockService.getScriptLock();
     lock.waitLock(LOCK_WAIT_MS);
+    var touches = a.cache !== false;
     try {
       /* 書き込みの前に捨てる。途中で失敗しても、古い一覧を配り続けないように */
-      markWrite_();
-      bustCache_();
+      if (touches) doneWriting_();
       return JSON.stringify(a.fn(args));
     } finally {
       /* 書き終わったあとにも印を付け直す。書いている間に読み始めた一覧を、キャッシュに入れさせないため */
-      markWrite_();
-      bustCache_();
+      if (touches) doneWriting_();
       lock.releaseLock();
     }
   } catch (err) {
@@ -157,11 +157,42 @@ function route_(payload) {
 // 読み取りの短期キャッシュ
 // ============================================================
 
+/*
+ * キャッシュの1つの値は 100KB（UTF-8 のバイト数）まで。会社が増えると一覧がそれを超えて、毎回シートを読むことになるので、
+ * 分けて入れる。CACHE_KEY には「印:かけらの数」を入れ、かけらは印つきの名前で置く。
+ * 印は入れるたびに変えるので、別の時に入れたかけらどうしが混ざらない
+ */
+var CACHE_PART_CHARS = 30000;   // 1文字は UTF-8 で 3 バイトまで（サロゲートは 2 つで 4 バイト）なので、90KB に収まる
+
 function cacheGet_() {
-  try { return CacheService.getScriptCache().get(CACHE_KEY); } catch (e) { return null; }
+  try {
+    var cache = CacheService.getScriptCache();
+    var head = cache.get(CACHE_KEY);
+    var m = head && /^([\w-]+):(\d+)$/.exec(head);
+    if (!m) return null;
+    var keys = [];
+    for (var i = 0; i < Number(m[2]); i++) keys.push(CACHE_KEY + ':' + m[1] + ':' + i);
+    var got = cache.getAll(keys);
+    var out = '';
+    for (var j = 0; j < keys.length; j++) {
+      if (typeof got[keys[j]] !== 'string') return null;
+      out += got[keys[j]];
+    }
+    return out;
+  } catch (e) { return null; }
 }
 function cachePut_(json) {
-  try { CacheService.getScriptCache().put(CACHE_KEY, json, CACHE_SEC); } catch (e) { /* 100KB を超えたらあきらめる */ }
+  try {
+    var tag = Utilities.getUuid().slice(0, 8), parts = {}, n = 0;
+    for (var at = 0; at < json.length; at += CACHE_PART_CHARS) {
+      parts[CACHE_KEY + ':' + tag + ':' + n] = json.slice(at, at + CACHE_PART_CHARS);
+      n++;
+    }
+    var cache = CacheService.getScriptCache();
+    cache.putAll(parts, CACHE_SEC);
+    /* 頭は最後に入れる。かけらがそろう前に読まれないように */
+    cache.put(CACHE_KEY, tag + ':' + n, CACHE_SEC);
+  } catch (e) { /* 入らなければ、次もシートから読むだけ */ }
 }
 function bustCache_() {
   try { CacheService.getScriptCache().remove(CACHE_KEY); } catch (e) {}
@@ -174,6 +205,12 @@ function writeStamp_() {
 }
 function markWrite_() {
   try { CacheService.getScriptCache().put(STAMP_KEY, String(Date.now()) + Math.random(), 21600); } catch (e) {}
+}
+
+/* 書いた（書く）ことを知らせる。前後で呼び、書いている間に読んだ一覧をキャッシュに残さない。エディタから実行する処理も同じ */
+function doneWriting_() {
+  markWrite_();
+  bustCache_();
 }
 
 // ============================================================
@@ -207,8 +244,7 @@ function getData_() {
   return {
     ok: true,
     companies: companies_().all().map(publicCompany_),
-    events: events_().all().map(publicEvent_),
-    routes: Domain.DEFAULT_ROUTES
+    events: events_().all().map(publicEvent_)
   };
 }
 
@@ -230,6 +266,12 @@ function mutate_(args) {
   var now = new Date();
   var next = Domain.apply(c, op, now);
   next.updatedAt = stampAfter_(c.updatedAt);
+  /* 予定にもカレンダーにも出ない値だけを変える操作は、予定を読まずに書く。予定は返さない（画面は今の予定を使い続ける）。
+     前にカレンダーを直し切れなかった会社は、この保存で直し直す */
+  if (!Domain.touchesEvents(op.type) && !calendarPending_(c)) {
+    companies_().write(next);
+    return { ok: true, company: publicCompany_(next) };
+  }
   applyLinked_(Domain.syncLinked(c, next, eventsOf_(c.id), function () { return newId_('e'); }, op, now));
   return saveWithCalendar_(next, now);
 }
