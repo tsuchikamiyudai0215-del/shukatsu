@@ -811,7 +811,19 @@ var Domain = (function () {
       if (finished && isAhead(ev, t)) {
         var started = parseWall(ev.startAt) <= t;
         if (!started || ev.allDay) { out.remove.push(ev.id); return out; }
-        var cut = copy(ev); cut.link = ''; cut.endAt = formatWall(t, true);
+        var cut = copy(ev); cut.link = '';
+        if (ev.daily && parseWall(ev.endAt) != null) {
+          /* 連日の予定は、毎日の時間を終わりの時刻から作るので、終わりの時刻は変えずに日付だけ縮める。
+             始まった最後の日（今日の始まりがまだなら昨日）までを記録に残す */
+          var day = formatWall(t, false);
+          if (parseWall(day + 'T' + str(ev.startAt).slice(11)) > t) day = addDays(day, -1);
+          cut.endAt = day + 'T' + str(ev.endAt).slice(11);
+        } else {
+          /* 始まってすぐ（同じ分のうち）に終えたら、終わりが始まりと同じになり長さが無くなるので消す */
+          var end = formatWall(t, true);
+          if (parseWall(end) <= parseWall(ev.startAt)) { out.remove.push(ev.id); return out; }
+          cut.endAt = end;
+        }
         out.write.push(cut);
       } else if (!keep) {
         var off = copy(ev); off.link = '';

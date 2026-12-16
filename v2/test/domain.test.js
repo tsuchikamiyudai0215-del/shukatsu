@@ -1070,6 +1070,18 @@ test('段階を終える操作で、つないだ予定がまだ終わってい�
   const dayDue = co({ stage: '面接', dueAt: '2026-10-05', dueHasTime: false });
   after = D.apply(dayDue, { type: 'done' }, mid);
   assert.deepEqual(D.syncLinked(dayDue, after, [allDay], () => 'e_new', { type: 'done' }, mid).remove, ['e_1']);
+  /* 連日の予定（10/10〜10/12 毎日 10:00〜17:00）：毎日の時間は変えず、始まった最後の日まで残す */
+  const daily = ev({ link: 'due', startAt: '2026-10-10T10:00', endAt: '2026-10-12T17:00', daily: true });
+  const dailyDue = co({ stage: '面接', dueAt: '2026-10-10T10:00', dueHasTime: true });
+  const cutAt = (s) => { const t = jst(s); return D.syncLinked(dailyDue, D.apply(dailyDue, { type: 'done' }, t), [daily], () => 'e_new', { type: 'done' }, t); };
+  assert.equal(cutAt('2026-10-11T14:00').write[0].endAt, '2026-10-11T17:00');
+  assert.equal(cutAt('2026-10-11T08:00').write[0].endAt, '2026-10-10T17:00');
+  const kept = cutAt('2026-10-11T08:00').write[0];
+  const items = D.desiredCalendar(D.apply(dailyDue, { type: 'done' }, jst('2026-10-11T08:00')), [kept], NOW).filter((x) => x.key !== 'due');
+  assert.deepEqual(items.map((x) => [x.start, x.end]), [['2026-10-10T10:00', '2026-10-10T17:00']]);
+  /* 始まってすぐ（同じ分のうち）に終えたら、長さが無くなるので消す */
+  const justNow = new Date(jst('2026-10-05T14:00').getTime() + 30000);
+  assert.deepEqual(D.syncLinked(before, D.apply(before, { type: 'done' }, justNow), [linkedEv], () => 'e_new', { type: 'done' }, justNow).remove, ['e_1']);
   /* 段階名を直しただけ・1段階戻すのは、用事が済んだわけではないので消さない */
   const renamed = Object.assign({}, before, { stage: '一次面接', route: ['ES', '一次面接', '内定'] });
   p = D.syncLinked(before, renamed, [linkedEv], () => 'e_new', { type: 'setRoute' }, NOW);
