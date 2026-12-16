@@ -110,7 +110,8 @@ self.addEventListener('activate', function (e) {
   e.waitUntil(
     caches.keys().then(function (keys) {
       return Promise.all(keys.map(function (k) {
-        if (k !== SHELL && k !== ASSET && k !== LOGO) return caches.delete(k);
+        /* 消すのは自分の名前（shukatsu-）の古い版だけ。同じオリジンにある新版（/v2/ の shukatsu2-）の保存分には触らない */
+        if (k.indexOf('shukatsu-') === 0 && k !== SHELL && k !== ASSET && k !== LOGO) return caches.delete(k);
       }));
     }).then(function () { return self.clients.claim(); })
   );
