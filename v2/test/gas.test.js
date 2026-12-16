@@ -249,6 +249,20 @@ test('追加：フォルダを作り、締切の予定（30分枠・4日前と2�
   assert.equal(calOf(T, c.id).due.id, evs[0].id);
 });
 
+test('追加：面接の段階で締切を入れて足したら、予定を作ってつなぎ、カレンダーには予定のほうだけ入れる', () => {
+  const T = mk();
+  const r = T.api('addCompany', { name: 'A社', term: '本選考', stage: '面接', dueAt: '2030-01-15T10:00', hasTime: true });
+  assert.equal(r.ok, true);
+  assert.equal(r.events.length, 1);
+  assert.equal(r.events[0].link, 'due');
+  assert.equal(r.events[0].startAt, '2030-01-15T10:00');
+  assert.deepEqual(Object.keys(calOf(T, r.company.id)), [`ev:${r.events[0].id}`]);
+  assert.equal(T.liveIn(DEV_CAL).length, 1);
+  /* ES の締切は予定にしない */
+  const es = T.api('addCompany', { name: 'B社', term: '本選考', stage: 'ES', dueAt: '2030-01-15T10:00', hasTime: true });
+  assert.equal(es.events.length, 0);
+});
+
 test('追加：時刻なしの締切は終日の予定', () => {
   const T = mk();
   addCo(T, { dueAt: '2030-01-10' });
@@ -453,6 +467,55 @@ test('対応表がほかのカレンダーの予定を指していても、そ�
   assert.equal(T.liveIn(DEV_CAL).length, 1);
   assert.notEqual(calOf(T, c.id).due.id, prod.id);
   assert.ok(T.log.some((l) => l.includes('別のカレンダー')));
+});
+
+test('カレンダーが開けなくても会社と予定のシートは書き切り、次に保存したときにカレンダーを直す', () => {
+  const T = mk();
+  const c = addCo(T, { stage: '面接', dueAt: '2030-01-10T12:00' });
+  const before = calOf(T, c.id);
+  const cal = T.calendars[DEV_CAL];
+  delete T.calendars[DEV_CAL];
+  const r = mutate(T, c, 'done');
+  assert.equal(r.ok, true, r.error);
+  assert.match(r.warning, /カレンダー/);
+  /* 会社は結果待ちになり、まだ始まっていない面接の予定はシートから消える。カレンダーの対応は元のまま */
+  assert.equal(T.rows('companies')[0].status, 'waiting');
+  assert.equal(T.rows('events').length, 0);
+  assert.deepEqual(calOf(T, c.id), before);
+  assert.equal(T.liveIn(DEV_CAL).length, 1);
+  /* 戻ったら、次の保存で消し直す */
+  T.calendars[DEV_CAL] = cal;
+  const again = mutate(T, r.company, 'setIndustry', { industry: '金融' });
+  assert.equal(again.ok, true, again.error);
+  assert.equal(again.warning, undefined);
+  assert.deepEqual(calOf(T, c.id), {});
+  assert.equal(T.liveIn(DEV_CAL).length, 0);
+});
+
+test('カレンダーに直すものが無い保存では、カレンダーを開かない', () => {
+  const T = mk();
+  const c = addCo(T, { dueAt: '2030-01-10T12:00' });
+  let opened = 0;
+  const get = T.ctx.CalendarApp.getCalendarById;
+  T.ctx.CalendarApp.getCalendarById = (id) => { opened++; return get(id); };
+  assert.equal(mutate(T, c, 'setIndustry', { industry: '金融' }).ok, true);
+  assert.equal(opened, 0);
+});
+
+test('会社を消すとき、カレンダーの予定を消し切れなければ行は残し、もう一度消せる', () => {
+  const T = mk();
+  const c = addCo(T, { dueAt: '2030-01-10T12:00' });
+  const e = T.liveIn(DEV_CAL)[0];
+  const del = e.deleteEvent;
+  e.deleteEvent = () => { throw new Error('quota'); };
+  const r = T.api('deleteCompany', { id: c.id });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /もう一度/);
+  assert.equal(T.rows('companies').length, 1);
+  e.deleteEvent = del;
+  assert.equal(T.api('deleteCompany', { id: c.id }).ok, true);
+  assert.equal(T.rows('companies').length, 0);
+  assert.equal(T.liveIn(DEV_CAL).length, 0);
 });
 
 test('カレンダーの失敗は保存を止めず、次に試せるよう元の対応を残す', () => {
@@ -1317,6 +1380,8 @@ test('つながっていると：始まる前に出し終えたら予定を消�
 test('別の日時の締切があるときは、replaceDue が無ければ締切を変えず、予定もつながない', () => {
   const T = mk();
   const c = addCo(T, { stage: '面接', dueAt: '2030-03-01T10:00' });
+  /* つなぐ仕組みより前に入れた締切（つないだ予定が無い）として試すので、追加でできた予定の行を外す */
+  T.sheet('events').d.splice(1);
   const r = T.api('addEvent', { companyId: c.id, kind: '面接', startAt: '2030-03-05T10:00' });
   assert.equal(r.company.dueAt, '2030-03-01T10:00');
   assert.equal(r.events[0].link, '');

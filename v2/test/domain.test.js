@@ -315,6 +315,16 @@ test('結果までの日数の集計：段階ごと・通過と落選・業界�
   assert.equal(D.sameCompany(ufj, hit), false);
 });
 
+test('同じ会社の判定：頭がカッコの社名は別の会社、ドメインは大文字や www の違いを見ない', () => {
+  const n = (id, name, domain) => ({ id, name, domain: domain || '' });
+  assert.equal(D.sameCompany(n('a', '（仮）A社'), n('b', '（仮）B社')), false);
+  assert.equal(D.sameCompany(n('a', '（仮）A社'), n('b', '（仮）A社（技術職）')), true);
+  assert.equal(D.sameCompany(n('a', 'A社（技術職）（2次）'), n('b', 'A社')), true);
+  assert.equal(D.sameCompany(n('a', 'X', 'Example.com'), n('b', 'Y', 'example.com')), true);
+  assert.equal(D.sameCompany(n('a', 'X', 'https://www.example.com/'), n('b', 'Y', 'example.com')), true);
+  assert.equal(D.sameCompany(n('a', 'X', 'a.example.com'), n('b', 'X', 'b.example.com')), false);
+});
+
 test('飛び抜けて長い日数は平均から抜く（真ん中の値の2倍より上）', () => {
   assert.deepEqual(D.trimmedAvg([10, 12, 13, 14, 15, 45]), { days: 12.8, n: 5, cut: 1 });   // 真ん中 13.5 → 27 より上を抜く
   assert.deepEqual(D.trimmedAvg([10, 12, 13, 25]), { days: 15, n: 4, cut: 0 });           // 真ん中 12.5 → ちょうど2倍の 25 は残す
@@ -339,6 +349,22 @@ test('ルートの並べ替え・現在地の付け替え', () => {
   assert.deepEqual(n.route, ['エントリー', 'ES', '独自面談', '内定']);
   n = D.apply(n, { type: 'setRoute', route: n.route, stage: '独自面談' }, NOW);
   assert.equal(n.stage, '独自面談');
+});
+
+test('ルートで現在地を移すと、前の段階の締切は外す（つないだ面接と締切がカレンダーに2つ並ばない）', () => {
+  const r = ['ES', '一次面接', '最終面接', '内定'];
+  const c = co({ stage: '一次面接', route: r, dueAt: '2026-10-10T10:00', dueHasTime: true });
+  const ev = D.createEvent('e1', c.id, { kind: '一次面接', startAt: '2026-10-10T10:00', endAt: '2026-10-10T11:00' });
+  ev.link = 'due';
+  const moved = D.apply(c, { type: 'setRoute', route: r, stage: '最終面接' }, NOW);
+  assert.equal(moved.dueAt, '');
+  const p = D.syncLinked(c, moved, [ev], () => 'e_new', { type: 'setRoute' }, NOW);
+  assert.deepEqual(p.remove, []);
+  assert.equal(p.write[0].link, '');
+  assert.deepEqual(D.desiredCalendar(moved, p.write, NOW).map((x) => x.key), ['ev:e1']);
+  /* 並べ替えだけ（現在地はそのまま）なら締切は残す */
+  assert.equal(D.apply(c, { type: 'setRoute', route: ['ES', '一次面接', '内定', '最終面接'] }, NOW).dueAt, '2026-10-10T10:00');
+  assert.equal(D.apply(c, { type: 'setRoute', route: r, stage: '一次面接' }, NOW).dueAt, '2026-10-10T10:00');
 });
 
 test('現在地を行き着いた段階にすると参加決定・内定になり、前へ戻すと対応中に戻る', () => {
@@ -449,6 +475,19 @@ test('追加：既定の値と、URL・ID・ドメイン・段階・締切', () 
   assert.equal(D.create('c_7', { name: 'テストセンター', kind: 'mgmt' }).kind, 'mgmt');
   assert.throws(() => D.create('c_6', { name: '' }), /空/);
   assert.throws(() => D.create('', { name: 'F社' }), /ID/);
+});
+
+test('追加：ルートに無い段階で足したら、よくある順でルートに差し込み、通過で次へ進める', () => {
+  const at = (stage, term = '本選考') => D.create('c_1', { name: 'A社', term, stage });
+  assert.deepEqual(at('一次面接').route, ['ES', 'テスト', '一次面接', '面接', '内定']);
+  assert.equal(D.apply(at('一次面接'), { type: 'pass' }, NOW).stage, '面接');
+  assert.deepEqual(at('GD').route, ['ES', 'テスト', 'GD', '面接', '内定']);
+  assert.deepEqual(at('エントリー').route, ['エントリー', 'ES', 'テスト', '面接', '内定']);
+  assert.deepEqual(at('内定', 'インターン').route, ['ES', 'テスト', '面接', 'インターン', '内定']);
+  /* 順の分からない自分で付けた名前は、行き着く段階の手前 */
+  assert.deepEqual(at('リクルーター面談').route, ['ES', 'テスト', '面接', 'リクルーター面談', '内定']);
+  /* ルートにある段階なら、ルートはそのまま */
+  assert.deepEqual(at('面接').route, D.DEFAULT_ROUTES.main);
 });
 
 test('状態に合わない値を片付ける（旧版の名残）', () => {
@@ -1082,7 +1121,7 @@ test('段階を終える操作で、つないだ予定がまだ終わってい�
   /* 始まってすぐ（同じ分のうち）に終えたら、長さが無くなるので消す */
   const justNow = new Date(jst('2026-10-05T14:00').getTime() + 30000);
   assert.deepEqual(D.syncLinked(before, D.apply(before, { type: 'done' }, justNow), [linkedEv], () => 'e_new', { type: 'done' }, justNow).remove, ['e_1']);
-  /* 段階名を直しただけ・1段階戻すのは、用事が済んだわけではないので消さない */
+  /* ルートで現在地を移した・1段階戻すのは、用事が済んだわけではないので消さない */
   const renamed = Object.assign({}, before, { stage: '一次面接', route: ['ES', '一次面接', '内定'] });
   p = D.syncLinked(before, renamed, [linkedEv], () => 'e_new', { type: 'setRoute' }, NOW);
   assert.equal(p.remove.length, 0);

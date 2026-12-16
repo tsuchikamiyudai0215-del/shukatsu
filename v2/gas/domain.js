@@ -413,6 +413,9 @@ var Domain = (function () {
       var stage = str(op.stage).trim();
       if (stage) {
         if (next.indexOf(stage) < 0) fail('ルートに無い段階は現在地にできません。');
+        /* 締切は前の段階のもの。通過や1段階戻すときと同じく外す。残すと、つないでいた面接の予定と
+           新しい段階の締切が同じ日時に2つカレンダーに並ぶ */
+        if (stage !== position(c)) clearDue(c);
         c.stage = stage;
         if (c.lostStage) c.lostStage = stage;
         /* 現在地を「行き着いた段階」にしたら、通過で最後まで進んだときと同じく参加決定（本選考は内定）にする。
@@ -536,6 +539,22 @@ var Domain = (function () {
   }
 
   /* 追加フォームから。URL・ID・ドメイン・段階・締切を一緒に入れられる */
+  /* 段階をよくある順（STAGE_ORDER）でルートに差し込む。順の分からない自分で付けた名前は、最後の段階の手前に置く
+     （行き着く段階は行き着く段階のままにする） */
+  function withStage(route, stage) {
+    var r = route.slice(), o = STAGE_ORDER.indexOf(stage), at = -1;
+    if (o >= 0) {
+      for (var i = 0; i < r.length; i++) {
+        if (STAGE_ORDER.indexOf(r[i]) > o) { at = i; break; }
+      }
+      if (at < 0) at = r.length;
+    } else {
+      at = Math.max(r.length - 1, 0);
+    }
+    r.splice(at, 0, stage);
+    return r;
+  }
+
   function create(id, f) {
     f = f || {};
     var c = blank(id, f.name, f.term);
@@ -546,6 +565,12 @@ var Domain = (function () {
       c.routeLinks = normalizeLinks(c.route, f.routeLinks);
     }
     if (f.stage) c.stage = str(f.stage).trim();
+    /* ルートに無い段階（初期のルートに無い「一次面接」など）で足したら、ルートに差し込む。
+       無いままだと「通過」で次の段階が見つからない */
+    if (c.stage && routeOf(c).indexOf(c.stage) < 0) {
+      c.route = withStage(routeOf(c), c.stage);
+      c.routeLinks = normalizeLinks(c.route, c.routeLinks);
+    }
     var url = str(f.url).trim();
     checkUrl(url);
     c.url = url;
@@ -805,7 +830,7 @@ var Domain = (function () {
     if (ev) {
       /* 参加決定になったインターンは、インターンの予定なら実施日としてつないだままにする */
       var keep = after.status === 'todo' ? !stageChanged && canLinkDue(after, ev.kind) : canLinkDay(after, ev.kind);
-      /* 段階名を直しただけ（setRoute）や1段階戻すときは、用事が済んだわけではないので予定は残す */
+      /* ルートで現在地を移した（setRoute）・1段階戻すときは、用事が済んだわけではないので予定は残す */
       var finished = !keep && now != null && !!op && FINISH_OPS[op.type] === 1;
       var t = finished ? wallNow(now) : 0;
       if (finished && isAhead(ev, t)) {
@@ -980,6 +1005,11 @@ var Domain = (function () {
     return parseWall(item.end) <= wallNow(now);
   }
 
+  /* 落選・見送りの会社は、これからの予定にもう行かない。カレンダーからも一覧の「予定」からも外す */
+  function isClosed(company) {
+    return !!company && (company.status === 'failed' || company.status === 'skipped');
+  }
+
   /**
    * その会社に本来あるべきカレンダー予定の一覧。
    * 締切の予定は対応中のときだけ置く。結果待ち・見送り・落選などになれば、差分で消える。
@@ -990,7 +1020,7 @@ var Domain = (function () {
     var out = [];
     /* 締切が予定とつながっているときは、予定のほうだけ入れる（同じ面接を2つ並べない。場所や長さを持てるのは予定のほう） */
     if (company.status === 'todo' && parseWall(company.dueAt) != null && !linkedEvent(company, events)) out.push(dueItem(company));
-    var closed = company.status === 'failed' || company.status === 'skipped';
+    var closed = isClosed(company);
     (events || []).forEach(function (e) {
       if (!e || e.companyId !== company.id) return;
       eventItems(company, e).forEach(function (item) {
@@ -1296,7 +1326,7 @@ var Domain = (function () {
       /* 1行だけならコース名も含めた名前のままでいい。まとめたときだけコースを件ごとに出す */
       var one = g.rows.length === 1;
       if (one) g.items.forEach(function (x) { x.course = ''; });
-      var name = one ? str(g.rows[0].name) : shortName(g.rows[0].name).replace(/[（(].*$/, '').trim();
+      var name = one ? str(g.rows[0].name) : baseName(g.rows[0].name);
       return Object.assign({ id: g.rows[0].id, name: name, items: g.items }, summarize(ds));
     }).filter(Boolean);
     /* 同じ早さなら件数の多い方（当てになる方）を先に */
@@ -1317,9 +1347,21 @@ var Domain = (function () {
   function sameCompany(a, b) {
     if (!a || !b) return false;
     if (a.id === b.id) return true;
-    var da = str(a.domain).trim(), db = str(b.domain).trim();
-    if (da && db && !/^https?:/i.test(da)) return da === db;
-    return shortName(a.name).replace(/[（(].*$/, '').trim() === shortName(b.name).replace(/[（(].*$/, '').trim();
+    var da = hostOf(a.domain), db = hostOf(b.domain);
+    if (da && db) return da === db;
+    return baseName(a.name) === baseName(b.name);
+  }
+
+  /* 「Example.com」「https://www.example.com/」も同じドメインとして見る */
+  function hostOf(domain) {
+    return str(domain).trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').split(/[\/?#:]/)[0];
+  }
+
+  /* 後ろのカッコ（コース名など）を外した会社名。「（仮）A社」のように頭がカッコなら外さない
+     （外すと空になり、カッコで始まる会社がみんな同じ会社になる） */
+  function baseName(name) {
+    var s = shortName(name);
+    return s.replace(/(\s*[（(][^（()）]*[)）])+\s*$/, '').trim() || s;
   }
 
   /**
@@ -1411,6 +1453,7 @@ var Domain = (function () {
     linkedEvent: linkedEvent,
     linkOnAdd: linkOnAdd,
     syncLinked: syncLinked,
+    isClosed: isClosed,
     linkExisting: linkExisting,
     canLinkDay: canLinkDay,
     dayEvent: dayEvent,

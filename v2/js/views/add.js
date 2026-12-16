@@ -19,7 +19,7 @@ let focusTimer = 0;
 let sugSeq = 0;
 
 /* 段階の選び肢。その区分の初期のルートを先に並べ、あとに「よくある段階」を続ける。
-   初期のルートに無い段階を選ぶと、通過したときに次の段階が見つからないので、ふだんは最初の段階（ES）のままにする */
+   初期のルートに無い段階を選んだら、Domain.create がよくある順でルートに差し込む。ふだんは最初の段階（ES）のまま */
 function stageChoices() {
   const list = Domain.defaultRoute(ui.term);
   stagePalette().forEach((s) => { if (!list.includes(s)) list.push(s); });

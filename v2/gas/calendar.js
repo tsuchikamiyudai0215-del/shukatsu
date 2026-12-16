@@ -52,11 +52,28 @@ function syncCalendar_(company, events, now) {
   var current = company.cal || {};
   var desired = Domain.desiredCalendar(company, events, now);
   var diff = Domain.calendarDiff(desired, current);
-  var cal = calendar_();
   var next = {};
   var failed = 0;
 
   diff.keep.forEach(function (k) { next[k.key] = current[k.key]; });
+
+  /* 直すものが無ければカレンダーを開かない（業種を変えただけのときなど。開くだけで Google に問い合わせる） */
+  if (!diff.update.length && !diff.create.length && !diff.remove.length) return { cal: next, failed: 0 };
+
+  /* 入れ忘れは設定の間違いなので、ここで止める */
+  prop_('CALENDAR_ID', true);
+  var cal;
+  try {
+    cal = calendar_();
+  } catch (e) {
+    if (e && e.setup) throw e;
+    /* Google 側の一時的な失敗で止めると、予定のシートだけ書き換わって会社の行が古いまま残る。
+       会社の保存は続け、対応表は元のまま残して、次に保存したときにもう一度試す */
+    console.warn('カレンダーを開けませんでした：' + e);
+    diff.update.forEach(function (u) { next[u.key] = current[u.key]; });
+    diff.remove.forEach(function (r) { next[r.key] = current[r.key]; });
+    return { cal: next, failed: diff.update.length + diff.create.length + diff.remove.length };
+  }
 
   diff.update.forEach(function (u) {
     try {

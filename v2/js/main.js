@@ -916,7 +916,9 @@ export function start() {
       stopTickTimer();
       clearTimeout(resumeTimer);
       resumeTimer = 0;
-      store.flush(true);
+      /* 「取り消す」の待ち中の操作は端末に控えてあるので送らない（マイページを少し見て戻っても取り消せる）。
+         閉じるとき（pagehide）は全部送る */
+      store.flush(true, { keepDurable: true });
       return;
     }
     syncTickTimer();

@@ -54,7 +54,10 @@ function calendar_() {
   /* 既定のカレンダー（本番）は、切り替えのときまで触らない */
   /* 本番では確かめない（保存のたびに Google に問い合わせることになるため）。開発中だけ、既定のカレンダーでないかを見る */
   if (!allowProduction_() && cal.isMyPrimaryCalendar()) {
-    throw new Error('CALENDAR_ID が既定のカレンダーを指しています。開発中は開発用カレンダーの ID を入れてください。');
+    var err = new Error('CALENDAR_ID が既定のカレンダーを指しています。開発中は開発用カレンダーの ID を入れてください。');
+    /* 設定の間違いなので、保存ごと止める（syncCalendar_ は一時的な失敗だけ見逃して保存を続ける） */
+    err.setup = true;
+    throw err;
   }
   cache_.calId = id;
   return (cache_.cal = cal);

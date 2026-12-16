@@ -436,9 +436,12 @@ async function send(id, item, keepalive) {
 }
 
 /* 待たせている操作を今すぐ送る。画面を離れるときに呼ぶ */
-export function flush(keepalive) {
+export function flush(keepalive, opts = {}) {
   for (const [id, q] of s.queues) {
     if (!q.length || s.inflight.has(id)) continue;
+    /* 端末に控えた操作（「取り消す」の待ち中など）は、閉じられても次に開いたときに送れる。
+       keepDurable なら待たせたままにして、別のアプリを少し見て戻ってきても取り消せるようにする */
+    if (opts.keepDurable && q[0].durable) continue;
     q[0].sendAt = 0;
     pump(id, keepalive);
   }

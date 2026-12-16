@@ -706,6 +706,26 @@ test('見出しが開催中の予定を出している間も、ほかの会社�
   }
 });
 
+test('見送り・落選にした会社のこれからの予定は、一覧の「予定」にも見出しにも出さない', async () => {
+  let open, closed;
+  const R = await boot({ seed: false, after: (T) => {
+    open = T.api('addCompany', { name: '続ける社', logo: 'none' }).company;
+    closed = T.api('addCompany', { name: 'やめた社', logo: 'none' }).company;
+    T.api('addEvent', { companyId: open.id, kind: '説明会', startAt: atMs(86400000 * 3), endAt: atMs(86400000 * 3 + 3600000) });
+    /* やめた社の説明会のほうが近い。出ていれば見出しを取ってしまう */
+    T.api('addEvent', { companyId: closed.id, kind: '説明会', startAt: atMs(86400000), endAt: atMs(86400000 + 3600000) });
+    const c = T.api('getData').companies.find((x) => x.id === closed.id);
+    T.api('mutate', { id: closed.id, op: 'skip', args: {}, updatedAt: c.updatedAt });
+  } });
+  try {
+    assert.ok(R.$(`.lane[data-lane="event"] .row[data-id="${open.id}"]`));
+    assert.equal(R.$(`.lane[data-lane="event"] .row[data-id="${closed.id}"]`), null);
+    assert.equal(R.$('.hero').dataset.id, open.id);
+  } finally {
+    R.stop();
+  }
+});
+
 test('区分の切り替えは「インターン」「本選考」。端末に前の名前「夏インターン」が残っていても、その行ごと開ける', async () => {
   let old;
   const R = await boot({
@@ -1005,6 +1025,28 @@ test('「取り消す」の待ち時間中に閉じても、次に開いたと�
   assert.equal(R4.mutates().length, 0);
   assert.equal(R4.w.localStorage.getItem('sk2_outbox'), null);
   R4.stop();
+});
+
+test('「取り消す」の待ち中に別のアプリを見て戻っても、送らずに取り消せる', async () => {
+  const R = await boot({ undo: 600 });
+  try {
+    R.click(`.row[data-id="${R.ids.b}"]`);
+    R.click('#sheet [data-act="done"]');
+    const setHidden = (v) => {
+      Object.defineProperty(R.w.document, 'hidden', { value: v, configurable: true });
+      R.w.document.dispatchEvent(new R.w.Event('visibilitychange'));
+    };
+    setHidden(true);
+    await sleep(100);
+    assert.equal(R.mutates().length, 0);
+    setHidden(false);
+    R.click('#toast button');
+    assert.doesNotMatch(R.toast(), /取り消せませんでした/);
+    await sleep(800);
+    assert.equal(R.mutates().length, 0);
+  } finally {
+    R.stop();
+  }
 });
 
 test('「取り消す」は、もう送ったあとなら取り消せないと伝える（画面を離れて送り切ったときなど）', async () => {
@@ -1974,6 +2016,8 @@ test('面接の予定を足すとき、締切が別の日時なら聞いてか�
   let ids = {};
   const R = await boot({ after: (T) => {
     ids.m = T.api('addCompany', { name: '面接中', stage: '面接', dueAt: '2030-05-01T10:00', route: Domain.LEGACY_ROUTE }).company.id;
+    /* つなぐ仕組みより前に入れた締切（つないだ予定が無い）として試すので、追加でできた予定の行を外す */
+    T.sheet('events').d.splice(1);
   } });
   const asked = [];
   R.w.confirm = (m) => { asked.push(m); return true; };

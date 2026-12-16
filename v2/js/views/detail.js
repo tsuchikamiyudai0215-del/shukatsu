@@ -784,7 +784,9 @@ export const detailActions = {
     const goal = Domain.goalOf(c.term) === 'joined' ? '参加決定' : '内定';
     const toGoal = Domain.isGoalStage(c.term, rt, s) && (c.status === 'todo' || c.status === 'waiting');
     const back = !Domain.isGoalStage(c.term, rt, s) && (c.status === 'offer' || c.status === 'joined');
-    saveRoute(rt, s, s + ' を現在地にしました。' + (toGoal ? goal + 'にしました。' : back ? '対応中に戻しました。' : ''));
+    /* 締切は前の段階のものなので外れる。黙って消えると驚くので知らせる */
+    const dueOff = !toGoal && c.dueAt ? '締切は外しました。' : '';
+    saveRoute(rt, s, s + ' を現在地にしました。' + (toGoal ? goal + 'にしました。' : back ? '対応中に戻しました。' : '') + dueOff);
   },
   'route-rm': (el) => removeStageAt(+el.dataset.v),
   'route-link': (el) => {

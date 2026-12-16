@@ -264,7 +264,11 @@ function addCompany_(f) {
   c.folderUrl = fo.url || folderFor_(fo.name);
   c.pw = str_(f.pw);
   c.updatedAt = nowIso_();
-  return saveWithCalendar_(c, new Date());
+  var now = new Date();
+  /* 面接などの段階で締切を入れて足したら、詳細で締切を入れたときと同じく予定を作ってつなぐ */
+  var none = Object.assign({}, c, { dueAt: '', dueHasTime: false });
+  applyLinked_(Domain.syncLinked(none, c, [], function () { return newId_('e'); }, null, now));
+  return saveWithCalendar_(c, now);
 }
 
 /* インターンの行から本選考の行を作る。パスワードとフォルダも引き継ぐ */
@@ -290,13 +294,13 @@ function splitCompany_(args) {
 /* 行と予定とカレンダーをまとめて消す。Drive のフォルダは書類が入っているので残す */
 function deleteCompany_(args) {
   var c = mustFind_(args.id);
-  var failed = removeAllCalendar_(c);
+  /* カレンダーの予定を消し切れなければ、行は残す。行を消すと予定の ID も無くなり、アプリから消せなくなる。
+     消せた分はもう無いので、次に消すときは残りだけを消す */
+  if (removeAllCalendar_(c)) throw new Error('カレンダーの予定を消せませんでした。少しあとでもう一度消してください。');
   var evIds = eventsOf_(c.id).map(function (e) { return e.id; });
   events_().removeMany(evIds);
   companies_().removeMany([c.id]);
-  var out = { ok: true, id: c.id };
-  if (failed) out.warning = 'カレンダーの予定を一部消せませんでした。';
-  return out;
+  return { ok: true, id: c.id };
 }
 
 /* 予定を足す。今の段階の締切とつなげるなら、締切にも同じ日時を入れる（Domain.linkOnAdd）。

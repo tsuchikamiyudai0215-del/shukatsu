@@ -229,7 +229,8 @@ export function renderList(onEmptyReset) {
   const firstActiveEv = new Map();
   evs.forEach((ev) => {
     const c = byId.get(ev.companyId);
-    if (c && evActive(ev, now)) {
+    /* カレンダーと同じく、落選・見送りの会社のこれからの予定は出さない */
+    if (c && !Domain.isClosed(c) && evActive(ev, now)) {
       if (!firstActiveEv.has(ev.companyId)) firstActiveEv.set(ev.companyId, ev);
       agenda.push({ kind: 'event', at: ev.startAt, ev, c });
       groups.event.push({ ev, c });
