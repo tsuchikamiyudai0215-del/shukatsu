@@ -129,13 +129,18 @@ export function newLoginPassword() {
   return s.match(/.{4}/g).join('-');
 }
 
+/* サーバーへ送る ID の代わりの値 */
+export async function loginName(loginId) {
+  return b64u(await subtle().digest('SHA-256', te.encode(LOGIN_SALT + 'name/' + parseLoginId(loginId))));
+}
+
 /* ID とパスワードから、サーバーへ送る名前と印、取り出せない「包む鍵」を作る */
 export async function deriveLogin(loginId, password) {
   const id = parseLoginId(loginId);
   const pw = normPw(password);
   if (!pw) throw new Error('パスワードを入れてください。');
   const s = subtle();
-  const name = b64u(await s.digest('SHA-256', te.encode(LOGIN_SALT + 'name/' + id)));
+  const name = await loginName(id);
   const pwKey = await s.importKey('raw', te.encode(pw), 'PBKDF2', false, ['deriveBits']);
   const master = await s.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: te.encode(LOGIN_SALT + 'pw/' + id), iterations: LOGIN_ITER }, pwKey, 256);
   const base = await s.importKey('raw', master, 'HKDF', false, ['deriveBits', 'deriveKey']);

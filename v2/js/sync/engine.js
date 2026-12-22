@@ -10,7 +10,7 @@
  */
 import * as db from '../local/db.js';
 import * as storage from '../storage.js';
-import { deriveKeys, seal, open, parseSyncKey, checkLoginPassword, deriveLogin, parseLoginId, wrapSyncKey, unwrapSyncKey } from '../e2ee.js';
+import { deriveKeys, seal, open, newSyncKey, parseSyncKey, checkLoginPassword, deriveLogin, loginName, parseLoginId, wrapSyncKey, unwrapSyncKey } from '../e2ee.js';
 import { note } from '../api.js';
 import { isLocal } from '../prefs.js';
 
@@ -26,7 +26,7 @@ const TIMEOUT_MS = 30000;
 const LIMIT_TEXT = '500件';
 
 /* epoch：つなぎ先の世代。同期キーや同期先を変える・やめるたびに増やし、前の先から遅れて届いた返事を見分ける */
-const S = { keys: null, keyOf: '', timer: 0, running: null, owner: null, epoch: 0, ctl: null, again: false, listeners: [], fetch: null, lastError: '' };
+const S = { keys: null, keyOf: '', timer: 0, running: null, owner: null, epoch: 0, ctl: null, again: false, listeners: [], statusFns: [], fetch: null, lastError: '', offline: false, loginRev: 0 };
 
 /* つなぎ先が変わった。前の先との通信は、返事を待たずに打ち切る（つながりにくいと最長 TIMEOUT_MS 待たされるため） */
 function nextEpoch() {
@@ -46,6 +46,8 @@ export function resetSync() {
   nextEpoch();
   S.again = false;
   S.listeners = [];
+  S.statusFns = [];
+  S.offline = false;
   S.keys = null;
   S.keyOf = '';
   S.lastError = '';
@@ -53,6 +55,9 @@ export function resetSync() {
 
 /* ほかの端末の変更を取り込んだら呼ぶ（画面を描き直すため） */
 export function onRemoteChange(fn) { S.listeners.push(fn); }
+
+/* 同期が終わるたびに呼ぶ（うまくいったかを、一覧のアイコンに出すため） */
+export function onStatus(fn) { S.statusFns.push(fn); }
 
 // ============================================================
 // 設定
@@ -68,6 +73,14 @@ export const SYNC_ENDPOINTS = ['https://shukatsu-sync.yuinaty.workers.dev'];
 /* 決まった同期先。1つだけ決めてあれば、URL を入れなくても始められ、連携リンクにも載せない（QR が小さくなる）。
    手元で開いているときは決めない。手元の試しで本番の同期先へ送らず、wrangler dev の URL を入れられるように */
 export function defaultEndpoint() { return SYNC_ENDPOINTS.length === 1 && !isDevPage() ? SYNC_ENDPOINTS[0] : ''; }
+
+/*
+ * 新しい人の登録を受け付けるか。サーバーを誰でも使える設定（OPEN_REGISTRATION = "1"）にしたときだけ true にする。
+ * 閉じている間に登録の画面を出すと、入れたあとで断られる。サーバーに聞けば分かるが、
+ * それだと初めて開いただけで通信してしまうので、ここに書いておく
+ */
+export const SIGNUP = { open: false };
+export function signupOpen() { return SIGNUP.open || isDevPage(); }
 
 const isDevPage = () => typeof window !== 'undefined' && window.location && /^(localhost|127\.0\.0\.1)$/.test(window.location.hostname);
 
@@ -99,7 +112,7 @@ export function setSync(ep, key) {
   /* 鍵か同期先が変わったら、前の続きの目印は使えない。全部を取り直す */
   if (prev.ep !== e || prev.key !== key) {
     storage.setJson('sync_meta', { cursor: 0, offset: 0 });
-    storage.remove('sync_login');
+    ['sync_login', 'login_set'].forEach(storage.remove);
   }
   S.keys = null;
   nextEpoch();
@@ -111,7 +124,7 @@ export function restartCursor() { nextEpoch(); setMeta({ cursor: 0 }); }
 
 /* 同期をやめる（この端末のデータは残す） */
 export function clearSync() {
-  ['sync_ep', 'sync_key', 'sync_meta', 'sync_login'].forEach(storage.remove);
+  ['sync_ep', 'sync_key', 'sync_meta', 'sync_login', 'login_set'].forEach(storage.remove);
   S.keys = null;
   S.keyOf = '';
   nextEpoch();
@@ -123,7 +136,8 @@ function setMeta(patch) { storage.setJson('sync_meta', Object.assign(meta(), pat
 
 export function status() {
   const m = meta();
-  return { enabled: enabled(), pending: db.outbox().length, last: m.last || 0, error: S.lastError };
+  /* 圏外でつながらないだけのときは alert にしない（よくあることで、つながれば自分で直る） */
+  return { enabled: enabled(), pending: db.outbox().length, last: m.last || 0, error: S.lastError, alert: !!S.lastError && !S.offline };
 }
 
 /* 同期キーから作った鍵。同期キーが変わったときだけ作り直す */
@@ -352,7 +366,9 @@ export function syncNow(reason) {
         }
       } while (S.again);
       S.lastError = warn;
+      S.offline = false;
     } catch (e) {
+      S.offline = !!e.offline;
       S.lastError = e.message || '同期できませんでした。';
       /* ほかの端末で「クラウド上のデータを完全に消す」を押した。この端末も同期を止める（データは残す） */
       if (e.code === 'revoked') {
@@ -365,6 +381,7 @@ export function syncNow(reason) {
     } finally {
       if (S.owner === me) S.running = null;
     }
+    S.statusFns.forEach((fn) => { try { fn(); } catch (x) { /* 何もしない */ } });
     if (changed) S.listeners.forEach((fn) => { try { fn(); } catch (x) { /* 何もしない */ } });
     return changed;
   })();
@@ -415,8 +432,48 @@ export async function login(ep, id, password) {
   return { ep, key: await unwrapSyncKey(me, box), id: me.id };
 }
 
+/* ログインを決めてあるか。'1'：決めてある ／ '0'：まだ ／ ''：まだ聞いていない */
+export function loginSet() { return storage.get('login_set', ''); }
+
 /* つないだあとに、ログインした ID を控える */
-export function keepLoginId(id) { storage.set('sync_login', id); }
+export function keepLoginId(id) {
+  S.loginRev++;
+  storage.set('sync_login', id);
+  storage.set('login_set', '1');
+}
+
+/* ログインを決めてあるかをサーバーに聞く。ほかの端末で ID が変わっていたら、控えた ID は捨てる。変わったら true */
+export async function checkLogin() {
+  if (!enabled()) return false;
+  const { key } = syncConfig();
+  const { token } = await keys();
+  const id = loginId(), set = loginSet(), rev = S.loginRev;
+  const mine = id ? await loginName(id) : null;
+  const r = await post('/v1/login', token, null, 'GET');
+  /* 待っている間につなぎ先が変わった・この端末で決め直したなら、古い返事なので使わない */
+  if (syncConfig().key !== key || S.loginRev !== rev) return false;
+  if (id && r.name !== mine) storage.remove('sync_login');
+  storage.set('login_set', r.name ? '1' : '0');
+  return loginId() !== id || loginSet() !== set;
+}
+
+/* 新しく登録する。同期キーを作って1回同期し（サーバーにこの人を覚えさせる）、受け取るための ID とパスワードを決める */
+export async function signUp(ep, id, password) {
+  checkLoginPassword(parseLoginId(id), password);
+  /* 「この ID は使われています」のあとの出し直しでは、もう始まっている同期をそのまま使う */
+  if (!enabled()) {
+    db.markAllDirty();
+    setSync(ep, newSyncKey());
+  }
+  if (!meta().last) await syncNow('登録');
+  if (!meta().last) {
+    const why = S.lastError || '登録できませんでした。';
+    clearSync();
+    S.lastError = '';
+    throw new Error(why);
+  }
+  await setLogin(id, password);
+}
 
 /* 今の同期キーを受け取るための ID とパスワードを決める（前に決めた分は使えなくなる） */
 export async function setLogin(id, password) {
@@ -433,7 +490,9 @@ export async function setLogin(id, password) {
 export async function removeLogin() {
   const { token } = await keys();
   await post('/v1/login', token, null, 'DELETE');
+  S.loginRev++;
   storage.remove('sync_login');
+  storage.set('login_set', '0');
 }
 
 // ============================================================

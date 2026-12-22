@@ -127,8 +127,8 @@ export function renderPassport() {
   const logHtml = html`<details class="netlog acc"${was && was.open ? html` open` : ''}><summary>通信の記録（直近${log.length}件）</summary>${log.length ? html`<div class="netrows">${log.map((x) => html`<div class="${isNg(x) ? 'ng' : ''}"><span>${x.t}</span><span>${x.what}${x.bg ? '（裏）' : ''}</span><span>${x.result}</span><span>${x.ms == null ? '' : (x.ms / 1000).toFixed(1) + '秒'}</span></div>`)}</div>` : html`<div class="netrows">まだありません。</div>`}</details>`;
 
   /* 接続先を変えるのは、本番へ切り替える日くらいなので、目立たない下の方に置く。
-     データの置き場所・同期・書き出しなどは「データと同期」にまとめる。GAS の互換モードでは、接続先の隣に別の列で置く */
-  const dataBtn = html`<button type="button" data-act="data-open">データと同期</button>`;
+     データの置き場所・同期・書き出しなどは「アカウント」にまとめる。GAS の互換モードでは、接続先の隣に別の列で置く */
+  const dataBtn = html`<button type="button" data-act="data-open">アカウント</button>`;
   const acts = isLocal()
     ? html`<div class="pacts"><div class="btngroup" role="group" aria-label="記録の操作"><button type="button" data-act="swap-terms">${TERMS[1]}を先に並べる</button><span class="gsep" aria-hidden="true"></span>${dataBtn}</div></div>`
     : html`<div class="pacts"><div class="btngroup" role="group" aria-label="記録の操作"><button type="button" data-act="swap-terms">${TERMS[1]}を先に並べる</button><span class="gsep" aria-hidden="true"></span><button type="button" data-act="setup-open">接続先を変える</button></div></div><div class="pacts"><div class="btngroup" role="group" aria-label="データの操作">${dataBtn}</div></div>`;

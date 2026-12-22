@@ -33,7 +33,7 @@ export function lockExternalImages() {
   document.head.appendChild(m);
 }
 
-export const EXT_OFF_MSG = '外部サービスを使う設定が OFF です。記録タブの下の「データと同期」から ON にできます。';
+export const EXT_OFF_MSG = '外部サービスを使う設定が OFF です。記録タブの下の「アカウント」から ON にできます。';
 
 const L = {};
 

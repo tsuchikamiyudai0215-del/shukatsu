@@ -10,7 +10,7 @@ import { ui, resetUi, saveUi, TERMS, swapTerms, isWide, unbindMedia, setSetOpen 
 import * as store from './store.js';
 import { hasConfig, clearConfig, note, netlogRaw, abortStale } from './api.js';
 import { resetLogos, hydrate, logoLoaded, logoFailed, onLogoChange, importLegacyManual, collectLogos, markReadyLogos, lockExternalImages } from './logo.js';
-import { initPrefs, isLocal, externalOn, setMode } from './prefs.js';
+import { initPrefs, isLocal, externalOn, setMode, welcomed, setWelcomed } from './prefs.js';
 import * as sync from './sync/engine.js';
 import * as localDb from './local/db.js';
 import { toast, staleShow, staleHide, busy, clearNoticeTimers } from './ui/notice.js';
@@ -77,7 +77,7 @@ function loadSetup() {
   return setupLoading;
 }
 
-/* 「データと同期」の画面。めったに開かないので、押したときに読み込む */
+/* 「アカウント」と最初の画面。めったに開かないので、要るときに読み込む */
 function loadData() {
   if (dataMod) return Promise.resolve(dataMod);
   if (!dataLoading) {
@@ -91,8 +91,23 @@ function loadData() {
   return dataLoading;
 }
 
-/* 置き場所を変えた・読み込んだ・同期でつないだあとに、データを読み直して一覧から描き直す */
-async function restartData() {
+/* はじめての端末（まだ何も選んでおらず、データも同期も無い）か */
+function needWelcome() { return !welcomed() && isLocal() && !sync.enabled() && !localDb.hasData(); }
+
+/* 最初の画面を出す。もう出ていれば、入力の途中を消さないよう描き直さない */
+async function showWelcome() {
+  stopTickTimer();
+  resetShellRefs();
+  if (document.querySelector('.welcome')) return;
+  const m = await loadData();
+  if (needWelcome()) m.renderWelcome();
+}
+
+/* 置き場所を変えた・読み込んだ・同期でつないだあとに、データを読み直して一覧から描き直す。
+   fresh はデータを消してログアウトしたとき。最初の画面に戻す */
+async function restartData(opts) {
+  const fresh = !!(opts && opts.fresh);
+  setWelcomed(!fresh);
   store.clearData();
   resetLogos();
   ui.openId = null;
@@ -101,6 +116,7 @@ async function restartData() {
   resetShellRefs();
   setHtml(document.getElementById('app'), html``);
   if (!hasConfig()) { stopTickTimer(); (await loadSetup()).renderSetup(); return; }
+  if (fresh) { await showWelcome(); return; }
   try {
     await store.refresh();
     lastFetch = Date.now();
@@ -113,7 +129,7 @@ async function restartData() {
   sync.syncNow('切り替え');
 }
 
-/* 「データと同期」を閉じる */
+/* 「アカウント」を閉じる */
 function closeData() {
   resetShellRefs();
   setHtml(document.getElementById('app'), html``);
@@ -249,12 +265,21 @@ function hideSplash() {
   if (el) { el.classList.add('gone'); clearTimeout(splashTimer); splashTimer = setTimeout(() => { splashTimer = 0; el.remove(); }, 340); }
 }
 
+/* 同期が止まっているときは、一覧の上の人のアイコンに印を付ける。開かないと気付けないため */
+function syncAcct() {
+  const el = document.getElementById('acct');
+  if (!el) return;
+  const bad = sync.status().alert;
+  el.classList.toggle('warn', bad);
+  el.setAttribute('aria-label', bad ? 'アカウント（同期が止まっています）' : 'アカウント');
+}
+
 function ensureShell() {
   if (activeEl && activeEl.isConnected) return;
   if (document.getElementById('view')) return;
   const cur = activePaneKey();
   const keys = ['list:インターン', 'list:本選考', 'pass'];
-  setHtml(document.getElementById('app'), html`<div id="segHost"><div class="seg" id="seg"><span class="pill"></span>${TERMS.map((t, i) => html`<button id="sg${i}" data-act="term" data-v="${i}"><span>${t}</span><span class="sgn"></span></button>`)}</div></div>${keys.map((k) => html`<div class="view${k === cur ? '' : ' view-stash'}" data-pane="${k}"${k === cur ? html` id="view"` : html` aria-hidden="true"`}></div>`)}`);
+  setHtml(document.getElementById('app'), html`<div id="segHost"><div class="seg" id="seg"><span class="pill"></span>${TERMS.map((t, i) => html`<button id="sg${i}" data-act="term" data-v="${i}"><span>${t}</span><span class="sgn"></span></button>`)}</div><button id="acct" class="acct" data-act="data-open" aria-label="アカウント"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="8.5" r="3.6"/><path d="M5 19.5c.8-3.6 3.5-5.3 7-5.3s6.2 1.7 7 5.3"/></svg></button></div>${keys.map((k) => html`<div class="view${k === cur ? '' : ' view-stash'}" data-pane="${k}"${k === cur ? html` id="view"` : html` aria-hidden="true"`}></div>`)}`);
   paneMap = Object.create(null);
   activeEl = null;
   document.querySelectorAll('.view[data-pane]').forEach((el) => {
@@ -264,6 +289,7 @@ function ensureShell() {
   });
   const dock = document.getElementById('tabbar');
   if (dock) dock.style.display = '';
+  syncAcct();
   const seg = document.getElementById('seg');
   const sg0 = document.getElementById('sg0'), sg1 = document.getElementById('sg1');
   shellRefs = {
@@ -370,6 +396,7 @@ function resetShellRefs() {
 
 function renderAll(pageChanged) {
   if (!hasConfig()) { stopTickTimer(); resetShellRefs(); loadSetup().then((m) => m.renderSetup()); return; }
+  if (needWelcome()) { showWelcome().catch(showLoadError); return; }
   const curView = (activeEl && activeEl.isConnected) ? activeEl : document.getElementById('view');
   /* スマホで詳細などを開いている間は、後ろの見えない一覧・裏枠・全社集計をその場で動かさない。
      保存のたびに全社分を計算して裏枠の DOM を壊すと手前の操作が引っかかるため、閉じたときに1回だけ追いつく */
@@ -544,6 +571,15 @@ function showLoadError(e) {
 }
 
 async function boot() {
+  /* 前から使っている端末には、会社を全部消したあとでも最初の画面を出さない */
+  if (isLocal() && (sync.enabled() || localDb.hasData())) setWelcomed(true);
+  if (needWelcome()) {
+    note('起動', 'はじめて');
+    await showWelcome();
+    hideSplash();
+    await warmViewsAfterPaint();
+    return;
+  }
   if (!hasConfig()) {
     note('起動', '接続設定なし');
     const m = await loadSetup();
@@ -665,7 +701,7 @@ const actions = {
   },
   setup: () => connect(),
   'data-open': () => {
-    const open = (m) => { ui.openId = null; dropStashes(); dropSheet(); resetShellRefs(); m.renderData(); };
+    const open = (m) => { ui.openId = null; dropStashes(); dropSheet(); resetShellRefs(); m.openAccount(); };
     return dataMod ? open(dataMod) : loadData().then(open);
   },
   /* 接続設定の画面から、GAS を使わずに端末内保存で始める */
@@ -984,6 +1020,7 @@ export function start() {
   store.onChange(() => { if (hasConfig() && document.getElementById('view')) renderAll(); });
   store.onError(onStoreError);
   /* ほかの端末の変更を取り込んだら、手元の一覧を読み直して描き直す */
+  sync.onStatus(syncAcct);
   sync.onRemoteChange(() => { store.refresh().catch(() => {}); });
   /* 書き換えたら少し待ってから送る。オフラインでも書き換えは端末に残り、次の機会に送る */
   cleanups.push(localDb.onWrite(() => sync.schedule()));

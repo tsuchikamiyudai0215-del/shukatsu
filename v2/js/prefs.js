@@ -23,6 +23,11 @@ export function isLocal() { return mode() === 'local'; }
 
 export function setMode(m) { storage.set('mode', m === 'gas' ? 'gas' : 'local'); }
 
+/* 最初の画面（ログイン・登録・この端末だけで使う）で、どれかを選んだか */
+export function welcomed() { return storage.get('welcomed', '') === '1'; }
+
+export function setWelcomed(on) { if (on) storage.set('welcomed', '1'); else storage.remove('welcomed'); }
+
 export function externalOn() { return storage.get('ext', '0') === '1'; }
 
 export function setExternal(on) { storage.set('ext', on ? '1' : '0'); }

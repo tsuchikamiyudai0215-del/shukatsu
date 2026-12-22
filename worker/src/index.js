@@ -7,6 +7,7 @@
  *
  *   POST   /v1/sync   送る（push）と差分を取る（since 以降）を1往復で
  *   DELETE /v1/data   自分のデータを全部、物理的に消す
+ *   GET    /v1/login  ログインを決めてあるか
  *   PUT    /v1/login  ログインの ID とパスワードを決める（変える）
  *   DELETE /v1/login  ログインをやめる
  *   POST   /v1/login  ログインする。包んだ同期キーを返す（これだけはトークンが要らない）
@@ -350,6 +351,12 @@ async function setLogin(env, userId, b, nowMs) {
   throw new HttpError(409, 'taken', 'この ID は使われています。別の ID にしてください。');
 }
 
+/* 決めてあるか。リンクでつないだ端末や、ほかの端末で決め直したあとに、画面の出し分けに使う。返す name は ID のハッシュ */
+async function loginOf(env, userId) {
+  const row = await env.DB.prepare('SELECT name FROM logins WHERE user_id = ?1').bind(userId).first();
+  return { ok: true, name: row ? row.name : null };
+}
+
 async function removeLogin(env, userId) {
   await env.DB.prepare('DELETE FROM logins WHERE user_id = ?1').bind(userId).run();
   return { ok: true };
@@ -401,7 +408,7 @@ export async function handle(request, env, nowMs) {
     if (url.pathname === '/v1/health' && request.method === 'GET') return json({ ok: true, service: 'shukatsu-sync' }, 200, cors);
     const isSync = url.pathname === '/v1/sync' && request.method === 'POST';
     const isDelete = url.pathname === '/v1/data' && request.method === 'DELETE';
-    const isLogin = url.pathname === '/v1/login' && ['POST', 'PUT', 'DELETE'].includes(request.method);
+    const isLogin = url.pathname === '/v1/login' && ['GET', 'POST', 'PUT', 'DELETE'].includes(request.method);
     if (!isSync && !isDelete && !isLogin) throw new HttpError(404, 'not_found', '見つかりません。');
 
     /* IP はそのまま残さず、ハッシュにして数えるだけに使う */
@@ -422,6 +429,7 @@ export async function handle(request, env, nowMs) {
     if (await env.DB.prepare('SELECT 1 AS x FROM revoked WHERE user_id = ?1').bind(userId).first()) {
       throw new HttpError(410, 'revoked', 'この同期キーのデータは消されています。');
     }
+    if (isLogin && request.method === 'GET') return json(await loginOf(env, userId), 200, cors);
     if (isLogin) return json(await setLogin(env, userId, await readJson(MAX_LOGIN_BODY), now), 200, cors);
     const body = await readJson(num(env, 'MAX_BODY'));
     const known = await env.DB.prepare('SELECT 1 AS x FROM users WHERE user_id = ?1').bind(userId).first();

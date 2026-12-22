@@ -530,7 +530,8 @@ test('ログイン：形の違うもの・トークンの無い設定・よそ�
   }
   assert.equal((await call(E, null, 'x'.repeat(3000), L)).status, 413);
   assert.equal((await call(E, null, { name: token(), auth: token() }, { ...L, origin: 'https://evil.example' })).status, 403);
-  assert.equal((await call(E, null, null, { ...L, method: 'GET' })).status, 404);
+  assert.equal((await call(E, null, null, { ...L, method: 'GET' })).status, 401);
+  assert.equal((await call(E, t, '{}', { ...L, method: 'PATCH' })).status, 404);
   assert.match(corsMethods(await handle(new Request('https://x.workers.dev/v1/login', { method: 'OPTIONS', headers: { Origin: ORIGIN } }), invocation(E), T0)), /PUT/);
 });
 const corsMethods = (res) => res.headers.get('Access-Control-Allow-Methods');
@@ -556,9 +557,13 @@ test('ログイン：決め直すと前のものは使えない。ほかの人�
   await call(E, a, loginBody(name2, auth2), { ...L, method: 'PUT' });
   assert.equal((await call(E, null, { name: nameA, auth: auth2 }, L)).status, 401);
   assert.equal(E.DB.raw.prepare('SELECT COUNT(*) AS n FROM logins').get().n, 2, '1人に1つ');
+  /* 決めてあるかは、自分の分だけ分かる */
+  assert.deepEqual((await call(E, a, null, { ...L, method: 'GET' })).j, { ok: true, name: name2 });
+  assert.deepEqual((await call(E, b, null, { ...L, method: 'GET' })).j, { ok: true, name: nameB });
   /* やめる */
   assert.equal((await call(E, a, null, { ...L, method: 'DELETE' })).status, 200);
   assert.equal((await call(E, null, { name: name2, auth: auth2 }, L)).status, 401);
+  assert.deepEqual((await call(E, a, null, { ...L, method: 'GET' })).j, { ok: true, name: null });
   assert.equal((await call(E, null, { name: nameB, auth: authB }, L)).status, 200, 'ほかの人の分は消えない');
 });
 

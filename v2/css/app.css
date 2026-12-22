@@ -501,7 +501,17 @@ input[type="date"],input[type="time"]{
 .tabbar .ico{padding:8.5px 14px;color:var(--text);line-height:0;white-space:nowrap;flex-shrink:0}
 .tabbar .ico svg{width:22px;height:22px;display:block}
 
-.seg{display:grid;grid-template-columns:1fr 1fr;gap:2px;margin:0 auto 16px;max-width:320px;
+/* 区分のつまみと、アカウントの人のアイコンを横に並べる */
+#segHost{display:flex;align-items:center;justify-content:center;gap:10px;margin-bottom:16px}
+.acct{flex:none;width:42px;height:42px;padding:0;border-radius:50%;position:relative;cursor:pointer;
+  display:inline-flex;align-items:center;justify-content:center;color:var(--text);
+  background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.18);box-shadow:var(--btn-rim);
+  transition:transform .42s var(--spring)}
+.acct:active{transform:scale(.9);transition:transform .1s var(--press)}
+.acct svg{width:22px;height:22px;display:block}
+.acct.warn::after{content:'';position:absolute;right:0;top:0;width:11px;height:11px;border-radius:50%;
+  background:var(--hot);border:2px solid #000}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:2px;flex:1 1 auto;min-width:0;max-width:320px;
   border-radius:var(--r-chip);padding:4px}
 .seg::before{background:linear-gradient(180deg, rgba(255,255,255,0.15) 0%, rgba(255,255,255,0.04) 100%), rgba(20,20,20,0.55)}
 .seg button{background:none;border:none;color:var(--muted);position:relative;z-index:1;
@@ -1021,6 +1031,8 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
   #side:not(:has(> .card)){background:var(--panel) padding-box,var(--rim) border-box;border:1px solid transparent;
     border-radius:var(--r-card);box-shadow:var(--glass-drop-lg);padding:22px 20px 24px;overflow:hidden}
   #side .grab{display:none}
+  /* 最初の画面では選ぶ会社がまだ無いので、右の空の板は出さない */
+  body:has(.welcome) #side{display:none}
   .tabbar{left:36px;right:auto;transform:none;bottom:26px}
   #sideEmpty{display:flex;flex-direction:column;align-items:center;justify-content:center;
     height:100%;gap:14px;color:var(--dim);font-size:12px;text-align:center;line-height:1.9}
@@ -1498,7 +1510,13 @@ details.acc.acc-moving:not(.acc-closing) > :not(summary){animation:optIn .36s va
 .dform .big{margin-top:14px}
 .dform .dcheck{margin-top:2px}
 .dgen{display:block;margin-top:10px;padding:8px 0;background:none;border:none;color:var(--blue);font-size:15px;cursor:pointer}
-/* たたんだ「ほかの方法」。中の行も、まとまりの直下にあるときと同じ見た目にする */
+/* 最初の画面 */
+.welcome .dform,.welcome .ig-body{margin-top:18px}
+.welcome .dform .f{font-size:16px}
+.wor{margin:18px 0 0;text-align:center;font-size:12px;color:var(--muted)}
+.welcome .wor + .dclose,.welcome .dclose + .dclose{margin-top:12px}
+.wabout{margin-top:20px}
+/* たたんだ「くわしい設定」。中の行も、まとまりの直下にあるときと同じ見た目にする */
 .dmore{margin:0 18px;border-top:1px solid var(--ios-sep)}
 .dmore > summary{cursor:pointer;color:var(--blue);font-size:15px;padding:14px 0}
 .dmore .ig-body{padding:14px 0;border-top:1px solid var(--ios-sep)}
