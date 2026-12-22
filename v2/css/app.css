@@ -1492,7 +1492,7 @@ details.acc.acc-moving:not(.acc-closing) > :not(summary){animation:optIn .36s va
 .dnote + .dnote{margin-top:6px}
 .dnote.derr{color:#FFC9C4}
 .dcheck{display:flex;align-items:center;gap:10px;font-size:14px;color:var(--text);margin-top:10px}
-.dcheck input{width:18px;height:18px;accent-color:var(--blue)}
+.dcheck input{flex:none;width:18px;height:18px;margin:0;accent-color:var(--blue)}
 .dabout summary{cursor:pointer;color:var(--blue);font-size:15px}
 /* QR は白地に黒でないと読めない端末があるので、暗い見た目でも白い台に載せる */
 .dqr{margin:10px auto 4px;width:min(260px,70vw);padding:0;border-radius:14px;overflow:hidden;background:#fff}

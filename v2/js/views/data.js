@@ -73,8 +73,8 @@ function placeSection() {
   const now = local ? 'この端末の中（端末内保存）' : 'Google スプレッドシート（GAS の互換モード）';
   const rows = local
     ? html`${rowBtn('d-to-gas', hasGasConfig() ? 'GAS の互換モードに戻す' : 'GAS の互換モードにする', 'blue')}`
-    : html`<label class="dcheck"><input type="checkbox" id="dPwImport"> パスワードも取り込む（1社ずつ取りに行くので時間がかかります）</label>${rowBtn('d-to-local', 'GAS のデータを取り込んで端末内に切り替える', 'blue')}`;
-  return section('building', '#0A84FF', 'データの置き場所', html`<div class="ig-body">${note('今の置き場所：' + now)}${local && note('ログインも接続設定も要りません。オフラインでも追加・編集・削除ができます。カレンダーへの自動登録と Drive のフォルダ作りは、GAS の互換モードだけの機能です。')}</div>${rows}`);
+    : html`${rowBtn('d-to-local', 'GAS のデータを取り込んで端末内に切り替える', 'blue')}`;
+  return section('building', '#0A84FF', 'データの置き場所', html`<div class="ig-body">${note('今の置き場所：' + now)}${local && note('ログインも接続設定も要りません。オフラインでも追加・編集・削除ができます。カレンダーへの自動登録と Drive のフォルダ作りは、GAS の互換モードだけの機能です。')}${!local && html`<label class="dcheck"><input type="checkbox" id="dPwImport"> パスワードも取り込む（1社ずつ取りに行くので時間がかかります）</label>`}</div>${rows}`);
 }
 
 function syncSection() {
