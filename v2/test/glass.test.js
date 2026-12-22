@@ -159,7 +159,7 @@ test('ガラス：表どおりに付き、部品が消えたら外れる', async
   const n0 = G.glassCount();
   document.getElementById('sheet').insertAdjacentHTML('beforeend',
     '<div class="sheet"><div class="card"><div class="tabs"><span class="tabseg"><button data-act="tab" data-v="info" class="on">概要</button><button data-act="tab" data-v="events">予定</button></span></div>' +
-    '<div class="primary"><button class="big">完了</button></div><button class="big" id="mypage">マイページ</button><button class="gh">保存</button><button class="sideclose">×</button><input type="checkbox" class="sw"></div></div>');
+    '<div class="primary"><button class="big">完了</button></div><button class="big" id="mypage">マイページ</button><button class="gh">保存</button><button class="sideclose">×</button><button class="acct">人</button><input type="checkbox" class="sw"></div></div>');
   await tick();
   const sheet = document.querySelector('#sheet .card');
   assert.ok(G.glassCount() > n0);
@@ -174,7 +174,7 @@ test('ガラス：表どおりに付き、部品が消えたら外れる', async
   assert.ok(tsl && tsl.props.blur > 0 && tabseg.hasAttribute('data-glass-alone'));
   assert.equal(tabseg.firstElementChild.tagName, 'CANVAS');
   /* ひとつで立つボタンは、近くのガラス（シートの後ろのタイルなど）と溶け合わせない。溶けると端が尖る */
-  for (const sel of ['.primary .big', '#mypage', '.gh', '.sideclose']) assert.ok(sheet.querySelector(sel).hasAttribute('data-glass-alone'), sel);
+  for (const sel of ['.primary .big', '#mypage', '.gh', '.sideclose', '.acct']) assert.ok(sheet.querySelector(sel).hasAttribute('data-glass-alone'), sel);
   /* 塗りの無いボタンは文字を白にそろえる印。data-glass-tone はライブラリが書き換えるので使わない */
   assert.ok(sheet.querySelector('.gh').hasAttribute('data-glass-plain'));
   assert.ok(log.sw.includes(sheet.querySelector('input.sw')));

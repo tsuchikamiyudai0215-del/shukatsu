@@ -76,7 +76,7 @@ function placeSection() {
   const rows = local
     ? html`${rowBtn('d-to-gas', hasGasConfig() ? 'GAS の互換モードに戻す' : 'GAS の互換モードにする', 'blue')}`
     : html`${rowBtn('d-to-local', 'GAS のデータを取り込んで端末内に切り替える', 'blue')}`;
-  return section('building', '#0A84FF', 'データの置き場所', html`<div class="ig-body">${note('今の置き場所：' + now)}${local && note('この端末だけで使うなら、ログインも接続設定も要りません。オフラインでも追加・編集・削除ができます。カレンダーへの自動登録と Drive のフォルダ作りは、GAS の互換モードだけの機能です。')}${!local && html`<label class="dcheck"><input type="checkbox" id="dPwImport"> パスワードも取り込む（1社ずつ取りに行くので時間がかかります）</label>`}</div>${rows}`);
+  return section('building', 'var(--blue)', 'データの置き場所', html`<div class="ig-body">${note('今の置き場所：' + now)}${local && note('この端末だけで使うなら、ログインも接続設定も要りません。オフラインでも追加・編集・削除ができます。カレンダーへの自動登録と Drive のフォルダ作りは、GAS の互換モードだけの機能です。')}${!local && html`<label class="dcheck"><span>パスワードも取り込む（1社ずつ取りに行くので時間がかかります）</span><input type="checkbox" class="sw" id="dPwImport"></label>`}</div>${rows}`);
 }
 
 /* 連携リンクでつなぐ行 */
@@ -87,18 +87,19 @@ const epField = () => !sync.defaultEndpoint() && html`<div class="lab">同期先
 const epValue = () => (val('dEp') || sync.defaultEndpoint()).replace(/\/+$/, '');
 
 /* ID とパスワードの欄。name と autocomplete は、端末のパスワード保存に「ログインの欄」と分かってもらうために付ける。
-   同じ画面にログインと登録が並ぶことがあるので、欄の id は k で分ける */
-const loginForm = (act, o) => html`<form class="ig-body dform" data-submit="${act}"><input class="f" id="d${o.k || 'Login'}Id" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" aria-label="ID" placeholder="${o.fresh ? 'ID（3文字以上）' : 'ID'}" value="${o.id || ''}"><input class="f" id="d${o.k || 'Login'}Pw" name="password" type="password" autocomplete="${o.fresh ? 'new-password' : 'current-password'}" aria-label="パスワード" placeholder="${o.fresh ? 'パスワード（' + LOGIN_PW_MIN + '文字以上）' : 'パスワード'}"><label class="dcheck"><input type="checkbox" name="show" data-change="d-pwshow"> パスワードを表示する</label>${o.fresh && html`<button type="button" class="dgen" data-act="d-login-gen">強いパスワードを作る</button>`}<button type="submit" class="big" style="background:var(--blue);color:#fff">${o.ok}</button></form>`;
+   同じ画面にログインと登録が並ぶことがあるので、欄の id は k で分ける。
+   青いボタンは画面に1つだけにしたいので、main を渡したものだけ塗る（たたんだ中のものは灰色のガラス） */
+const loginForm = (act, o) => html`<form class="ig-body dform" data-submit="${act}"><input class="f" id="d${o.k || 'Login'}Id" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" aria-label="ID" placeholder="${o.fresh ? 'ID（3文字以上）' : 'ID'}" value="${o.id || ''}"><input class="f" id="d${o.k || 'Login'}Pw" name="password" type="password" autocomplete="${o.fresh ? 'new-password' : 'current-password'}" aria-label="パスワード" placeholder="${o.fresh ? 'パスワード（' + LOGIN_PW_MIN + '文字以上）' : 'パスワード'}"><label class="dcheck"><span>パスワードを表示する</span><input type="checkbox" class="sw" name="show" data-change="d-pwshow"></label>${o.fresh && html`<button type="button" class="dgen" data-act="d-login-gen">強いパスワードを作る</button>`}<button type="submit" class="big ${o.main ? '' : 'dsub'}"${o.main ? html` style="background:var(--blue);color:#fff"` : ''}>${o.ok}</button></form>`;
 
 const iosNote = () => iosTab() && note('ホーム画面のアプリで使うなら、ここではなく、アプリの中で進めてください。');
 const pwNotes = () => html`${note('パスワードを知っている人は、データを全部読めます。ほかで使っているものは使わないでください。')}${note('運営者もパスワードを知りません。忘れたときに決め直せるのは、ログインしている端末だけです。')}`;
 
-const signupForm = () => html`<div class="ig-body">${pwNotes()}</div>${loginForm('d-signup', { k: 'New', fresh: true, ok: '登録する' })}`;
+const signupForm = (main) => html`<div class="ig-body">${pwNotes()}</div>${loginForm('d-signup', { k: 'New', fresh: true, main, ok: '登録する' })}`;
 
 /* ふだんは要らないものを、たたんでおく */
-const more = (title, body, open) => html`<details class="dmore"${open ? html` open` : ''}><summary>${title}</summary>${body}</details>`;
+const more = (title, body, open) => html`<details class="dmore acc"${open ? html` open` : ''}><summary>${title}</summary>${body}</details>`;
 
-const account = (body) => section('person', '#30D158', 'ログインと同期', body);
+const account = (body) => section('person', 'var(--go)', 'ログインと同期', body);
 
 /* ログインしていないとき */
 function signedOut(error) {
@@ -108,7 +109,7 @@ function signedOut(error) {
   const lead = local
     ? 'ログインすると、ほかの端末と同じデータが出ます。データはこの端末で暗号化してから送るので、サーバーにも中身は読めません。'
     : 'ログインすると、この端末は端末内保存に切り替わり、ログインした先のデータになります。';
-  return account(html`<div class="ig-body">${note(lead)}${iosNote()}${error && html`<div class="dnote derr">${error}</div>`}${epField()}</div>${loginForm('d-login', { ok: 'ログイン' })}${local && sync.signupOpen() && more('新しく登録する', signupForm())}${more('くわしい設定', html`${local && rowBtn('d-sync-new', '同期キーを作って始める', 'blue')}<div class="ig-body">${note('ID を使わずにつなぐときは、同期している端末の「つなぐ QR を出す」を、この端末のカメラで読みます。')}</div>${joinRows()}`)}`);
+  return account(html`<div class="ig-body">${note(lead)}${iosNote()}${error && html`<div class="dnote derr">${error}</div>`}${epField()}</div>${loginForm('d-login', { main: true, ok: 'ログイン' })}${local && sync.signupOpen() && more('新しく登録する', signupForm())}${more('くわしい設定', html`${local && rowBtn('d-sync-new', '同期キーを作って始める', 'blue')}<div class="ig-body">${note('ID を使わずにつなぐときは、同期している端末の「つなぐ QR を出す」を、この端末のカメラで読みます。')}</div>${joinRows()}`)}`);
 }
 
 /* つながっているとき。入力の欄は出さず、変えたいときだけ開く所に入れる */
@@ -149,24 +150,24 @@ function showBox(cls, body) {
 export function renderWelcome(signup) {
   const open = sync.signupOpen();
   showBox('welcome', signup
-    ? html`<div class="setupMark">就活</div><div class="setupLead">ID とパスワードを決めるだけで始められます。</div>${iosNote()}${epField()}${signupForm()}<button class="gh setupLocal" data-act="w-login">ログインに戻る</button><div class="wabout">${aboutDetails('説明と免責')}</div>`
-    : html`<div class="setupMark">就活</div><div class="setupLead">選考の予定と締切を、まとめて管理します。</div>${iosNote()}${epField()}${loginForm('d-login', { ok: 'ログイン' })}<div class="wor">または</div>${open && html`<button class="big dclose" data-act="w-signup">新しく登録</button>`}<button class="big dclose" data-act="w-skip">${open ? '登録せずに使う' : 'この端末だけで使う'}</button><div class="setupLead">データはこの端末の中にだけ置きます。あとからログインもできます。</div>`);
+    ? html`<div class="setupMark">就活</div><div class="setupLead">ID とパスワードを決めるだけで始められます。</div>${iosNote()}${epField()}${signupForm(true)}<button class="gh setupLocal" data-act="w-login">ログインに戻る</button><div class="wabout">${aboutDetails('説明と免責')}</div>`
+    : html`<div class="setupMark">就活</div><div class="setupLead">選考の予定と締切を、まとめて管理します。</div>${iosNote()}${epField()}${loginForm('d-login', { main: true, ok: 'ログイン' })}<div class="wor">または</div>${open && html`<button class="big dclose" data-act="w-signup">新しく登録</button>`}<button class="big dclose" data-act="w-skip">${open ? '登録せずに使う' : 'この端末だけで使う'}</button><div class="setupLead">データはこの端末の中にだけ置きます。<br>あとからログインもできます。</div>`);
 }
 
 function extSection() {
   const on = externalOn();
-  return section('photo', '#FF9F0A', '外部サービス', html`<div class="ig-body">${note('ロゴを探すときと、会社名の候補を出すときに、Wikidata・Wikipedia・会社のサイトへ問い合わせます。志望する会社の名前やドメインが相手に伝わるので、最初は OFF です。OFF の間は頭文字のアイコンを出します。')}${note('今：' + (on ? 'ON' : 'OFF'))}</div>${rowBtn('d-ext', on ? 'OFF にする' : 'ON にする', 'blue')}`);
+  return section('photo', 'var(--wait)', '外部サービス', html`<div class="ig-body">${note('ロゴを探すときと、会社名の候補を出すときに、Wikidata・Wikipedia・会社のサイトへ問い合わせます。志望する会社の名前やドメインが相手に伝わるので、最初は OFF です。OFF の間は頭文字のアイコンを出します。')}${note('今：' + (on ? 'ON' : 'OFF'))}</div>${rowBtn('d-ext', on ? 'OFF にする' : 'ON にする', 'blue')}`);
 }
 
 function backupSection() {
-  return section('list', '#5E5CE6', 'バックアップ', html`<div class="ig-body">${note('全部のデータを JSON のファイルに書き出します。ファイルは暗号化されないので、置き場所に気をつけてください。')}<label class="dcheck"><input type="checkbox" id="dPwExport"> パスワードも含める</label></div>${rowBtn('d-export', 'JSON で書き出す', 'blue')}${rowBtn('d-import', 'JSON を読み込む', 'blue')}<input type="file" id="dFile" accept="application/json,.json" data-change="d-file" hidden>`);
+  return section('list', '#5E5CE6', 'バックアップ', html`<div class="ig-body">${note('全部のデータを JSON のファイルに書き出します。ファイルは暗号化されないので、置き場所に気をつけてください。')}<label class="dcheck"><span>パスワードも含める</span><input type="checkbox" class="sw" id="dPwExport"></label></div>${rowBtn('d-export', 'JSON で書き出す', 'blue')}${rowBtn('d-import', 'JSON を読み込む', 'blue')}<input type="file" id="dFile" accept="application/json,.json" data-change="d-file" hidden>`);
 }
 
 /* 説明と免責。最初の画面（登録する前）でも読めるようにする */
-const aboutDetails = (title) => html`<details class="dabout"><summary>${title}</summary><p>データは最初、この端末のブラウザの保存領域にだけ置きます。パスワードも含めて暗号化せずに置くので、この端末を使える人には見られることがあります。ブラウザのデータを消す・アプリを消す・端末をなくすと、データも消えます。ときどき JSON で書き出してください。</p><p>同期を使うと、データはこの端末で AES-256-GCM で暗号化してから送ります。暗号化の鍵は同期キーから作り、端末の外には出しません。同期先のサーバーが受け取るのは、ランダムな id・時刻・暗号文と、使う人を見分けるための値（同期キーから作りますが、暗号化の鍵は分かりません）です。通信なので、IP アドレスも同期先に伝わります。</p><p>ログインの ID とパスワードを決めると、ID を変換した値、パスワードから作ったログインの印、パスワードから作った鍵で包んだ同期キーも同期先に置きます。パスワードそのものは送りません。ただし、当てられやすいパスワードだと、サーバーの中身を手に入れた人にデータを読まれるおそれがあります。</p><p>ログインの ID とパスワード、または同期キー（連携リンク）を知っている人は、データを全部読めます。自分だけで使ってください。パスワードを忘れても、つないである端末があれば決め直せます。つないである端末が1台も無く、パスワードも同期キーも分からなくなると、クラウドの暗号文から元に戻す方法はありません（運営者にも戻せません）。</p><p>「クラウド上のデータを完全に消す」は、暗号文と削除の印をサーバーから消します。サーバーの会社（Cloudflare）の復元用の控えには最長7日ほど残ることがありますが、中身は暗号文のままです。使えなくした印として、使う人を見分ける値だけは残します。ログインの ID とパスワードも消え、その同期キーはもう使えなくなり、ほかの端末も次に同期したときに止まります。この端末のデータは残ります。</p><p>人から送られた連携リンクではつながないでください。リンクを作った人に、そのあと入れたデータを読まれます。</p><p>このアプリは、作った人が自分で使うためのものです。データの消失や、同期先のサービスの止まりなどについて保証はしません。わざと、または重い不注意で損害を与えたときなど、法律で責任を負う場合は別です。</p></details>`;
+const aboutDetails = (title) => html`<details class="dabout acc"><summary>${title}</summary><p>データは最初、この端末のブラウザの保存領域にだけ置きます。パスワードも含めて暗号化せずに置くので、この端末を使える人には見られることがあります。ブラウザのデータを消す・アプリを消す・端末をなくすと、データも消えます。ときどき JSON で書き出してください。</p><p>同期を使うと、データはこの端末で AES-256-GCM で暗号化してから送ります。暗号化の鍵は同期キーから作り、端末の外には出しません。同期先のサーバーが受け取るのは、ランダムな id・時刻・暗号文と、使う人を見分けるための値（同期キーから作りますが、暗号化の鍵は分かりません）です。通信なので、IP アドレスも同期先に伝わります。</p><p>ログインの ID とパスワードを決めると、ID を変換した値、パスワードから作ったログインの印、パスワードから作った鍵で包んだ同期キーも同期先に置きます。パスワードそのものは送りません。ただし、当てられやすいパスワードだと、サーバーの中身を手に入れた人にデータを読まれるおそれがあります。</p><p>ログインの ID とパスワード、または同期キー（連携リンク）を知っている人は、データを全部読めます。自分だけで使ってください。パスワードを忘れても、つないである端末があれば決め直せます。つないである端末が1台も無く、パスワードも同期キーも分からなくなると、クラウドの暗号文から元に戻す方法はありません（運営者にも戻せません）。</p><p>「クラウド上のデータを完全に消す」は、暗号文と削除の印をサーバーから消します。サーバーの会社（Cloudflare）の復元用の控えには最長7日ほど残ることがありますが、中身は暗号文のままです。使えなくした印として、使う人を見分ける値だけは残します。ログインの ID とパスワードも消え、その同期キーはもう使えなくなり、ほかの端末も次に同期したときに止まります。この端末のデータは残ります。</p><p>人から送られた連携リンクではつながないでください。リンクを作った人に、そのあと入れたデータを読まれます。</p><p>このアプリは、作った人が自分で使うためのものです。データの消失や、同期先のサービスの止まりなどについて保証はしません。わざと、または重い不注意で損害を与えたときなど、法律で責任を負う場合は別です。</p></details>`;
 
 function aboutSection() {
-  return section('flag', '#8E8E93', '説明と免責', html`<div class="ig-body">${aboutDetails('読む')}</div>`);
+  return section('flag', 'var(--n-8)', '説明と免責', html`<div class="ig-body">${aboutDetails('読む')}</div>`);
 }
 
 export function renderData(msg) {
@@ -179,7 +180,11 @@ function val(id) {
 }
 function showPw(form, on) {
   form.elements.password.type = on ? 'text' : 'password';
-  form.elements.show.checked = on;
+  const sw = form.elements.show;
+  if (sw.checked === on) return;
+  sw.checked = on;
+  /* ガラスのスイッチは change を見てつまみを動かすので、コードから変えたときも知らせる */
+  sw.dispatchEvent(new window.Event('change', { bubbles: true }));
 }
 /* フォームの ID とパスワード。どちらかが空なら知らせて null */
 function readLogin(form) {

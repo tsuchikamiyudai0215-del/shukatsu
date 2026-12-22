@@ -135,7 +135,7 @@
   }
   /* ピル（丸い端）と正円は、ガラスと同じ自然な丸端にする。squircle のピルは端が平たくなり、ガラスの半円とずれる */
   .tabbar,.seg,.pill,.chiprow button,.gh,.btngroup,.tabseg,.glass-on .big,
-  .slide,.slide-knob,.qbud,.rq,.rfoot button,.dlg-btns .big,.fclear,.ab-drop,.lane > .accord-btn{corner-shape:round}
+  .acct,.slide,.slide-knob,.qbud,.rq,.rfoot button,.dlg-btns .big,.fclear,.ab-drop,.lane > .accord-btn{corner-shape:round}
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 /*
@@ -502,16 +502,17 @@ input[type="date"],input[type="time"]{
 .tabbar .ico svg{width:22px;height:22px;display:block}
 
 /* 区分のつまみと、アカウントの人のアイコンを横に並べる */
-#segHost{display:flex;align-items:center;justify-content:center;gap:10px;margin-bottom:16px}
-.acct{flex:none;width:42px;height:42px;padding:0;border-radius:50%;position:relative;cursor:pointer;
+#segHost{--seg-h:47px;display:flex;align-items:center;justify-content:center;gap:10px;margin-bottom:16px}
+/* 隣のつまみの溝と同じ高さの正円にする。端末の字の高さで片方だけ変わらないよう、どちらも --seg-h で決める */
+.acct{flex:none;width:var(--seg-h);height:var(--seg-h);padding:0;border-radius:var(--r-chip);position:relative;cursor:pointer;
   display:inline-flex;align-items:center;justify-content:center;color:var(--text);
   background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.18);box-shadow:var(--btn-rim);
   transition:transform .42s var(--spring)}
 .acct:active{transform:scale(.9);transition:transform .1s var(--press)}
 .acct svg{width:22px;height:22px;display:block}
-.acct.warn::after{content:'';position:absolute;right:0;top:0;width:11px;height:11px;border-radius:50%;
-  background:var(--hot);border:2px solid #000}
-.seg{display:grid;grid-template-columns:1fr 1fr;gap:2px;flex:1 1 auto;min-width:0;max-width:320px;
+.acct.warn::after{content:'';position:absolute;right:0;top:0;width:12px;height:12px;border-radius:50%;z-index:2;
+  background:var(--hot);border:2px solid var(--ink)}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:2px;height:var(--seg-h);flex:1 1 auto;min-width:0;max-width:320px;
   border-radius:var(--r-chip);padding:4px}
 .seg::before{background:linear-gradient(180deg, rgba(255,255,255,0.15) 0%, rgba(255,255,255,0.04) 100%), rgba(20,20,20,0.55)}
 .seg button{background:none;border:none;color:var(--muted);position:relative;z-index:1;
@@ -960,7 +961,7 @@ input[type="date"],input[type="time"]{
 /* 入力欄は、ふだんの青い縁で選んでいるのが分かるので、輪は重ねない */
 .f:not(button):focus-visible,.spotbox input:focus-visible{outline:none}
 /* ガラスでない部品は、輪の外にうっすら光をにじませる（ガラスの部品は box-shadow を消されるので輪だけ） */
-:where(.row,.coRow,.stripitem,.hero,.gh,.big,.sideclose,.chiprow button):not([data-glass-ready]):focus-visible{
+:where(.row,.coRow,.stripitem,.hero,.gh,.acct,.big,.sideclose,.chiprow button):not([data-glass-ready]):focus-visible{
   box-shadow:0 0 0 5px var(--focus-glow)}
 
 #side{display:none}
@@ -1213,7 +1214,7 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 
 /* ボタンのガラスは、後ろが明るく見えても同じ暗い灰色にそろえる（ライブラリは後ろの面の明るさで白いガラスを選ぶ。
    シートの中の半透明の白いまとまりの上だと、白いガラスになって文字が読めなくなる）。灰色は「探す」のボタンに合わせた */
-.glass-on .gh,.glass-on .big,.glass-on .sideclose{--glass-tint:var(--n-5)}
+.glass-on .gh,.glass-on .acct,.glass-on .big,.glass-on .sideclose{--glass-tint:var(--n-5)}
 /* タブの溝（下のタブバー・区分・詳細のタブ）は黒に近い紺。押した光は色を足さずにガラスの下の色を明るくするので、
    紺にしておくと青紫に光る（無彩色の黒だと灰色に光る）。ふだんの薄さでは黒と見分けがつかない。
    タブバーは押すと 0.94 まで濃くして（glass.js の deepenOnPress）、記録の灰色のカードの上でも白っぽく光らないようにする */
@@ -1228,7 +1229,7 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 .hero[data-glass-host],.stripitem[data-glass-host],.pcard[data-glass-host]{overflow:visible;contain:layout style}
 .hero[data-glass-ready]:active{transform:none;opacity:1}
 /* ボタンのガラスは押すとエンジンが host ごとふくらませる。CSS の縮みが逆向きに重なるので、ガラスのときはやめる */
-:is(.big,.gh,.sideclose,.btngroup)[data-glass-ready]:active{transform:none}
+:is(.big,.gh,.acct,.sideclose,.btngroup)[data-glass-ready]:active{transform:none}
 
 /* =====================================================================
    Phase 2：Liquid Glass UI の部品（確認・開いた一覧・日時のリール・選ぶ欄・入力欄のしずく・検索のしずく・
@@ -1503,22 +1504,30 @@ details.acc.acc-moving:not(.acc-closing) > :not(summary){animation:optIn .36s va
 .dnote{font-size:13px;line-height:var(--lh-body);color:var(--ios-label2);margin:2px 0}
 .dnote + .dnote{margin-top:6px}
 .dnote.derr{color:#FFC9C4}
-.dcheck{display:flex;align-items:center;gap:10px;font-size:14px;color:var(--text);margin-top:10px}
-.dcheck input{flex:none;width:18px;height:18px;margin:0;accent-color:var(--blue)}
-.dabout summary{cursor:pointer;color:var(--blue);font-size:15px}
+/* スイッチの行（.ichk）と同じ並べ方。文字は左、スイッチは右 */
+.dcheck{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:16px;color:var(--text);margin-top:12px;cursor:pointer}
+.dsub{background:var(--ios-fill);color:var(--text)}
 .dform .f{margin-bottom:10px}
 .dform .big{margin-top:14px}
-.dform .dcheck{margin-top:2px}
-.dgen{display:block;margin-top:10px;padding:8px 0;background:none;border:none;color:var(--blue);font-size:15px;cursor:pointer}
+.dform .dcheck{margin-top:4px}
+.dgen{display:block;width:100%;margin-top:4px;padding:12px 0;background:none;border:none;color:var(--blue);font-size:16px;text-align:left;cursor:pointer;
+  transition:opacity .16s var(--ease)}
+.dgen:active{opacity:.5;transition:none}
 /* 最初の画面 */
 .welcome .dform,.welcome .ig-body{margin-top:18px}
 .welcome .dform .f{font-size:16px}
+.welcome .setupLead + .dnote{margin-top:10px;font-size:12px;text-align:center}
 .wor{margin:18px 0 0;text-align:center;font-size:12px;color:var(--muted)}
 .welcome .wor + .dclose,.welcome .dclose + .dclose{margin-top:12px}
 .wabout{margin-top:20px}
 /* たたんだ「くわしい設定」。中の行も、まとまりの直下にあるときと同じ見た目にする */
 .dmore{margin:0 18px;border-top:1px solid var(--ios-sep)}
-.dmore > summary{cursor:pointer;color:var(--blue);font-size:15px;padding:14px 0}
+/* まとまりの中では、開け閉めの見出しも板にせず、ほかの行（.irow）と同じ文字だけの行にする。矢印と動きは .acc のまま */
+details.dmore > summary,.ig details.dabout > summary{background:none;box-shadow:none;border-radius:0;color:var(--blue);font-size:16px}
+details.dmore > summary{padding:14px 0}
+.ig details.dabout > summary{padding:0}
+details.dmore > summary:hover,.ig details.dabout > summary:hover{color:var(--blue)}
+.wabout > .dabout > summary{font-size:14px}
 .dmore .ig-body{padding:14px 0;border-top:1px solid var(--ios-sep)}
 .dmore .irow{width:100%;border-top:1px solid var(--ios-sep)}
 /* QR は白地に黒でないと読めない端末があるので、暗い見た目でも白い台に載せる */
@@ -1526,5 +1535,5 @@ details.acc.acc-moving:not(.acc-closing) > :not(summary){animation:optIn .36s va
 .dqr svg{display:block;width:100%;height:auto}
 .dabout p{font-size:13px;line-height:var(--lh-body);color:var(--ios-label2);margin:10px 0 0}
 .dataBox .lab{margin:14px 0 8px}
-.dclose{margin-top:18px;background:rgba(255,255,255,.1);color:var(--text);font-weight:500}
+.dclose{margin-top:18px;background:var(--ios-fill);color:var(--text);font-weight:var(--w-medium)}
 .setupLocal{display:block;margin:16px auto 0}

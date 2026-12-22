@@ -313,7 +313,7 @@ const RULES = [
   { sel: '.big:not(.actbtn)', kind: 'layer', look: 'button', alone: true, props: (el, accent) => (accent ? L1.accent() : L1.button(el)) },
   /* L1：進むボタン（Action Button）。矢印（data-glass-drop）がしずくとして離れ、押すと本体に溶け込む。1画面に1つだけ */
   { sel: '.big.actbtn', kind: 'layer', look: 'button', alone: true, wire: meltOnPress, props: (el, accent) => ACTION(el, accent) },
-  { sel: '.sideclose, .gh', kind: 'layer', look: 'button', alone: true, props: (el) => L1.button(el) },
+  { sel: '.sideclose, .gh, .acct', kind: 'layer', look: 'button', alone: true, props: (el) => L1.button(el) },
   /* L1：まとまった操作はガラス1枚に（Button Group）。中のボタンは素のまま並べ、どれを押しても全体がふくらむ */
   { sel: '.btngroup', kind: 'layer', look: 'button', alone: true, props: (el) => L1.button(el) },
   /*
