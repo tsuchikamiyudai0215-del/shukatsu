@@ -567,7 +567,7 @@ test('軽量化：シェーダーで止めた機能（溶け合い・複数し�
     '<div class="seg" id="seg"><button>A</button><button>B</button></div>' +
     '<div class="hero"></div><div class="stripitem"></div><div class="pcard"></div>' +
     '<button class="big">A</button><button class="big actbtn">進む<span data-glass-drop>→</span></button>' +
-    '<button class="gh">B</button><button class="sideclose">×</button><div class="btngroup"><button>C</button></div>');
+    '<button class="gh">B</button><button class="acct"></button><button class="sideclose">×</button><div class="btngroup"><button>C</button></div>');
   document.getElementById('side').insertAdjacentHTML('beforeend', '<div class="card"></div>');
   document.getElementById('sheet').insertAdjacentHTML('beforeend',
     '<div class="sheet"><div class="card"><div class="tabs"><div class="tabseg"><button data-act="tab">T</button></div></div></div></div>' +

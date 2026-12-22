@@ -26,7 +26,9 @@ const TIMEOUT_MS = 30000;
 const LIMIT_TEXT = '500件';
 
 /* epoch：つなぎ先の世代。同期キーや同期先を変える・やめるたびに増やし、前の先から遅れて届いた返事を見分ける */
-const S = { keys: null, keyOf: '', timer: 0, running: null, owner: null, epoch: 0, ctl: null, again: false, listeners: [], statusFns: [], fetch: null, lastError: '', offline: false, loginRev: 0 };
+const S = { keys: null, keyOf: '', timer: 0, running: null, owner: null, epoch: 0, ctl: null, again: false, listeners: [], statusFns: [], fetch: null, lastError: '', offline: false, loginRev: 0,
+  /* 登録の途中で作った同期キー（signUp）。登録が終わるまで、端末の保存には残さない */
+  draft: null };
 
 /* つなぎ先が変わった。前の先との通信は、返事を待たずに打ち切る（つながりにくいと最長 TIMEOUT_MS 待たされるため） */
 function nextEpoch() {
@@ -51,6 +53,7 @@ export function resetSync() {
   S.keys = null;
   S.keyOf = '';
   S.lastError = '';
+  S.draft = null;
 }
 
 /* ほかの端末の変更を取り込んだら呼ぶ（画面を描き直すため） */
@@ -58,6 +61,7 @@ export function onRemoteChange(fn) { S.listeners.push(fn); }
 
 /* 同期が終わるたびに呼ぶ（うまくいったかを、一覧のアイコンに出すため） */
 export function onStatus(fn) { S.statusFns.push(fn); }
+function tellStatus() { S.statusFns.forEach((fn) => { try { fn(); } catch (x) { /* 何もしない */ } }); }
 
 // ============================================================
 // 設定
@@ -129,6 +133,16 @@ export function clearSync() {
   S.keyOf = '';
   nextEpoch();
   clearTimeout(S.timer);
+  /* やめた同期の失敗を出し続けない（一覧のアイコンの印も消す） */
+  S.lastError = '';
+  S.offline = false;
+  tellStatus();
+}
+
+/* ほかの端末で「クラウド上のデータを完全に消す」を押した。この端末も同期を止める（データは残す） */
+function stopRevoked() {
+  clearSync();
+  S.lastError = 'クラウド上のデータが消されたので、この端末の同期を止めました。この端末のデータは残っています。';
 }
 
 export function meta() { return storage.getJson('sync_meta', { cursor: 0, offset: 0 }); }
@@ -160,7 +174,8 @@ async function post(path, token, body, method, at) {
   const f = S.fetch || window.fetch;
   const ctl = typeof AbortController === 'function' ? new AbortController() : null;
   const timer = ctl ? setTimeout(() => ctl.abort(), TIMEOUT_MS) : 0;
-  if (path === '/v1/sync') S.ctl = ctl;
+  /* つなぎ先が変わったら打ち切るのは、今つないでいる先との同期だけ（peek は、まだつないでいない先を見るもの） */
+  if (path === '/v1/sync' && !at) S.ctl = ctl;
   let res, text;
   try {
     res = await f(ep + path, {
@@ -370,18 +385,13 @@ export function syncNow(reason) {
     } catch (e) {
       S.offline = !!e.offline;
       S.lastError = e.message || '同期できませんでした。';
-      /* ほかの端末で「クラウド上のデータを完全に消す」を押した。この端末も同期を止める（データは残す） */
-      if (e.code === 'revoked') {
-        clearSync();
-        S.lastError = 'クラウド上のデータが消されたので、この端末の同期を止めました。この端末のデータは残っています。';
-        changed = true;
-      }
+      if (e.code === 'revoked') { stopRevoked(); changed = true; }
       /* つながらないのはよくあること（圏外など）。記録には残すが赤くしない */
       note('同期', S.lastError + (reason ? '（' + reason + '）' : ''), null, !e.offline);
     } finally {
       if (S.owner === me) S.running = null;
     }
-    S.statusFns.forEach((fn) => { try { fn(); } catch (x) { /* 何もしない */ } });
+    tellStatus();
     if (changed) S.listeners.forEach((fn) => { try { fn(); } catch (x) { /* 何もしない */ } });
     return changed;
   })();
@@ -445,34 +455,80 @@ export function keepLoginId(id) {
 /* ログインを決めてあるかをサーバーに聞く。ほかの端末で ID が変わっていたら、控えた ID は捨てる。変わったら true */
 export async function checkLogin() {
   if (!enabled()) return false;
-  const { key } = syncConfig();
+  const epoch = S.epoch, rev = S.loginRev;
+  const id = loginId(), set = loginSet();
+  /* 待っている間につなぎ先が変わった・同期をやめた・この端末で決め直したなら、古い返事なので使わない */
+  const stale = () => S.epoch !== epoch || S.loginRev !== rev || !enabled();
   const { token } = await keys();
-  const id = loginId(), set = loginSet(), rev = S.loginRev;
   const mine = id ? await loginName(id) : null;
-  const r = await post('/v1/login', token, null, 'GET');
-  /* 待っている間につなぎ先が変わった・この端末で決め直したなら、古い返事なので使わない */
-  if (syncConfig().key !== key || S.loginRev !== rev) return false;
+  if (stale()) return false;
+  let r;
+  try {
+    r = await post('/v1/login', token, null, 'GET');
+  } catch (e) {
+    if (stale()) return false;
+    if (e.code !== 'revoked') throw e;
+    stopRevoked();
+    tellStatus();
+    return true;
+  }
+  if (stale()) return false;
   if (id && r.name !== mine) storage.remove('sync_login');
   storage.set('login_set', r.name ? '1' : '0');
   return loginId() !== id || loginSet() !== set;
 }
 
-/* 新しく登録する。同期キーを作って1回同期し（サーバーにこの人を覚えさせる）、受け取るための ID とパスワードを決める */
+/*
+ * この端末のデータを消しても、ログインすれば全部戻せるか。前に聞いた答え（login_set）は、ほかの端末でログインやクラウドの
+ * データが消されていても変わらないので使わず、今サーバーに送り切れて、ログインがあると答えたときだけ true にする。
+ * 圏外なら投げる（分からないときに消させないため）
+ */
+export async function canRestore() {
+  const epoch = S.epoch;
+  await syncNow('ログアウト');
+  /* 読めないデータがあったとき（lastError）も、この端末の分だけが無事かもしれないので消させない */
+  if (!enabled() || S.lastError) return false;
+  await checkLogin();
+  return S.epoch === epoch && enabled() && loginSet() === '1' && !db.outbox().length;
+}
+
+/* まだつないでいない先に、この鍵で読める会社があるか。「置き換え」で手元を消す前に確かめる。届かない・使えない先なら投げる */
+export async function peek(ep, key) {
+  const { token, encKey } = await deriveKeys(key);
+  let since = 0, full = 0;
+  for (let round = 0; round < MAX_ROUNDS; round++) {
+    const res = await post('/v1/sync', token, { since, push: [], full }, 'POST', ep);
+    for (const w of res.records || []) {
+      try { if ((await unwrap(encKey, w)).kind === 'c') return true; } catch (e) { /* 読めないものは数えない */ }
+    }
+    if (!res.more) return false;
+    since = res.cursor;
+    full = Number(res.floor) || 0;
+  }
+  return false;
+}
+
+/*
+ * 新しく登録する。同期キーを作って1回同期し（サーバーにこの人を覚えさせる）、受け取るための ID とパスワードを決める。
+ * 最後まで行けなかったら、同期は始めなかったことにする。残すと、「登録せずに使う」を選んでも裏で同期が動いてしまう。
+ * 作った鍵は開いている間だけ控えて、「この ID は使われています」のあとの出し直しで使う（サーバーに使わない人を増やさない）
+ */
 export async function signUp(ep, id, password) {
   checkLoginPassword(parseLoginId(id), password);
-  /* 「この ID は使われています」のあとの出し直しでは、もう始まっている同期をそのまま使う */
-  if (!enabled()) {
-    db.markAllDirty();
-    setSync(ep, newSyncKey());
+  if (enabled()) throw new Error('この端末はもうつながっています。');
+  const key = S.draft && S.draft.ep === ep ? S.draft.key : newSyncKey();
+  db.markAllDirty();
+  setSync(ep, key);
+  S.draft = { ep, key };
+  try {
+    await syncNow('登録');
+    if (!meta().last) throw new Error(S.lastError || '登録できませんでした。');
+    await setLogin(id, password);
+  } catch (e) {
+    if (syncConfig().key === key) clearSync();
+    throw e;
   }
-  if (!meta().last) await syncNow('登録');
-  if (!meta().last) {
-    const why = S.lastError || '登録できませんでした。';
-    clearSync();
-    S.lastError = '';
-    throw new Error(why);
-  }
-  await setLogin(id, password);
+  S.draft = null;
 }
 
 /* 今の同期キーを受け取るための ID とパスワードを決める（前に決めた分は使えなくなる） */

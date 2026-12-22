@@ -26,7 +26,10 @@ export function setMode(m) { storage.set('mode', m === 'gas' ? 'gas' : 'local');
 /* 最初の画面（ログイン・登録・この端末だけで使う）で、どれかを選んだか */
 export function welcomed() { return storage.get('welcomed', '') === '1'; }
 
-export function setWelcomed(on) { if (on) storage.set('welcomed', '1'); else storage.remove('welcomed'); }
+/* まだ最初の画面を出したことも無いか。出したあと（'0'）と分けるのは、消してログアウトした端末を「前から使っている」と見間違えないため */
+export function welcomeUnset() { return storage.get('welcomed', '') === ''; }
+
+export function setWelcomed(on) { storage.set('welcomed', on ? '1' : '0'); }
 
 export function externalOn() { return storage.get('ext', '0') === '1'; }
 

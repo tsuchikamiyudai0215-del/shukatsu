@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID, randomBytes } from 'node:crypto';
-import { handle, cleanup, timingSafeEqual, sha256Hex, originAllowed, checkRecord } from '../src/index.js';
+import { handle, cleanup, ipBlock, timingSafeEqual, sha256Hex, originAllowed, checkRecord } from '../src/index.js';
 import { makeD1, invocation } from './d1.js';
 
 const ORIGIN = 'https://tsuchikamiyudai0215-del.github.io';
@@ -221,6 +221,15 @@ test('Worker：レート制限（1人あたりと、IP ごと）。窓が変わ�
   assert.ok(!JSON.stringify(E2.DB.raw.prepare('SELECT * FROM hits').all()).includes('203.0.113.9'));
 });
 
+test('Worker：IPv6 は /64 でまとめて数える。後ろを変えながら送っても、回数の制限をすり抜けられない', async () => {
+  assert.equal(ipBlock('203.0.113.9'), '203.0.113.9');
+  assert.equal(ipBlock('2001:DB8:0:1::5'), ipBlock('2001:db8::1:ffff:0:0:9'));
+  assert.notEqual(ipBlock('2001:db8:0:1::5'), ipBlock('2001:db8:0:2::5'));
+  const E = env({ IP_RATE_PER_MIN: '2' });
+  for (let i = 0; i < 2; i++) assert.equal((await call(E, token(), { since: 0 }, { ip: '2001:db8::' + (i + 1) })).status, 200);
+  assert.equal((await call(E, token(), { since: 0 }, { ip: '2001:db8::abcd' })).status, 429);
+});
+
 test('Worker：自分のデータの物理削除。ほかの人の分は残る。消した同期キーではもう送れない（ほかの端末から作り直されない）', async () => {
   const E = env();
   const t = token(), other = token();
@@ -234,6 +243,7 @@ test('Worker：自分のデータの物理削除。ほかの人の分は残る�
   const again = await call(E, t, { since: 0, push: [rec(randomUUID(), T0)] });
   assert.equal(again.status, 410);
   assert.equal(again.j.error, 'revoked');
+  assert.equal((await call(E, t, null, { method: 'GET', path: '/v1/login' })).status, 410, 'ログインを聞いた端末にも、消されたことが分かる');
   assert.equal(E.DB.raw.prepare('SELECT COUNT(*) AS n FROM records').get().n, 1);
   assert.equal(E.DB.raw.prepare('SELECT COUNT(*) AS n FROM users WHERE user_id = ?').get(await sha256Hex(t)).n, 0);
   /* 残るのはトークンの SHA-256 だけ */

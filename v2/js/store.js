@@ -502,6 +502,17 @@ export function flush(keepalive, opts = {}) {
   }
 }
 
+/* 待たせている操作（「取り消す」の待ち中など）を全部送り切る。時間内に終わらなければ false */
+export async function settle(ms) {
+  const end = Date.now() + ms;
+  while (hasPending()) {
+    if (Date.now() >= end) return false;
+    flush();
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  return true;
+}
+
 /**
  * 会社の追加・削除・予定など、先に画面を変えない操作。結果を取り込んでから返す。
  * パスワードの取り出しはここを通さない（手元に残さないため）。

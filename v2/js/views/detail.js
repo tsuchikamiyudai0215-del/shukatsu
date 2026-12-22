@@ -103,6 +103,8 @@ function extHref(url) {
     return url;
   }
   if (/Android/i.test(ua)) {
+    /* URL の中に intent の指示が書いてあると、開くアプリを変えられるかもしれないので、置き換えずにふつうに開く */
+    if (/#Intent;/i.test(url)) return url;
     const m = url.match(/^https?:\/\/(.+)$/i);
     if (!m) return url;
     return 'intent://' + m[1] + '#Intent;scheme=' + (/^https/i.test(url) ? 'https' : 'http') + ';package=com.android.chrome;end';

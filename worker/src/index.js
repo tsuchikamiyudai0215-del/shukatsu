@@ -137,6 +137,18 @@ async function readCapped(request, max) {
   return new TextDecoder().decode(all);
 }
 
+/* 回数を数えるときの、送り主のまとまり。IPv6 は1人に /64（後ろ半分が自由）が丸ごと配られるので、前半分だけを見る。
+   全部を見ると、後ろを変えながら送るだけで制限をすり抜けられ、数えの表も増え続ける */
+export function ipBlock(ip) {
+  const s = String(ip || '').toLowerCase();
+  if (!s.includes(':') || s.includes('.')) return s;
+  const [head, tail] = s.split('::');
+  const h = head ? head.split(':') : [];
+  const t = tail ? tail.split(':') : [];
+  const all = tail === undefined ? h : h.concat(new Array(Math.max(0, 8 - h.length - t.length)).fill('0'), t);
+  return all.slice(0, 4).map((x) => (parseInt(x, 16) || 0).toString(16)).join(':') + '::/64';
+}
+
 /* 1分ごとの窓で数える。Free プランの D1 だけで動く（有料の機能は使わない）。
    daily なら1日ごと。毎日の片付けは古い窓を消すので、途中で数えが消えないよう、窓の値はその日の終わりの時刻にする */
 async function hit(env, key, limit, nowMs, daily) {
@@ -412,7 +424,7 @@ export async function handle(request, env, nowMs) {
     if (!isSync && !isDelete && !isLogin) throw new HttpError(404, 'not_found', '見つかりません。');
 
     /* IP はそのまま残さず、ハッシュにして数えるだけに使う */
-    const ip = request.headers.get('CF-Connecting-IP') || '';
+    const ip = ipBlock(request.headers.get('CF-Connecting-IP'));
     const ipKey = ip ? (await sha256Hex('ip:' + ip)).slice(0, 32) : '';
     if (ipKey) await hit(env, 'ip:' + ipKey, num(env, 'IP_RATE_PER_MIN'), now);
     const readJson = async (max) => {

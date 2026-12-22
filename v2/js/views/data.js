@@ -14,6 +14,7 @@ import { ask } from '../ui/dialog.js';
 import { toast, busy, copyText } from '../ui/notice.js';
 import * as storage from '../storage.js';
 import * as db from '../local/db.js';
+import * as store from '../store.js';
 import { parseImport, importInto, exportData } from '../local/transfer.js';
 import { isLocal, setMode, externalOn, setExternal } from '../prefs.js';
 import { isEditing } from '../ui/editing.js';
@@ -80,10 +81,10 @@ function placeSection() {
 }
 
 /* 連携リンクでつなぐ行 */
-const joinRows = () => html`${rowBtn('d-sync-paste', 'コピーしたリンクでつなぐ', 'blue')}<div class="ig-body"><div class="lab">連携リンクを貼ってつなぐ</div><input class="f" id="dLink" type="password" autocomplete="off" placeholder="https://…#sync=…"></div>${rowBtn('d-sync-join', 'この端末をつなぐ', 'blue')}`;
+const joinRows = () => html`${rowBtn('d-sync-paste', 'コピーしたリンクでつなぐ', 'blue')}<div class="ig-body"><div class="lab">連携リンクを貼ってつなぐ</div><input class="f" id="dLink" type="password" aria-label="連携リンク" autocomplete="off" placeholder="https://…#sync=…"></div>${rowBtn('d-sync-join', 'この端末をつなぐ', 'blue')}`;
 
 /* 同期先の URL の欄。決まった同期先があるときは出さない */
-const epField = () => !sync.defaultEndpoint() && html`<div class="lab">同期先（Cloudflare Workers の URL）</div><input class="f" id="dEp" inputmode="url" autocomplete="off" placeholder="https://〜.workers.dev" value="${sync.syncConfig().ep}">`;
+const epField = () => !sync.defaultEndpoint() && html`<div class="lab">同期先（Cloudflare Workers の URL）</div><input class="f" id="dEp" aria-label="同期先の URL" inputmode="url" autocomplete="off" placeholder="https://〜.workers.dev" value="${sync.syncConfig().ep}">`;
 const epValue = () => (val('dEp') || sync.defaultEndpoint()).replace(/\/+$/, '');
 
 /* ID とパスワードの欄。name と autocomplete は、端末のパスワード保存に「ログインの欄」と分かってもらうために付ける。
@@ -109,7 +110,7 @@ function signedOut(error) {
   const lead = local
     ? 'ログインすると、ほかの端末と同じデータが出ます。データはこの端末で暗号化してから送るので、サーバーにも中身は読めません。'
     : 'ログインすると、この端末は端末内保存に切り替わり、ログインした先のデータになります。';
-  return account(html`<div class="ig-body">${note(lead)}${iosNote()}${error && html`<div class="dnote derr">${error}</div>`}${epField()}</div>${loginForm('d-login', { main: true, ok: 'ログイン' })}${local && sync.signupOpen() && more('新しく登録する', signupForm())}${more('くわしい設定', html`${local && rowBtn('d-sync-new', '同期キーを作って始める', 'blue')}<div class="ig-body">${note('ID を使わずにつなぐときは、同期している端末の「つなぐ QR を出す」を、この端末のカメラで読みます。')}</div>${joinRows()}`)}`);
+  return account(html`<div class="ig-body">${note(lead)}${iosNote()}${error && html`<div class="dnote derr" role="alert">${error}</div>`}${epField()}</div>${loginForm('d-login', { main: true, ok: 'ログイン' })}${local && sync.signupOpen() && more('新しく登録する', signupForm())}${more('くわしい設定', html`${local && rowBtn('d-sync-new', '同期キーを作って始める', 'blue')}<div class="ig-body">${note('ID を使わずにつなぐときは、同期している端末の「つなぐ QR を出す」を、この端末のカメラで読みます。')}</div>${joinRows()}`)}`);
 }
 
 /* つながっているとき。入力の欄は出さず、変えたいときだけ開く所に入れる */
@@ -122,7 +123,7 @@ function signedIn(st) {
   const first = !id && set === '0' && more('ID とパスワードを決める', html`<div class="ig-body">${note('決めると、ほかの端末ではログインするだけで同じデータが出ます。')}${pwNotes()}</div>${form('決める')}`);
   const change = (id || set === '1') && html`<div class="ig-body">${note('ID やパスワードを変えると、前のものでは入れなくなります。つないである端末はそのまま使えます。パスワードを忘れたときも、ここで決め直せます。')}</div>${form('この内容に変える')}${rowBtn('d-login-remove', 'ID とパスワードを消す', 'red')}`;
   const c = sync.syncConfig();
-  return account(html`<div class="ig-body">${note(who)}${note('未送信：' + st.pending + '件　最後の同期：' + fmtTime(st.last))}${st.error && html`<div class="dnote derr">${st.error}</div>`}</div>${rowBtn('d-sync-now', '今すぐ同期する', 'blue')}${first}${more('くわしい設定', html`${change}${rowBtn('d-sync-qr', qrOpen ? 'QR をしまう' : 'ほかの端末をつなぐ QR を出す', 'blue')}${qrOpen && qrBlock()}${rowBtn('d-sync-link', 'ほかの端末をつなぐリンクをコピー', 'blue')}<div class="ig-body">${note('同期先：' + c.ep)}${note('同期サーバーを自分で置いたときは、サーバーの ALLOWED_USER_IDS にこの端末の user_id を入れると使えるようになります（中身も鍵も分からない値です）。')}</div>${rowBtn('d-uid', 'user_id をコピー', 'blue')}${rowBtn('d-cloud-delete', 'クラウド上のデータを完全に消す', 'red')}`, qrOpen)}${rowBtn('d-sync-stop', 'ログアウト', 'red')}`);
+  return account(html`<div class="ig-body">${note(who)}${note('未送信：' + st.pending + '件　最後の同期：' + fmtTime(st.last))}${st.error && html`<div class="dnote derr" role="alert">${st.error}</div>`}</div>${rowBtn('d-sync-now', '今すぐ同期する', 'blue')}${first}${more('くわしい設定', html`${change}${rowBtn('d-sync-qr', qrOpen ? 'QR をしまう' : 'ほかの端末をつなぐ QR を出す', 'blue')}${qrOpen && qrBlock()}${rowBtn('d-sync-link', 'ほかの端末をつなぐリンクをコピー', 'blue')}<div class="ig-body">${note('同期先：' + c.ep)}${note('同期サーバーを自分で置いたときは、サーバーの ALLOWED_USER_IDS にこの端末の user_id を入れると使えるようになります（中身も鍵も分からない値です）。')}</div>${rowBtn('d-uid', 'user_id をコピー', 'blue')}${rowBtn('d-cloud-delete', 'クラウド上のデータを完全に消す', 'red')}`, qrOpen)}${rowBtn('d-sync-stop', 'ログアウト', 'red')}`);
 }
 
 function syncSection() {
@@ -134,8 +135,16 @@ function syncSection() {
 export function openAccount(msg) {
   renderData(msg);
   /* つながらなくても、前に聞いた分で出してあるので黙っておく */
-  sync.checkLogin().then((changed) => { if (changed && document.querySelector('.dataBox') && !isEditing()) renderData(); }).catch(() => {});
+  sync.checkLogin().then((changed) => {
+    if (!changed || !document.querySelector('.dataView') || isEditing()) return;
+    /* 見ている間に描き直すので、開いた所は開いたままにする */
+    const opened = Array.from(document.querySelectorAll('.dataView details[open] > summary'), (s) => s.textContent);
+    renderData(msg);
+    document.querySelectorAll('.dataView details > summary').forEach((s) => { if (opened.includes(s.textContent)) s.parentElement.open = true; });
+  }).catch(() => {});
 }
+
+const mark = (text) => html`<div class="setupMark" role="heading" aria-level="1" tabindex="-1">${text}</div>`;
 
 /* 下のタブバーと右の板をしまって、板を1枚だけ出す */
 function showBox(cls, body) {
@@ -143,15 +152,20 @@ function showBox(cls, body) {
   if (dock) dock.style.display = 'none';
   const side = document.getElementById('side');
   if (side) setHtml(side, html``);
-  setHtml(document.getElementById('app'), html`<div class="setup ${cls}"><div class="setupBox dataBox">${body}</div></div>`);
+  const app = document.getElementById('app');
+  /* 押したボタンごと描き直すと、読み上げやキーボードの位置がページの先頭に戻ってしまう。見出しに移しておく */
+  const move = app.contains(document.activeElement);
+  setHtml(app, html`<div class="setup ${cls}"><div class="setupBox dataBox">${body}</div></div>`);
+  const head = move && app.querySelector('.setupMark');
+  if (head) head.focus({ preventScroll: true });
 }
 
 /* はじめて開いたときの画面。ログインの欄をそのまま出し、1画面で終わるようにする */
 export function renderWelcome(signup) {
   const open = sync.signupOpen();
   showBox('welcome', signup
-    ? html`<div class="setupMark">就活</div><div class="setupLead">ID とパスワードを決めるだけで始められます。</div>${iosNote()}${epField()}${signupForm(true)}<button class="gh setupLocal" data-act="w-login">ログインに戻る</button><div class="wabout">${aboutDetails('説明と免責')}</div>`
-    : html`<div class="setupMark">就活</div><div class="setupLead">選考の予定と締切を、まとめて管理します。</div>${iosNote()}${epField()}${loginForm('d-login', { main: true, ok: 'ログイン' })}<div class="wor">または</div>${open && html`<button class="big dclose" data-act="w-signup">新しく登録</button>`}<button class="big dclose" data-act="w-skip">${open ? '登録せずに使う' : 'この端末だけで使う'}</button><div class="setupLead">データはこの端末の中にだけ置きます。<br>あとからログインもできます。</div>`);
+    ? html`${mark('就活')}<div class="setupLead">ID とパスワードを決めるだけで始められます。</div>${iosNote()}${epField()}${signupForm(true)}<button class="gh setupLocal" data-act="w-login">ログインに戻る</button><div class="wabout">${aboutDetails('説明と免責')}</div>`
+    : html`${mark('就活')}<div class="setupLead">選考の予定と締切を、まとめて管理します。</div>${iosNote()}${epField()}${loginForm('d-login', { main: true, ok: 'ログイン' })}<div class="wor">または</div>${open && html`<button class="big dclose" data-act="w-signup">新しく登録</button>`}<button class="big dclose" data-act="w-skip">${open ? '登録せずに使う' : 'この端末だけで使う'}</button><div class="setupLead">データはこの端末の中にだけ置きます。<br>あとからログインもできます。</div>`);
 }
 
 function extSection() {
@@ -171,7 +185,7 @@ function aboutSection() {
 }
 
 export function renderData(msg) {
-  showBox('dataView', html`<div class="setupMark">アカウント</div>${msg && html`<div class="setupErr">${msg}</div>`}${syncSection()}${placeSection()}${extSection()}${backupSection()}${aboutSection()}<button class="big dclose" data-act="d-close">戻る</button>`);
+  showBox('dataView', html`${mark('アカウント')}${msg && html`<div class="setupErr" role="alert">${msg}</div>`}${syncSection()}${placeSection()}${extSection()}${backupSection()}${aboutSection()}<button class="big dclose" data-act="d-close">戻る</button>`);
 }
 
 function val(id) {
@@ -193,10 +207,56 @@ function readLogin(form) {
   toast('ID とパスワードを入れてください。');
   return null;
 }
-/* 端末のデータも消してよいか。送れていない分や、入り直す方法が無いときは、消すと戻せないので選ばせない */
-function canWipe() {
-  return db.hasData() && !db.outbox().length && (!!sync.loginId() || sync.loginSet() === '1');
+/* 「取り消す」を待っている操作は、まだ端末内の保存に入っていない。先に書き込まないと、消すときに数え落とす。
+   storage の控えも見るのは、別のタブで待っている分があるため */
+const waiting = () => store.hasPending() || storage.getJson('outbox', []).length > 0;
+
+/* 端末のデータを消しても戻せるか。送り切れない・圏外・ログインが無いときは戻せないので、消させない */
+async function safeToWipe() {
+  busy(true);
+  try {
+    await store.settle(3000);
+    return await sync.canRestore() && !waiting();
+  } catch (e) {
+    return false;
+  } finally { busy(false); }
 }
+
+async function logout() {
+  const safe = await safeToWipe();
+  /* 確かめたら、ほかの端末でクラウドのデータが消されていて同期が止まった。やめるものがもう無いので、理由だけ出す */
+  if (!sync.enabled()) { renderData(); return; }
+  let wipe = false;
+  if (safe && db.hasData()) {
+    const keep = await ask({ title: 'ログアウトしますか？', message: 'この端末のデータを残すか、消すかを選んでください。クラウドのデータとほかの端末はそのままで、またログインすれば戻ります。', ok: '残してログアウト', cancel: '消してログアウト', dismiss: null });
+    if (keep === null) return;
+    wipe = !keep;
+    const logos = Object.keys(storage.getJson('file_logos', {})).length ? 'ロゴに選んだ画像はこの端末にしか無いので、戻りません。' : '';
+    if (wipe && !(await ask({ title: 'この端末のデータを消しますか？', message: 'この端末から会社・予定・パスワードを消します。クラウドには残っているので、ID とパスワードでログインすれば戻ります。' + logos, slide: '引いて消してログアウト', tone: 'red' }))) return;
+  } else {
+    const left = db.outbox().length;
+    const back = sync.loginId() || sync.loginSet() === '1' ? '' : 'ID とパスワードを決めていないので、連携リンクを控えていなければ、もうつなぎ直せません。';
+    /* 消す方を出さない理由が分からないと、壊れたように見える */
+    const why = !safe && db.hasData() && !left && !back ? '今はクラウドに全部あるかを確かめられないので、端末のデータを消す方は選べません。' : '';
+    const ok = await ask({ title: 'ログアウトしますか？', message: 'この端末のデータは残ります。クラウドのデータとほかの端末はそのままです。' + (left ? 'まだ送れていない変更が ' + left + ' 件あり、ほかの端末には出ません。' : '') + why + back, ok: 'ログアウト', tone: 'red' });
+    if (!ok) return;
+  }
+  /* 選んでいる間に、別のタブで変えたりクラウドが消されたりしたかもしれない。消すと戻せないので、直前にもう一度確かめる */
+  if (wipe && !(await safeToWipe())) {
+    renderData();
+    toast('クラウドに全部あるかを確かめられなかったので、消しませんでした。もう一度試してください。');
+    return;
+  }
+  sync.clearSync();
+  closeQr();
+  if (!wipe) { renderData(); return; }
+  db.wipe();
+  dropModeCaches();
+  /* 選んだ画像も、その会社を見ていた跡なので残さない */
+  storage.remove('file_logos');
+  await hooks.restart({ fresh: true });
+}
+let leaving = false;
 function checked(id) {
   const el = document.getElementById(id);
   return !!(el && el.checked);
@@ -257,6 +317,15 @@ export async function joinSync(link, opts) {
   const how = await askHow(opts && opts.login ? 'クラウド' : 'つなぐ先');
   if (!how) return false;
   db.reset();
+  /* 手元を消すのは、つなぐ先に代わりのデータがあると分かってから。使えない鍵や空の先につなぐと、手元の分まで無くなる */
+  if (how === 'replace' && db.hasData()) {
+    busy(true);
+    let why = '';
+    try {
+      if (!(await sync.peek(link.ep, link.key))) why = 'つなぐ先に、この鍵で読めるデータがありません。';
+    } catch (e) { why = e.message; } finally { busy(false); }
+    if (why) { toast(why + 'この端末のデータはそのままです。'); return false; }
+  }
   if (!local) { setMode('local'); dropModeCaches(); }
   /* 統合は、送る印を付け切ってからつなぐ（付け切れなければ、つながずに止まる）。置き換えは、つないでから消す */
   if (how !== 'replace') db.markAllDirty();
@@ -430,27 +499,10 @@ const acts = {
   },
 
   'd-sync-stop': async () => {
-    busy(true);
-    /* 送り残しがあれば、先に送っておく。入り直せるかも、最新の答えで決める */
-    try { if (db.outbox().length) await sync.syncNow('ログアウト'); await sync.checkLogin(); } catch (e) { /* 圏外なら、手元で分かる分で決める */ } finally { busy(false); }
-    const left = db.outbox().length;
-    const back = sync.loginId() || sync.loginSet() === '1' ? '' : 'ID とパスワードを決めていないので、連携リンクを控えていなければ、もうつなぎ直せません。';
-    let wipe = false;
-    if (canWipe()) {
-      const keep = await ask({ title: 'ログアウトしますか？', message: 'この端末のデータを残すか、消すかを選んでください。クラウドのデータとほかの端末はそのままで、またログインすれば戻ります。', ok: '残してログアウト', cancel: '消してログアウト', dismiss: null });
-      if (keep === null) return;
-      wipe = !keep;
-      if (wipe && !(await ask({ title: 'この端末のデータを消しますか？', message: 'この端末から会社・予定・パスワードを消します。クラウドには残っているので、ID とパスワードでログインすれば戻ります。', slide: '引いて消してログアウト', tone: 'red' }))) return;
-    } else {
-      const ok = await ask({ title: 'ログアウトしますか？', message: 'この端末のデータは残ります。クラウドのデータとほかの端末はそのままです。' + (left ? 'まだ送れていない変更が ' + left + ' 件あり、ほかの端末には出ません。' : '') + back, ok: 'ログアウト', tone: 'red' });
-      if (!ok) return;
-    }
-    sync.clearSync();
-    closeQr();
-    if (!wipe) { renderData(); return; }
-    db.wipe();
-    dropModeCaches();
-    await hooks.restart({ fresh: true });
+    /* 続けて押すと、2つ目の確かめが1つ目を閉じてしまう */
+    if (leaving) return;
+    leaving = true;
+    try { await logout(); } finally { leaving = false; }
   },
 
   'd-cloud-delete': async () => {

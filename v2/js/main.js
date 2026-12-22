@@ -10,7 +10,7 @@ import { ui, resetUi, saveUi, TERMS, swapTerms, isWide, unbindMedia, setSetOpen 
 import * as store from './store.js';
 import { hasConfig, clearConfig, note, netlogRaw, abortStale } from './api.js';
 import { resetLogos, hydrate, logoLoaded, logoFailed, onLogoChange, importLegacyManual, collectLogos, markReadyLogos, lockExternalImages } from './logo.js';
-import { initPrefs, isLocal, externalOn, setMode, welcomed, setWelcomed } from './prefs.js';
+import { initPrefs, isLocal, externalOn, setMode, welcomed, welcomeUnset, setWelcomed } from './prefs.js';
 import * as sync from './sync/engine.js';
 import * as localDb from './local/db.js';
 import { toast, staleShow, staleHide, busy, clearNoticeTimers } from './ui/notice.js';
@@ -99,6 +99,7 @@ async function showWelcome() {
   stopTickTimer();
   resetShellRefs();
   if (document.querySelector('.welcome')) return;
+  setWelcomed(false);
   const m = await loadData();
   if (needWelcome()) m.renderWelcome();
 }
@@ -572,7 +573,7 @@ function showLoadError(e) {
 
 async function boot() {
   /* 前から使っている端末には、会社を全部消したあとでも最初の画面を出さない */
-  if (isLocal() && (sync.enabled() || localDb.hasData())) setWelcomed(true);
+  if (isLocal() && (sync.enabled() || localDb.hasData() || (welcomeUnset() && localDb.used()))) setWelcomed(true);
   if (needWelcome()) {
     note('起動', 'はじめて');
     await showWelcome();
@@ -768,7 +769,12 @@ function onSubmit(e) {
   if (!name) return;
   e.preventDefault();
   if (!Object.prototype.hasOwnProperty.call(actions, name)) return;
-  Promise.resolve(actions[name](e.target, e)).catch((err) => { busy(false); toast(err.message || 'うまくいきませんでした。'); });
+  /* Enter を続けて押しても、前の返事が来るまでは送らない（登録や「ID を決める」が2つ並んで走るため） */
+  const form = e.target;
+  if (form.dataset.sending) return;
+  form.dataset.sending = '1';
+  Promise.resolve(actions[name](form, e)).catch((err) => { busy(false); toast(err.message || 'うまくいきませんでした。'); })
+    .finally(() => { delete form.dataset.sending; });
 }
 
 function onInput(e) {
@@ -805,6 +811,8 @@ function onChange(e) {
 function onKey(e) {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault();
+    /* 最初の画面・アカウント・接続設定では、探すものが後ろに無い */
+    if (!document.getElementById('view')) return;
     if (searchMod) searchMod.openSearch(); else loadSearch().then((m) => m.openSearch());
     return;
   }
@@ -1097,6 +1105,8 @@ export function start() {
   listen(window, 'resize', () => {
     if (isWide() === wasWide) return;
     wasWide = isWide();
+    /* 最初の画面・アカウント・接続設定を開いている間は一覧に戻さない（入力の途中が消えるため）。閉じたときに描き直す */
+    if (!document.getElementById('view')) return;
     dropStashes();
     resetPassportCache();
     dropSheet();

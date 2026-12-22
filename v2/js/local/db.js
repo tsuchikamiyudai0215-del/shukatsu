@@ -79,6 +79,9 @@ export function liveCount() {
   return n;
 }
 
+/* この端末で一度でも使ったか（会社を全部消したあとでも true） */
+export function used() { return !!storage.getJson(KEY, null); }
+
 export function hasData() {
   for (const r of load().values()) if (!r.deleted_at && r.kind === 'c') return true;
   return false;

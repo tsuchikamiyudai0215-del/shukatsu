@@ -771,13 +771,23 @@ test('登録：受け付けているときは、最初の画面で ID とパス�
   await signUp(B, 'taro', 'another long secret');
   await until(() => /使われています/.test(B.toast()));
   assert.equal(B.$('#dNewId').value, 'taro');
-  const key = B.w.localStorage.getItem('sk2_sync_key');
+  assert.equal(B.w.localStorage.getItem('sk2_sync_key'), null, '登録が終わるまで、同期は始めない');
   B.$('#dNewId').value = 'jiro';
   submit(B, 'd-signup');
+  submit(B, 'd-signup');
   await until(() => B.$('#view'));
-  assert.equal(B.w.localStorage.getItem('sk2_sync_key'), key, '出し直しても、同期キーは作り直さない');
-  assert.equal(env.DB.raw.prepare('SELECT COUNT(*) AS n FROM users').get().n, 2);
+  assert.ok(B.sync.enabled());
+  assert.equal(env.DB.raw.prepare('SELECT COUNT(*) AS n FROM users').get().n, 2, '出し直しても、同期キーは作り直さない');
   B.stop();
+  /* 登録をあきらめて「登録せずに使う」を選んだら、裏で同期を動かさない */
+  const D = await boot({ env, fresh: true, signup: true });
+  await signUp(D, 'taro', 'another long secret');
+  await until(() => /使われています/.test(D.toast()));
+  D.click('[data-act="w-login"]');
+  D.click('[data-act="w-skip"]');
+  await until(() => D.$('#view'));
+  assert.equal(D.sync.enabled(), false);
+  D.stop();
   /* サーバーが受け付けないときは、中途半端に同期を始めたままにしない */
   const C = await boot({ env: { DB: D1.makeD1() }, fresh: true, signup: true });
   await signUp(C, 'saburo', PW);
@@ -850,6 +860,191 @@ test('ログアウト：送り残しを送ってから、端末のデータを�
   assert.match(asked[0], /まだ送れていない変更が 1 件/);
   assert.equal(B.db().filter((x) => x.kind === 'c').length, 1, '端末のデータは残る');
   B.stop();
+});
+
+/* 同期とログインが済んだ端末。confirm は確かめの本文を受けて答える */
+async function loggedIn(env, confirm) {
+  const e = await imp('../js/e2ee.js');
+  const R = await boot({ env, seed: [{ name: '大事な会社', stage: 'ES' }], ls: { sk2_sync_ep: SYNC_EP, sk2_sync_key: e.newSyncKey() }, confirm });
+  await R.sync.syncNow('test');
+  await R.sync.setLogin('taro', 'correct horse battery');
+  return R;
+}
+const live = (R) => R.db().filter((x) => x.kind === 'c' && !x.deleted_at);
+async function tapLogout(R) {
+  if (!R.$('.dataView')) R.click('#acct');
+  await until(() => R.$('[data-act="d-sync-stop"]'));
+  R.$('[data-act="d-sync-stop"]').click();
+}
+
+test('ログアウト：クラウドで戻せると今確かめられないときは、端末のデータを消す選び方を出さない', async () => {
+  const env = { DB: D1.makeD1(), OPEN_REGISTRATION: '1' };
+  const asked = [];
+  const R = await loggedIn(env, (m) => { asked.push(m); return !/残すか、消すか/.test(m); });
+  /* 圏外 */
+  R.net.down = true;
+  await tapLogout(R);
+  await R.answerWhenAsked();
+  await until(() => R.$('form[data-submit="d-login"]'));
+  assert.equal(asked.length, 1);
+  assert.match(asked[0], /データは残ります.*消す方は選べません/);
+  assert.equal(live(R).length, 1);
+  R.stop();
+  /* ほかの端末で ID とパスワードが消されていた */
+  const env2 = { DB: D1.makeD1(), OPEN_REGISTRATION: '1' };
+  const B = await loggedIn(env2, (m) => { asked.push(m); return true; });
+  env2.DB.raw.prepare('DELETE FROM logins').run();
+  await tapLogout(B);
+  await B.answerWhenAsked();
+  await until(() => B.$('form[data-submit="d-login"]'));
+  assert.match(asked[1], /データは残ります.*つなぎ直せません/);
+  assert.equal(live(B).length, 1);
+  B.stop();
+  /* ほかの端末で「クラウド上のデータを完全に消す」が押されていた。手元が最後の1つ */
+  const env3 = { DB: D1.makeD1(), OPEN_REGISTRATION: '1' };
+  const C = await loggedIn(env3, (m) => { asked.push(m); return true; });
+  await C.sync.deleteCloud();
+  await tapLogout(C);
+  await until(() => C.$('form[data-submit="d-login"]'));
+  assert.equal(asked.length, 2, '何も聞かずに、同期が止まった理由を出す');
+  assert.match(C.$('.derr').textContent, /クラウド上のデータが消された/);
+  assert.equal(live(C).length, 1);
+  C.stop();
+});
+
+test('ログアウト：「取り消す」を待っている操作も送ってから消す。選んでいる間に増えた変更が送れなければ消さない', async () => {
+  const env = { DB: D1.makeD1(), OPEN_REGISTRATION: '1' };
+  const store = await imp('../js/store.js');
+  const backend = await imp('../js/local/backend.js');
+  let R = null;
+  const answers = (m) => {
+    if (/残すか、消すか/.test(m)) return false;
+    if (R.late) { R.late = false; backend.route('addCompany', { name: '選んでいる間の会社', stage: 'ES' }); R.net.down = true; }
+    return true;
+  };
+  R = await loggedIn(env, answers);
+  R.late = true;
+  store.mutate(live(R)[0].id, 'done', {}, { delay: 60000, durable: true });
+  assert.equal(R.sync.status().pending, 0, 'まだ端末内の保存に入っていない');
+  await tapLogout(R);
+  await R.answerWhenAsked();
+  await R.answerWhenAsked();
+  await until(() => /消しませんでした/.test(R.toast()));
+  assert.equal(live(R).length, 2);
+  assert.ok(R.sync.enabled(), 'ログアウトもしない');
+  R.net.down = false;
+  R.w.localStorage.setItem('sk2_file_logos', '{"x":"data:image/png;base64,AA=="}');
+  await tapLogout(R);
+  await R.answerWhenAsked();
+  await R.answerWhenAsked();
+  await until(() => R.$('.welcome'));
+  assert.equal(R.db().length, 0);
+  assert.equal(R.w.localStorage.getItem('sk2_file_logos'), null);
+  const kept = Object.assign({}, R.w.localStorage);
+  R.$('#dEp').value = SYNC_EP;
+  R.$('#dLoginId').value = 'taro';
+  R.$('#dLoginPw').value = 'correct horse battery';
+  submit(R, 'd-login');
+  await until(() => R.rows().length === 2 || live(R).length === 2);
+  assert.ok(live(R).find((x) => x.data.name === '大事な会社').data.submittedAt, '待っていた「完了」もクラウドに届いている');
+  R.stop();
+  /* 消してログアウトした端末は、開き直しても最初の画面から */
+  const S = await boot({ env, fresh: true, ls: kept });
+  assert.ok(S.$('.welcome'));
+  S.stop();
+});
+
+test('ログアウト：同期に失敗していたあとでも、やめたらエラーの文と人のアイコンの印を残さない', async () => {
+  const env = { DB: D1.makeD1(), OPEN_REGISTRATION: '1' };
+  const R = await loggedIn(env, () => true);
+  env.OPEN_REGISTRATION = '0';
+  await R.sync.syncNow('test');
+  assert.ok(R.$('#acct').classList.contains('warn'));
+  await tapLogout(R);
+  await R.answerWhenAsked();
+  await until(() => R.$('form[data-submit="d-login"]'));
+  assert.ok(!R.$('.derr'));
+  R.click('[data-act="d-close"]');
+  assert.equal(R.$('#acct').classList.contains('warn'), false);
+  R.stop();
+});
+
+test('ログインを決めてあるかの返事：待っている間に GAS へ切り替えた・つなぎ直したなら使わない', async () => {
+  const env = { DB: D1.makeD1(), OPEN_REGISTRATION: '1' };
+  const prefs = await imp('../js/prefs.js');
+  const R = await loggedIn(env, () => true);
+  const ls = R.w.localStorage;
+  ls.removeItem('sk2_login_set');
+  const a = R.sync.checkLogin();
+  prefs.setMode('gas');
+  assert.equal(await a, false);
+  assert.equal(ls.getItem('sk2_login_set'), null);
+  prefs.setMode('local');
+  const { ep, key } = R.sync.syncConfig();
+  const b = R.sync.checkLogin();
+  R.sync.clearSync();
+  R.sync.setSync(ep, key);
+  assert.equal(await b, false);
+  assert.equal(ls.getItem('sk2_login_set'), null);
+  R.stop();
+});
+
+test('連携リンク：使えない鍵や空の先に「置き換え」でつなごうとしても、手元のデータを消さない', async () => {
+  const e = await imp('../js/e2ee.js');
+  for (const [open, why] of [['0', /使えません/], ['1', /読めるデータがありません/]]) {
+    const env = { DB: D1.makeD1(), OPEN_REGISTRATION: open };
+    const seen = new Map();
+    const R = await boot({ env, seed: [{ name: '残る会社', stage: 'ES' }], hash: '#sync=' + e.newSyncKey() + '&ep=' + encodeURIComponent(SYNC_EP),
+      confirm: (m, box) => { if (!seen.has(box)) seen.set(box, !/統合/.test(m)); return seen.get(box); } });
+    await until(() => why.test(R.toast()));
+    assert.match(R.toast(), /そのままです/);
+    assert.equal(live(R).length, 1);
+    assert.equal(R.sync.enabled(), false);
+    R.stop();
+  }
+});
+
+test('最初の画面：会社を全部消しただけの前からの端末には出さない', async () => {
+  const gone = JSON.stringify({ v: 1, recs: [{ id: '00000000-0000-4000-8000-000000000001', kind: 'c', data: null, updated_at: 1700000000000, deleted_at: 1700000000000, sut: 0, dirty: true }] });
+  const R = await boot({ fresh: true, ls: { sk2_mode: 'local', sk2_db: gone } });
+  assert.ok(!R.$('.welcome'));
+  assert.ok(R.$('#view'));
+  R.stop();
+});
+
+test('アカウント：開いている間は、Ctrl+K で検索を出さず、幅が変わっても一覧へ飛ばさない。見出しと欄に名前がある', async () => {
+  const R = await boot({ seed: [{ name: 'A社', stage: 'ES' }] });
+  await openData(R);
+  assert.equal(R.$('.dataView [role="heading"]').textContent, 'アカウント');
+  for (const id of ['dEp', 'dLink']) assert.ok(R.$('#' + id).getAttribute('aria-label'), id);
+  R.d.dispatchEvent(new R.w.KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
+  await sleep(30);
+  assert.ok(!R.$('#q'), '検索は開かない');
+  Object.defineProperty(R.w, 'innerWidth', { value: 1200, configurable: true });
+  R.w.matchMedia = () => ({ matches: true, addEventListener() {}, removeEventListener() {} });
+  R.w.dispatchEvent(new R.w.Event('resize'));
+  await sleep(30);
+  assert.ok(R.$('.dataView'));
+  R.stop();
+});
+
+test('読み込み：パスワードは1社に1つだけ取り込む', async () => {
+  const { parseImport } = await imp('../js/local/transfer.js');
+  const p = parseImport({ companies: [{ id: '1', name: 'A社' }], passwords: Array.from({ length: 5000 }, (_, i) => ({ companyId: '1', pw: 'p' + i })) });
+  assert.deepEqual(p.passwords.map((x) => x.pw), ['p0']);
+});
+
+test('マイページ：URL の中に intent の指示があれば、Android でも Chrome 用のリンクに組み替えない', async () => {
+  const UA = 'Mozilla/5.0 (Linux; Android 15; Pixel 9; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/140.0 Mobile Safari/537.36';
+  for (const [url, want] of [['https://a.example/my', /^intent:\/\/a\.example\/my#Intent;/], ['https://a.example/#Intent;package=evil;end', /^https:\/\/a\.example/]]) {
+    const R = await boot({ ua: UA, seed: [{ name: 'A社', stage: 'ES', url }] });
+    const { ui } = await imp('../js/state.js');
+    ui.openInChrome = true;
+    R.click('#view .row');
+    const a = await until(() => R.$$('.sheet a.big').find((x) => /マイページ/.test(x.textContent)));
+    assert.match(a.getAttribute('href'), want);
+    R.stop();
+  }
 });
 
 test('はじめての端末で連携リンクを開く：最初の画面の上で確かめ、つなぐとそのまま一覧に出る。やめたら最初の画面のまま', async () => {

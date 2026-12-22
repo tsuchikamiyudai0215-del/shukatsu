@@ -86,10 +86,14 @@ export function parseImport(obj) {
     if (Domain.parseWall(str(raw.startAt)) == null) { skipped++; continue; }
     events.push(cleanEvent(raw, newId(), cid));
   }
+  /* パスワードは1社に1つ。数を見ないと、細工したファイルで端末の容量と同期の上限を使い切られる */
   const passwords = [];
+  const hasPw = new Set();
   for (const raw of Array.isArray(obj.passwords) ? obj.passwords : []) {
     const cid = raw && idMap.get(String(raw.companyId));
-    if (cid && str(raw.pw)) passwords.push({ id: newId(), companyId: cid, pw: str(raw.pw) });
+    if (!cid || !str(raw.pw) || hasPw.has(cid)) continue;
+    hasPw.add(cid);
+    passwords.push({ id: newId(), companyId: cid, pw: str(raw.pw) });
   }
   return { companies, events, passwords, idMap, skipped };
 }
