@@ -16,9 +16,9 @@ database_id = "8db9a28e-c69f-4a4b-b5d1-2d7c92b87ced"
 [vars]
 # 使ってよいページのオリジン。手元で試すときの localhost は .dev.vars で足す（.dev.vars.example を写す）
 ALLOWED_ORIGINS = "https://tsuchikamiyudai0215-del.github.io"
-# 使える人の user_id（トークンの SHA-256 の16進）をカンマで並べる。出し方は README の「使える人を決める」
-ALLOWED_USER_IDS = ""
-# ALLOWED_USER_IDS が空のとき、誰でも使えるようにするなら "1"。既定は "0"（誰も使えない）
+# 使える人の user_id（ALLOWED_USER_IDS）は、公開リポジトリに載せないよう Cloudflare のシークレットに置く。
+# ここに同じ名前を書くとぶつかって置けなくなるので、書かない。入れ方は README の「使える人を決める」
+# ALLOWED_USER_IDS が無いとき、誰でも使えるようにするなら "1"。既定は "0"（誰も使えない）
 OPEN_REGISTRATION = "0"
 # 上限（空なら src/index.js の既定）
 MAX_RECORDS = "500"

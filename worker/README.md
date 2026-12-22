@@ -97,7 +97,11 @@
    ```powershell
    node scripts/user-id.mjs
    ```
-3. `wrangler.toml` の `ALLOWED_USER_IDS` に入れて、もう一度 `npx wrangler deploy`。複数ならカンマで並べる。アプリで「今すぐ同期する」を押すと送られる
+3. Cloudflare のシークレット `ALLOWED_USER_IDS` に入れる。下を打ち、聞かれたら貼り付ける。複数ならカンマで並べる。すぐ効くので、置き直しは要らない。アプリで「今すぐ同期する」を押すと送られる
+   ```powershell
+   npx wrangler secret put ALLOWED_USER_IDS
+   ```
+   user_id は鍵ではないが、公開リポジトリに載せないためにこうする。シークレットは `npx wrangler deploy` をしても消えない（`wrangler.toml` の `[vars]` に同じ名前を書かないこと）
 
 ## 今のデータを移す
 
