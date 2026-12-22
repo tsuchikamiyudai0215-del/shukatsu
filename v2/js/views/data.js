@@ -77,13 +77,18 @@ function placeSection() {
   return section('building', '#0A84FF', 'データの置き場所', html`<div class="ig-body">${note('今の置き場所：' + now)}${local && note('ログインも接続設定も要りません。オフラインでも追加・編集・削除ができます。カレンダーへの自動登録と Drive のフォルダ作りは、GAS の互換モードだけの機能です。')}${!local && html`<label class="dcheck"><input type="checkbox" id="dPwImport"> パスワードも取り込む（1社ずつ取りに行くので時間がかかります）</label>`}</div>${rows}`);
 }
 
+/* 連携リンクでつなぐ行 */
+const joinRows = () => html`${rowBtn('d-sync-paste', 'コピーしたリンクでつなぐ', 'blue')}<div class="ig-body"><div class="lab">連携リンクを貼ってつなぐ</div><input class="f" id="dLink" type="password" autocomplete="off" placeholder="https://…#sync=…"></div>${rowBtn('d-sync-join', 'この端末をつなぐ', 'blue')}`;
+
 function syncSection() {
-  if (!isLocal()) return '';
+  /* GAS の互換モードの端末でも、つなぐ口は出す。iPhone のホーム画面のアプリは QR やリンクから直接開けず、
+     ここが無いと、先に GAS から取り込むしかない。すると同じ会社が別の id で入り、統合で二重になる */
+  if (!isLocal()) return section('key', '#30D158', '同期（エンドツーエンド暗号化）', html`<div class="ig-body">${note('ほかの端末で同期を始めてあれば、その端末とつなげます。つなぐと、この端末は端末内保存に切り替わり、つないだ先のデータになります。')}</div>${joinRows()}`);
   const c = sync.syncConfig();
   const st = sync.status();
   if (!st.enabled) {
     const dep = sync.defaultEndpoint();
-    return section('key', '#30D158', '同期（エンドツーエンド暗号化）', html`<div class="ig-body">${note('ほかの端末と同じデータを使うときだけ設定します。データはこの端末で暗号化してから送るので、同期先のサーバーにも中身は読めません。')}${!dep && html`<div class="lab">同期先（Cloudflare Workers の URL）</div><input class="f" id="dEp" inputmode="url" autocomplete="off" placeholder="https://〜.workers.dev" value="${c.ep}">`}</div>${rowBtn('d-sync-new', '同期キーを作って始める', 'blue')}<div class="ig-body">${note('ほかの端末で始めているときは、その端末の「つなぐ QR を出す」をこの端末のカメラで読みます。')}</div>${rowBtn('d-sync-paste', 'コピーしたリンクでつなぐ', 'blue')}<div class="ig-body"><div class="lab">連携リンクを貼ってつなぐ</div><input class="f" id="dLink" type="password" autocomplete="off" placeholder="https://…#sync=…"></div>${rowBtn('d-sync-join', 'この端末をつなぐ', 'blue')}`);
+    return section('key', '#30D158', '同期（エンドツーエンド暗号化）', html`<div class="ig-body">${note('ほかの端末と同じデータを使うときだけ設定します。データはこの端末で暗号化してから送るので、同期先のサーバーにも中身は読めません。')}${!dep && html`<div class="lab">同期先（Cloudflare Workers の URL）</div><input class="f" id="dEp" inputmode="url" autocomplete="off" placeholder="https://〜.workers.dev" value="${c.ep}">`}</div>${rowBtn('d-sync-new', '同期キーを作って始める', 'blue')}<div class="ig-body">${note('ほかの端末で始めているときは、その端末の「つなぐ QR を出す」をこの端末のカメラで読みます。')}</div>${joinRows()}`);
   }
   return section('key', '#30D158', '同期（エンドツーエンド暗号化）', html`<div class="ig-body">${note('同期先：' + c.ep)}${note('未送信：' + st.pending + '件　最後の同期：' + fmtTime(st.last))}${st.error && html`<div class="dnote derr">${st.error}</div>`}</div>${rowBtn('d-sync-now', '今すぐ同期する', 'blue')}${rowBtn('d-sync-qr', qrOpen ? 'QR をしまう' : 'ほかの端末をつなぐ QR を出す', 'blue')}${qrOpen && qrBlock()}${rowBtn('d-sync-link', 'ほかの端末をつなぐリンクをコピー', 'blue')}<div class="ig-body">${note('同期サーバーを自分で置いたときは、サーバーの ALLOWED_USER_IDS にこの端末の user_id を入れると使えるようになります（中身も鍵も分からない値です）。')}</div>${rowBtn('d-uid', 'user_id をコピー', 'blue')}${rowBtn('d-sync-stop', 'この端末の同期をやめる', 'red')}${rowBtn('d-cloud-delete', 'クラウド上のデータを完全に消す', 'red')}`);
 }

@@ -520,6 +520,33 @@ test('QR：コピーしたリンクでつなぐ。つなぐ先を確かめてか
   R.stop();
 });
 
+test('QR：GAS の互換モードの端末でも、コピーしたリンクでつなげる。GAS からは取り込まず、つないだ先の会社だけになる', async () => {
+  const key = (await imp('../js/e2ee.js')).newSyncKey();
+  const env = { DB: D1.makeD1(), OPEN_REGISTRATION: '1' };
+  const A = await boot({ env, seed: [{ name: '両方にある会社', stage: 'ES' }], ls: { sk2_sync_ep: SYNC_EP, sk2_sync_key: key } });
+  await A.sync.syncNow('test');
+  A.stop();
+  const T = mk({ API_KEY: 'k' });
+  T.api('addCompany', { name: '両方にある会社', stage: 'ES' });
+  const asked = [];
+  const B = await boot({ env, gas: T, ls: { sk2_ep: GAS_EP, sk2_key: 'k' }, confirm: (m) => { asked.push(m); return true; } });
+  assert.equal(B.w.localStorage.getItem('sk2_mode'), 'gas');
+  await openData(B);
+  assert.ok(!B.$('[data-act="d-sync-new"]'), '同期を始めるのは端末内保存だけ');
+  B.clip.paste = 'https://example.github.io/shukatsu/v2/#sync=' + key + '&ep=' + encodeURIComponent(SYNC_EP);
+  B.click('[data-act="d-sync-paste"]');
+  await B.answerWhenAsked();
+  await B.answerWhenAsked();
+  await until(() => B.db().filter((x) => x.kind === 'c').length === 1);
+  await sleep(50);
+  assert.equal(asked.length, 2);
+  assert.match(asked[1], /GAS の互換モード/);
+  assert.equal(B.w.localStorage.getItem('sk2_mode'), 'local');
+  assert.equal(B.w.localStorage.getItem('sk2_ep'), GAS_EP, 'GAS の接続設定は残す');
+  assert.equal(B.db().filter((x) => x.kind === 'c').length, 1, '二重にならない');
+  B.stop();
+});
+
 test('QR：iPhone の Safari で開いたら、ホーム画面のアプリでつなぐかを聞く。アプリでならリンクをコピーするだけでつながない', async () => {
   const key = (await imp('../js/e2ee.js')).newSyncKey();
   const hash = '#sync=' + key + '&ep=' + encodeURIComponent(SYNC_EP);
