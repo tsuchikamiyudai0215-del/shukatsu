@@ -1,0 +1,25 @@
+# 就活ボードの同期サーバー。Cloudflare の Free プランで動く（D1・Cron Triggers だけを使う）。
+# 手順は worker/README.md。database_id はデプロイする人が自分の D1 の ID に書き換える（秘密ではない）。
+name = "shukatsu-sync"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+
+# 毎日の片付け（古いレート制限の数えと、30日たった削除の印）
+[triggers]
+crons = ["17 18 * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "shukatsu-sync"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+
+[vars]
+# 使ってよいページのオリジン。手元で試すときの localhost は .dev.vars で足す（.dev.vars.example を写す）
+ALLOWED_ORIGINS = "https://tsuchikamiyudai0215-del.github.io"
+# 使える人の user_id（トークンの SHA-256 の16進）をカンマで並べる。出し方は README の「使える人を決める」
+ALLOWED_USER_IDS = ""
+# ALLOWED_USER_IDS が空のとき、誰でも使えるようにするなら "1"。既定は "0"（誰も使えない）
+OPEN_REGISTRATION = "0"
+# 上限（空なら src/index.js の既定）
+MAX_RECORDS = "500"
+RATE_PER_MIN = "60"

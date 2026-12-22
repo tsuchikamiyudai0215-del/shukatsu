@@ -12,6 +12,7 @@
  */
 import { call, note } from './api.js';
 import * as storage from './storage.js';
+import { isLocal } from './prefs.js';
 
 const s = {};
 
@@ -157,9 +158,11 @@ function adopt(data) {
   for (const raw of data.companies || []) {
     if (!raw || !raw.id) continue;
     const c = tidy(raw);
-    /* 裏で取った一覧が、直前に保存した応答より古いことがある。新しい方を残し、その会社の予定も手元のままにする */
+    /* 裏で取った一覧が、直前に保存した応答より古いことがある。新しい方を残し、その会社の予定も手元のままにする。
+       端末内保存では、一覧は端末の保存そのもので古くならない。比べると、時計が進んでいた端末で付いた updatedAt に負けて、
+       そのあとの変更（ほかの端末からの分も）を出さなくなるので比べない */
     const old = prev.get(c.id);
-    if (old && String(old.updatedAt) > String(c.updatedAt)) { confirmed.set(c.id, old); kept.add(c.id); }
+    if (!isLocal() && old && String(old.updatedAt) > String(c.updatedAt)) { confirmed.set(c.id, old); kept.add(c.id); }
     else confirmed.set(c.id, c);
     order.push(c.id);
   }
@@ -183,7 +186,7 @@ function adoptCompany(raw, evs) {
   if (!raw || !raw.id) return;
   const c = tidy(raw);
   const old = s.confirmed.get(c.id);
-  if (!old || String(c.updatedAt) >= String(old.updatedAt)) s.confirmed.set(c.id, c);
+  if (!old || isLocal() || String(c.updatedAt) >= String(old.updatedAt)) s.confirmed.set(c.id, c);
   if (!s.order.includes(c.id)) s.order.push(c.id);
   if (Array.isArray(evs)) s.events = s.events.filter((e) => e.companyId !== c.id).concat(evs);
   s.seq++;
@@ -228,7 +231,8 @@ export async function refresh(again) {
   /* 手元に会社があるのに0社で返ってきたら、取り込まない。全部消した覚えは無いはずなので、
      GAS 側の一時的な読み違いとみなし、画面と端末の控えを空で上書きしない */
   const had = s.order.length;
-  if (had && !(Array.isArray(r.companies) && r.companies.length)) {
+  /* 端末内モードは手元が正なので、0社もそのまま（ほかの端末で全部消したときなど） */
+  if (had && !isLocal() && !(Array.isArray(r.companies) && r.companies.length)) {
     note('空の一覧', '取り込まずに ' + had + '社を残した');
     throw new Error('サーバーから空の一覧が返ってきました。手元の一覧はそのまま残します。');
   }

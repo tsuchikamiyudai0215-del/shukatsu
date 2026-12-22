@@ -23,8 +23,10 @@ export function getLegacy(key) {
   try { return window.localStorage.getItem(key); } catch (e) { return null; }
 }
 
+/* 書けたら true。容量不足などで書けなくても投げない（控えや設定は、書けなくても動くため）。
+   無くなると困るもの（端末内保存のデータ）を書く側は、戻り値を見る */
 export function set(key, value) {
-  try { window.localStorage.setItem(PREFIX + key, String(value)); } catch (e) { /* 容量不足などは諦める */ }
+  try { window.localStorage.setItem(PREFIX + key, String(value)); return true; } catch (e) { return false; }
 }
 
 export function remove(key) {
@@ -41,5 +43,5 @@ export function getJson(key, fallback) {
 }
 
 export function setJson(key, value) {
-  set(key, JSON.stringify(value));
+  return set(key, JSON.stringify(value));
 }

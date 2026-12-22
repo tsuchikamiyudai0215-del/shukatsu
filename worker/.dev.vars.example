@@ -1,0 +1,3 @@
+# wrangler dev のときだけ読まれる設定。.dev.vars に写して使う（.dev.vars は commit しない）
+ALLOWED_ORIGINS = "https://tsuchikamiyudai0215-del.github.io,http://localhost:*,http://127.0.0.1:*"
+OPEN_REGISTRATION = "1"

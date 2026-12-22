@@ -1482,3 +1482,22 @@ details.acc.acc-moving:not(.acc-closing) > :not(summary){animation:optIn .36s va
   .dlgveil{background:rgba(0,0,0,.85)}
   .gneck{background:var(--n-3)}
 }
+
+/* ---------- データと同期（js/views/data.js） ---------- */
+/* 接続設定と同じ板に、詳細と同じまとまり（.ig）を並べる */
+.dataView{align-items:flex-start}
+.dataBox{max-width:520px}
+.dataBox .ig{background:var(--ios-group)}
+.dnote{font-size:13px;line-height:var(--lh-body);color:var(--ios-label2);margin:2px 0}
+.dnote + .dnote{margin-top:6px}
+.dnote.derr{color:#FFC9C4}
+.dcheck{display:flex;align-items:center;gap:10px;font-size:14px;color:var(--text);margin-top:10px}
+.dcheck input{width:18px;height:18px;accent-color:var(--blue)}
+.dabout summary{cursor:pointer;color:var(--blue);font-size:15px}
+/* QR は白地に黒でないと読めない端末があるので、暗い見た目でも白い台に載せる */
+.dqr{margin:10px auto 4px;width:min(260px,70vw);padding:0;border-radius:14px;overflow:hidden;background:#fff}
+.dqr svg{display:block;width:100%;height:auto}
+.dabout p{font-size:13px;line-height:var(--lh-body);color:var(--ios-label2);margin:10px 0 0}
+.dataBox .lab{margin:14px 0 8px}
+.dclose{margin-top:18px;background:rgba(255,255,255,.1);color:var(--text);font-weight:500}
+.setupLocal{display:block;margin:16px auto 0}

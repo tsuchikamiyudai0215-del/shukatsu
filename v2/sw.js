@@ -11,14 +11,15 @@
  *   アイコンなどの部品 : 保存版を先に返す。無ければネットから取って保存する
  *   会社ロゴの画像     : 保存版を先に返す。無ければネットから取って保存し、溜めすぎたら古いものから捨てる
  *                        （毎回90社分を裏で取り直すと起動と電池を食うため、保存済みなら通信しない。更新は設定の「自動で取り直す」か版上げで行う）
- *   Apps Script・Wikidata への通信 : 一切触らない（古いデータを返さない）
+ *   Apps Script・Wikidata・同期先（Workers）への通信 : 一切触らない（古いデータを返さない。同期は POST なので素通し）
+ *   端末内保存のデータは localStorage にあり、ここでは扱わない。画面のコードさえ保存版で開ければ、オフラインでも読み書きできる
  *
  * 旧版と同じ場所（同じオリジン）に置くので、保存領域は共有になる。
  * 消すのは自分の名前（shukatsu2-）の付いた古い版だけにして、旧版の保存分には触らない。
  *
  * 保存するファイルや方針を変えたら VERSION を上げること。古い保存分が捨てられる。
  */
-const VERSION = 'v11';
+const VERSION = 'v13';
 /* 保存版が無いときにネットを待つ上限 */
 const NET_WAIT_MS = 4000;
 /* 裏の更新を重ねて走らせないための最小間隔 */
@@ -36,6 +37,7 @@ const CODE_URLS = [
   './shared/domain.js',
   './js/api.js',
   './js/boot.js',
+  './js/e2ee.js',
   './js/fallback.js',
   './js/format.js',
   './js/glass/controls/draw.js',
@@ -48,11 +50,18 @@ const CODE_URLS = [
   './js/glass/glass-lens.js',
   './js/glass/glass-switch.js',
   './js/html.js',
+  './js/local/backend.js',
+  './js/local/db.js',
+  './js/local/transfer.js',
   './js/logo.js',
   './js/main.js',
+  './js/prefs.js',
+  './js/qr.js',
   './js/state.js',
   './js/storage.js',
   './js/store.js',
+  './js/sync/engine.js',
+  './js/sync/merge.js',
   './js/ui/dialog.js',
   './js/ui/editing.js',
   './js/ui/fieldfx.js',
@@ -66,6 +75,7 @@ const CODE_URLS = [
   './js/ui/select.js',
   './js/ui/sheet.js',
   './js/views/add.js',
+  './js/views/data.js',
   './js/views/detail.js',
   './js/views/fields.js',
   './js/views/ig.js',

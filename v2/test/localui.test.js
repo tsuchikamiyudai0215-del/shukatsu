@@ -1,0 +1,627 @@
+/*
+ * 端末内保存・同期・外部サービスの OFF・「データと同期」の画面のテスト。
+ * jsdom の上で本物の画面のコードを起動する（GAS の互換モードは ui.test.js）。
+ * 同期先は本物の Worker（worker/src/index.js）を同じプロセスで動かす。
+ */
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+const { JSDOM, VirtualConsole } = require('jsdom');
+const { mk } = require('./gas_mock.js');
+
+const PAGE = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8').replace(/<script[\s\S]*?<\/script>/g, '');
+const Domain = require('../shared/domain.js');
+const GAS_EP = 'https://script.google.com/macros/s/test/exec';
+/* 公開しているページの見立てなので、同期先は https の workers.dev（手元の http は使えない） */
+const SYNC_EP = 'https://sync-test.example.workers.dev';
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const imp = (p) => import(pathToFileURL(path.join(__dirname, p)).href);
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(fn, ms = 3000) {
+  const t0 = Date.now();
+  for (;;) {
+    const v = fn();
+    if (v) return v;
+    if (Date.now() - t0 > ms) throw new Error('待っても変わらなかった');
+    await sleep(10);
+  }
+}
+
+let main, W, D1, e2ee;
+const running = new Set();
+test.afterEach(() => { for (const R of Array.from(running)) R.stop(); });
+
+/* 端末内の保存に、画面を開く前から会社を入れておく（前に使っていた端末のつもり） */
+async function seedLocal(ls, list) {
+  const backend = await imp('../js/local/backend.js');
+  const db = await imp('../js/local/db.js');
+  const keep = global.window;
+  global.window = { localStorage: ls };
+  global.Domain = Domain;
+  db.reset();
+  const out = list.map((f) => backend.route('addCompany', f).company);
+  db.reset();
+  global.window = keep;
+  return out;
+}
+
+async function boot(opts = {}) {
+  if (!W) {
+    W = await imp('../../worker/src/index.js');
+    D1 = await imp('../../worker/test/d1.js');
+    e2ee = await imp('../js/e2ee.js');
+  }
+  const errors = [];
+  const vc = new VirtualConsole();
+  vc.on('jsdomError', (e) => errors.push(e.message));
+  const dom = new JSDOM(PAGE, { url: 'https://example.github.io/shukatsu/v2/' + (opts.hash || ''), pretendToBeVisual: true, virtualConsole: vc });
+  const w = dom.window;
+  global.window = w;
+  global.document = w.document;
+  global.Domain = Domain;
+  w.Domain = Domain;
+  global.requestAnimationFrame = (f) => setTimeout(f, 0);
+  global.cancelAnimationFrame = (t) => clearTimeout(t);
+  Object.defineProperty(w, 'innerWidth', { value: 390, configurable: true });
+  w.scrollTo = () => {};
+  w.confirm = opts.confirm || (() => true);
+  w.CSS = { escape: (s) => String(s).replace(/[^\w-]/g, (c) => '\\' + c) };
+  const images = [];
+  w.Image = class { set src(v) { images.push(v); if (v) setTimeout(() => this.onerror && this.onerror(), 0); } };
+  const clip = { text: null, paste: '' };
+  Object.defineProperty(w.navigator, 'clipboard', { value: { writeText: async (t) => { clip.text = t; }, readText: async () => clip.paste }, configurable: true });
+  if (opts.ua) Object.defineProperty(w.navigator, 'userAgent', { value: opts.ua, configurable: true });
+  const reloads = [];
+  const ls = w.localStorage;
+  for (const [k, v] of Object.entries(opts.ls || {})) ls.setItem(k, v);
+  if (opts.seed) await seedLocal(ls, opts.seed);
+
+  /* 送り先ごとに記録する。外へ出た問い合わせを確かめるため */
+  const sent = [];
+  const env = opts.env || { DB: D1.makeD1(), OPEN_REGISTRATION: '1' };
+  const net = { down: !!opts.offline };
+  const T = opts.gas || null;
+  w.fetch = async (url, o = {}) => {
+    const u = String(url);
+    sent.push({ url: u, body: o.body, headers: o.headers || {} });
+    if (net.down) throw new TypeError('offline');
+    if (u.startsWith(SYNC_EP)) {
+      const req = new Request(u, { method: o.method, headers: Object.assign({ Origin: 'https://example.github.io' }, o.headers), body: o.body });
+      return W.handle(req, D1.invocation(Object.assign({ ALLOWED_ORIGINS: 'https://example.github.io' }, env)));
+    }
+    if (u.startsWith('https://script.google.com/') && T) {
+      const text = T.ctx.route_(JSON.parse(o.body));
+      return { ok: true, status: 200, text: async () => text };
+    }
+    return { ok: true, status: 200, json: async () => ({}), text: async () => '{}' };
+  };
+  const sync = await imp('../js/sync/engine.js');
+  sync.setFetch(null);
+  if (!main) main = await imp('../js/main.js');
+  (await imp('../js/views/detail.js')).setUndoWait(0);
+  const d = w.document;
+  const $ = (s) => d.querySelector(s);
+  const $$ = (s) => Array.from(d.querySelectorAll(s));
+  const answer = () => {
+    const box = d.querySelector('.dlgwrap:not(.out) .dlg');
+    if (!box) return false;
+    const ok = w.confirm(box.querySelector('.dlg-m').textContent, box);
+    const knob = box.querySelector('.slide-knob');
+    if (ok && knob) knob.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+    else box.querySelector(ok ? '.dlg-ok' : '.dlg-no').click();
+    return true;
+  };
+  const app = main.start();
+  /* 起動の途中で出る確かめ（連携リンクで開いたときの「統合か置き換えか」）にも答える。答えないと起動が終わらない */
+  const auto = setInterval(answer, 5);
+  try { await app.ready; } finally { clearInterval(auto); }
+  /* 確かめが出るのを待って答える（裏で動く処理の確かめ用） */
+  const answerWhenAsked = async () => { await until(() => d.querySelector('.dlgwrap:not(.out) .dlg')); answer(); await sleep(0); };
+  const click = (el) => { if (typeof el === 'string') el = $(el); assert.ok(el, 'ボタンが無い'); el.click(); answer(); };
+  const R = {
+    w, d, $, $$, click, reloads, answer, answerWhenAsked, sent, net, env, clip, images, errors, app, sync, T,
+    rows: () => $$('#view .row .name').map((n) => n.textContent),
+    toast: () => $('#toast').textContent,
+    db: () => JSON.parse(ls.getItem('sk2_db') || '{"recs":[]}').recs,
+    stop: () => { if (!running.has(R)) return; running.delete(R); app.stop(); w.close(); }
+  };
+  running.add(R);
+  return R;
+}
+
+async function openData(R) {
+  R.click('#tb-pass');
+  await until(() => R.$('[data-act="data-open"]'));
+  R.click('[data-act="data-open"]');
+  await until(() => R.$('.dataBox'));
+  /* 読み込み直しの代わりを差し込む（jsdom は読み込み直せないため）。main.js が入れた分のあとで上書きする */
+  (await imp('../js/views/data.js')).setDataHooks({ reload: () => R.reloads.push(1) });
+}
+
+// ============================================================
+
+test('初めての端末：ログインも接続設定も無しで、端末内保存の一覧から始まる。外へは何も問い合わせない', async () => {
+  const R = await boot();
+  await until(() => R.$('#view'));
+  assert.equal(R.$('#cfgEp'), null, '接続設定の画面は出ない');
+  assert.equal(R.$('[data-act="reset-cfg"]'), null, '空の一覧にも接続設定のボタンは出さない');
+  assert.match(R.$('#view').textContent, /まだ会社が登録されていません/);
+  assert.equal(R.w.localStorage.getItem('sk2_mode'), 'local');
+  assert.equal(R.w.localStorage.getItem('sk2_ext'), '0', '外部サービスは最初 OFF');
+  /* 外の画像を読ませない制限が足されている */
+  assert.match(R.$('#cspNoExt').getAttribute('content'), /img-src 'self' data: blob:/);
+  await sleep(30);
+  assert.deepEqual(R.sent, []);
+  R.stop();
+});
+
+test('端末内：オフラインでも追加・状態の変更・削除がすぐ画面に出て、端末に残る（同期していればあとで送る）', async () => {
+  const R = await boot({ offline: true });
+  R.click('[data-act="add"]');
+  await until(() => R.$('#nC'));
+  R.$('#nC').value = 'オフライン工業';
+  R.click('[data-act="add-company"]');
+  await until(() => R.rows().includes('オフライン工業'));
+  const c = R.db().find((x) => x.kind === 'c');
+  assert.match(c.id, UUID);
+  assert.equal(c.dirty, true, '未送信キューに積まれている');
+  /* 詳細から「完了にして結果待ちへ」 */
+  R.click(R.$(`.row[data-id="${c.id}"]`));
+  await until(() => R.$('[data-act="done"]'));
+  R.click('[data-act="done"]');
+  await until(() => R.db().find((x) => x.id === c.id).data.status === 'waiting');
+  /* 閉じて開き直しても残る */
+  R.stop();
+  const R2 = await boot({ offline: true, ls: Object.fromEntries(Object.entries({ sk2_db: R.w.localStorage.getItem('sk2_db'), sk2_mode: 'local', sk2_ext: '0' })) });
+  await until(() => R2.rows().length);
+  assert.deepEqual(R2.rows(), ['オフライン工業']);
+  R2.stop();
+});
+
+test('XSS：会社名や URL に HTML を入れても、文字として出すだけで動かない', async () => {
+  const evil = '<img src=x onerror="window.__pwned=1">"><script>window.__pwned=2</script>';
+  const R = await boot({ seed: [{ name: evil, stage: 'ES', url: 'https://a.example/"><script>window.__pwned=3</script>' }] });
+  await until(() => R.rows().length);
+  assert.equal(R.rows()[0], Domain.shortName(evil));
+  assert.equal(R.$$('#view img[src="x"]').length, 0);
+  assert.equal(R.$$('#view script').length, 0);
+  R.click('#view .row');
+  await until(() => R.$('#sheet .sheet') || R.$('#side .card'));
+  assert.equal(R.w.__pwned, undefined);
+  assert.equal(R.$$('a[href^="javascript:"]').length, 0);
+  R.stop();
+});
+
+test('外部サービス OFF：保存してあるロゴの URL も読みに行かず頭文字にする。ロゴ探しも会社名の候補も問い合わせない', async () => {
+  const R = await boot({ seed: [{ name: 'ロゴの会社', stage: 'ES', domain: 'example.co.jp' }] });
+  await until(() => R.rows().length);
+  assert.ok(R.$('#view .row .logo.mono'));
+  assert.equal(R.$$('#view .logo img').length, 0);
+  /* 追加の画面で会社名を打っても、Wikidata へは送らない */
+  R.click('[data-act="add"]');
+  await until(() => R.$('#nC'));
+  R.$('#nC').value = 'トヨタ';
+  R.$('#nC').dispatchEvent(new R.w.Event('input', { bubbles: true }));
+  await sleep(600);
+  assert.deepEqual(R.sent.map((x) => x.url), []);
+  assert.deepEqual(R.images, []);
+  R.stop();
+});
+
+test('外部サービス：ON にするには確かめてから読み込み直す。OFF にするとすぐ外の画像を止める', async () => {
+  const R = await boot({ ls: { sk2_ext: '1', sk2_mode: 'local' } });
+  assert.equal(R.$('#cspNoExt'), null);
+  await openData(R);
+  assert.match(R.$('.dataBox').textContent, /今：ON/);
+  R.click('[data-act="d-ext"]');
+  assert.equal(R.w.localStorage.getItem('sk2_ext'), '0');
+  assert.ok(R.$('#cspNoExt'));
+  R.click('[data-act="d-ext"]');
+  await sleep(0);
+  assert.equal(R.w.localStorage.getItem('sk2_ext'), '1');
+  assert.equal(R.reloads.length, 1);
+  R.stop();
+});
+
+test('データと同期：記録タブの下から開いて戻れる。置き場所・同期・外部サービス・バックアップ・説明と免責が並ぶ', async () => {
+  const R = await boot();
+  await openData(R);
+  const text = R.$('.dataBox').textContent;
+  for (const s of ['データの置き場所', '同期（エンドツーエンド暗号化）', '外部サービス', 'バックアップ', '説明と免責', '元に戻す方法はありません']) assert.ok(text.includes(s), s);
+  assert.equal(R.$('#tabbar').style.display, 'none');
+  R.click('[data-act="d-close"]');
+  await until(() => R.$('.ptitle') || R.$('#view'));
+  assert.equal(R.$('#tabbar').style.display, '');
+  R.stop();
+});
+
+test('同期を始める：鍵を自動で作り、暗号化して送る。リンクは # の後ろに鍵を置き、コピーする前に確かめる', async () => {
+  const R = await boot({ seed: [{ name: '同期する会社', stage: 'ES', pw: 'sync-pw' }] });
+  await openData(R);
+  R.$('#dEp').value = 'https://evil.example';
+  R.click('[data-act="d-sync-new"]');
+  assert.match(R.toast(), /workers\.dev/);
+  R.$('#dEp').value = SYNC_EP;
+  R.click('[data-act="d-sync-new"]');
+  await until(() => R.sent.some((x) => x.url === SYNC_EP + '/v1/sync'));
+  await until(() => R.$('.dataBox') && /未送信：0件/.test(R.$('.dataBox').textContent));
+  const req = R.sent.find((x) => x.url === SYNC_EP + '/v1/sync');
+  assert.match(req.headers.Authorization, /^Bearer [A-Za-z0-9_-]{43}$/);
+  const key = R.w.localStorage.getItem('sk2_sync_key');
+  assert.match(key, /^[A-Za-z0-9_-]{43}$/);
+  for (const s of ['同期する会社', 'sync-pw', key]) assert.ok(!req.body.includes(s), s);
+  R.click('[data-act="d-sync-link"]');
+  await until(() => R.clip.text);
+  assert.ok(R.clip.text.startsWith('https://example.github.io/shukatsu/v2/#sync=' + key + '&ep='));
+  R.stop();
+});
+
+test('連携リンクで開く：読んだらすぐ URL から鍵を消す。手元にデータがあれば統合か置き換えかを聞き、統合なら両方を残す', async () => {
+  const env = { DB: null, OPEN_REGISTRATION: '1' };
+  const key = (await imp('../js/e2ee.js')).newSyncKey();
+  /* 先に別の端末（A）が同期を始めて、1社を送っておく */
+  const A = await boot({ seed: [{ name: 'A の会社', stage: 'ES' }] });
+  env.DB = A.env.DB;
+  A.w.localStorage.setItem('sk2_sync_ep', SYNC_EP);
+  A.w.localStorage.setItem('sk2_sync_key', key);
+  A.w.localStorage.setItem('sk2_sync_meta', '{"cursor":0}');
+  (await imp('../js/local/db.js')).reset();
+  await A.sync.syncNow('test');
+  A.stop();
+  /* B：手元に別の会社があり、リンクで開く */
+  const asked = [];
+  const B = await boot({ env, seed: [{ name: 'B の会社', stage: 'ES' }], hash: '#sync=' + key + '&ep=' + encodeURIComponent(SYNC_EP), confirm: (m) => { asked.push(m); return true; } });
+  assert.equal(B.w.location.hash, '', 'フラグメントは消した');
+  assert.ok(!B.w.location.href.includes(key));
+  await until(() => B.rows().length === 2);
+  assert.deepEqual(B.rows().sort(), ['A の会社', 'B の会社']);
+  assert.ok(asked.some((m) => /統合/.test(m)));
+  assert.equal(B.w.localStorage.getItem('sk2_sync_key'), key);
+  B.stop();
+});
+
+test('連携リンクで開く：「置き換え」はつまみを引いて確かめてから、この端末の分を消してつなぐ先の分だけにする', async () => {
+  const key = (await imp('../js/e2ee.js')).newSyncKey();
+  const A = await boot({ seed: [{ name: 'クラウドの会社', stage: 'ES' }] });
+  A.w.localStorage.setItem('sk2_sync_ep', SYNC_EP);
+  A.w.localStorage.setItem('sk2_sync_key', key);
+  (await imp('../js/local/db.js')).reset();
+  await A.sync.syncNow('test');
+  const env = A.env;
+  A.stop();
+  /* つなぐ先の確かめは「つなぐ」、統合か置き換えかは「置き換える」、消してよいかは引いて決める */
+  const seen = new Map();
+  const B = await boot({ env, seed: [{ name: '消える会社', stage: 'ES' }], hash: '#sync=' + key + '&ep=' + encodeURIComponent(SYNC_EP),
+    confirm: (m, box) => { if (!seen.has(box)) seen.set(box, !/統合/.test(m)); return seen.get(box); } });
+  await until(() => B.rows().length === 1 && B.rows()[0] === 'クラウドの会社');
+  assert.equal(seen.size, 3);
+  assert.match([...seen.keys()].map((b) => b.textContent).join(), /引いて置き換え/);
+  B.stop();
+});
+
+test('連携リンク：形の違う鍵（人が打った合言葉など）は受け付けず、URL からは消す', async () => {
+  const R = await boot({ hash: '#sync=password123&ep=' + encodeURIComponent(SYNC_EP) });
+  assert.equal(R.w.location.hash, '');
+  await until(() => /同期キー/.test(R.toast()));
+  assert.equal(R.w.localStorage.getItem('sk2_sync_key'), null);
+  R.stop();
+});
+
+test('GAS から端末内へ：GAS のデータを取り込み、id をランダムな UUID に振り直す。画像のロゴも写し、GAS の設定は残して戻せる', async () => {
+  const T = mk({ API_KEY: 'k' });
+  const a = T.api('addCompany', { name: 'GAS の会社', stage: '面接', pw: 'gas-pw' }).company;
+  T.api('addEvent', { companyId: a.id, kind: '説明会', startAt: '2027-04-01T10:00' });
+  const PNG = 'data:image/png;base64,iVBORw0KGgo=';
+  const R = await boot({ gas: T, ls: { sk2_ep: GAS_EP, sk2_key: 'k', sk2_file_logos: JSON.stringify({ [a.id]: PNG }) } });
+  await until(() => R.rows().length);
+  assert.equal(R.w.localStorage.getItem('sk2_mode'), 'gas');
+  assert.equal(R.w.localStorage.getItem('sk2_ext'), '1', '前から GAS でつないでいた端末は ON のまま');
+  await openData(R);
+  R.$('#dPwImport').checked = true;
+  R.click('[data-act="d-to-local"]');
+  await until(() => R.w.localStorage.getItem('sk2_mode') === 'local');
+  await until(() => R.$('#tb-list'));
+  R.click('#tb-list');
+  await until(() => R.rows().length);
+  const recs = R.db();
+  const c = recs.find((x) => x.kind === 'c');
+  assert.match(c.id, UUID);
+  assert.notEqual(c.id, a.id);
+  assert.equal(recs.find((x) => x.kind === 'e').data.companyId, c.id);
+  assert.equal(recs.find((x) => x.kind === 'p').data.pw, 'gas-pw');
+  assert.equal(JSON.parse(R.w.localStorage.getItem('sk2_file_logos'))[c.id], PNG);
+  assert.equal(R.w.localStorage.getItem('sk2_ep'), GAS_EP, '戻せるよう GAS の設定は残す');
+  /* 戻す */
+  await openData(R);
+  R.click('[data-act="d-to-gas"]');
+  await until(() => R.w.localStorage.getItem('sk2_mode') === 'gas');
+  R.click('#tb-list');
+  await until(() => R.rows().length);
+  assert.equal(R.$(`.row[data-id="${a.id}"]`) != null, true);
+  R.stop();
+});
+
+test('接続設定の画面から、GAS を使わずに端末内保存で始められる', async () => {
+  const R = await boot({ ls: { sk2_mode: 'gas' } });
+  assert.ok(R.$('#cfgEp'));
+  R.click('[data-act="use-local"]');
+  await until(() => R.$('#view'));
+  assert.equal(R.w.localStorage.getItem('sk2_mode'), 'local');
+  R.stop();
+});
+
+test('バックアップ：JSON で書き出し、パスワードは選んだときだけ。読み込むと id を振り直して統合する', async () => {
+  const R = await boot({ seed: [{ name: '書き出す会社', stage: 'ES', pw: 'bk-pw' }] });
+  const blobs = [];
+  R.w.URL.createObjectURL = (b) => { blobs.push(b); return 'blob:x'; };
+  R.w.URL.revokeObjectURL = () => {};
+  await openData(R);
+  R.click('[data-act="d-export"]');
+  await until(() => blobs.length === 1);
+  const plain = JSON.parse(await blobs[0].text());
+  assert.equal(plain.format, 'shukatsu-board-export');
+  assert.equal(plain.companies[0].name, '書き出す会社');
+  assert.ok(!JSON.stringify(plain).includes('bk-pw'));
+  R.$('#dPwExport').checked = true;
+  R.click('[data-act="d-export"]');
+  await until(() => blobs.length === 2);
+  assert.ok((await blobs[1].text()).includes('bk-pw'));
+  /* 読み込む（別の端末の書き出しのつもりで、名前を変えて） */
+  const other = JSON.parse(JSON.stringify(plain));
+  other.companies[0].name = '読み込んだ会社';
+  const file = new R.w.File([JSON.stringify(other)], 'b.json', { type: 'application/json' });
+  const input = R.$('#dFile');
+  Object.defineProperty(input, 'files', { value: [file], configurable: true });
+  input.dispatchEvent(new R.w.Event('change', { bubbles: true }));
+  await R.answerWhenAsked();
+  await until(() => /読み込みました/.test(R.toast()));
+  R.click('#tb-list');
+  await until(() => R.rows().length === 2);
+  const ids = R.db().filter((x) => x.kind === 'c').map((x) => x.id);
+  assert.equal(new Set(ids).size, 2);
+  /* 元の会社はそのまま。読み込んだ分は、書き出した id ではなく新しい id で入る */
+  assert.equal(ids.filter((x) => x === other.companies[0].id).length, 1);
+  const added = R.db().find((x) => x.kind === 'c' && x.data.name === '読み込んだ会社');
+  assert.notEqual(added.id, other.companies[0].id);
+  assert.match(added.id, UUID);
+  R.stop();
+});
+
+test('クラウドのデータを完全に消す：つまみを引いて確かめ、サーバーの行を消して同期を止める。端末のデータは残る', async () => {
+  const key = (await imp('../js/e2ee.js')).newSyncKey();
+  const R = await boot({ seed: [{ name: '残る会社', stage: 'ES' }], ls: { sk2_sync_ep: SYNC_EP, sk2_sync_key: key } });
+  await until(() => R.env.DB.raw.prepare('SELECT COUNT(*) AS n FROM records').get().n === 1);
+  await openData(R);
+  R.click('[data-act="d-cloud-delete"]');
+  await until(() => R.env.DB.raw.prepare('SELECT COUNT(*) AS n FROM records').get().n === 0);
+  await until(() => R.w.localStorage.getItem('sk2_sync_key') == null);
+  R.click('[data-act="d-close"]');
+  await until(() => R.$('[data-act="page"]') && R.rows !== null);
+  R.click('#tb-list');
+  await until(() => R.rows().length);
+  assert.deepEqual(R.rows(), ['残る会社']);
+  R.stop();
+});
+
+// ============================================================
+// 監査で見つかったもの
+// ============================================================
+
+test('監査 H2：データの無い端末でも、連携リンクを開いただけではつながない。つなぐ先を見せて確かめ、やめたら何も残さない', async () => {
+  const key = (await imp('../js/e2ee.js')).newSyncKey();
+  const evil = 'https://evil.workers.dev';
+  const asked = [];
+  const R = await boot({ hash: '#sync=' + key + '&ep=' + encodeURIComponent(evil), confirm: (m) => { asked.push(m); return false; } });
+  assert.equal(R.w.location.hash, '');
+  assert.equal(asked.length, 1);
+  assert.ok(asked[0].includes(evil), 'つなぐ先の URL を見せる');
+  assert.match(asked[0], /自分の端末で作ったリンクでなければ/);
+  assert.equal(R.w.localStorage.getItem('sk2_sync_key'), null);
+  assert.equal(R.w.localStorage.getItem('sk2_sync_ep'), null);
+  assert.deepEqual(R.sent, []);
+  R.stop();
+});
+
+test('監査 H2：同期している端末で別の同期先のリンクを開くと、今の同期をやめることを赤い確かめで知らせる', async () => {
+  const key = (await imp('../js/e2ee.js')).newSyncKey();
+  const other = (await imp('../js/e2ee.js')).newSyncKey();
+  const boxes = [];
+  const R = await boot({ ls: { sk2_sync_ep: SYNC_EP, sk2_sync_key: key }, confirm: (m, box) => { boxes.push(box); return false; } });
+  R.w.location.hash = '#sync=' + other + '&ep=' + encodeURIComponent(SYNC_EP);
+  R.w.dispatchEvent(new R.w.HashChangeEvent('hashchange'));
+  await R.answerWhenAsked();
+  assert.equal(boxes.length, 1);
+  assert.equal(R.w.location.hash, '', '開いたままでも、読んだら URL から消す');
+  assert.ok(boxes[0].querySelector('.dlg-ok.red'));
+  assert.match(boxes[0].textContent, /今の同期/);
+  assert.equal(R.w.localStorage.getItem('sk2_sync_key'), key, 'やめたら今の同期のまま');
+  R.stop();
+});
+
+test('監査（低）：連携リンクの欄は伏せ字。控えのある起動で同期を2回走らせない', async () => {
+  const key = (await imp('../js/e2ee.js')).newSyncKey();
+  const R0 = await boot({ seed: [{ name: '控えのある会社', stage: 'ES' }], ls: { sk2_sync_ep: SYNC_EP, sk2_sync_key: key } });
+  await until(() => R0.rows().length);
+  await sleep(50);
+  const ls = {};
+  for (let i = 0; i < R0.w.localStorage.length; i++) { const k = R0.w.localStorage.key(i); ls[k] = R0.w.localStorage.getItem(k); }
+  const env = R0.env;
+  R0.stop();
+  /* 控え（sk2_cache）がある2回目の起動 */
+  const R = await boot({ ls, env });
+  await until(() => R.rows().length);
+  await sleep(100);
+  assert.equal(R.sent.filter((x) => x.url.endsWith('/v1/sync')).length, 1);
+  R.stop();
+  const R2 = await boot();
+  await openData(R2);
+  assert.equal(R2.$('#dLink').type, 'password');
+  R2.stop();
+});
+
+test('監査（低）：外部サービスを OFF にすると、Wikidata・Wikipedia への送り先も止める', async () => {
+  const R = await boot();
+  const c = R.$('#cspNoExt').getAttribute('content');
+  assert.match(c, /connect-src 'self' https:\/\/script\.google\.com/);
+  assert.doesNotMatch(c, /wikidata|wikipedia/);
+  R.stop();
+});
+
+// ============================================================
+// QR でつなぐ
+// ============================================================
+
+const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
+
+test('QR：同期している端末で出すと、連携リンクの QR が出る。しまう・裏に回る・画面を閉じると消える', async () => {
+  const key = (await imp('../js/e2ee.js')).newSyncKey();
+  const R = await boot({ ls: { sk2_sync_ep: SYNC_EP, sk2_sync_key: key } });
+  await openData(R);
+  assert.ok(!R.$('.dqr'), '最初は出さない');
+  R.click('[data-act="d-sync-qr"]');
+  await until(() => R.$('.dqr svg path'));
+  const qr = await imp('../js/qr.js');
+  const link = 'https://example.github.io/shukatsu/v2/#sync=' + key + '&ep=' + encodeURIComponent(SYNC_EP);
+  assert.equal(R.$('.dqr path').getAttribute('d'), qr.qrPath(qr.makeQr(link)));
+  assert.match(R.$('.dataBox').textContent, /写真に撮られ/);
+  R.click('[data-act="d-sync-qr"]');
+  assert.ok(!R.$('.dqr'));
+  R.click('[data-act="d-sync-qr"]');
+  /* 裏に回ったらしまう */
+  Object.defineProperty(R.d, 'hidden', { value: true, configurable: true });
+  R.d.dispatchEvent(new R.w.Event('visibilitychange'));
+  assert.ok(!R.$('.dqr'), '裏に回ったらしまう');
+  Object.defineProperty(R.d, 'hidden', { value: false, configurable: true });
+  R.click('[data-act="d-sync-qr"]');
+  assert.ok(R.$('.dqr'));
+  R.click('[data-act="d-close"]');
+  await openData(R);
+  assert.ok(!R.$('.dqr'), '開き直したら出ていない');
+  R.stop();
+});
+
+test('QR：コピーしたリンクでつなぐ。つなぐ先を確かめてからつなぐ。何もコピーしていなければ欄に貼るよう知らせる', async () => {
+  const key = (await imp('../js/e2ee.js')).newSyncKey();
+  const R = await boot({});
+  await openData(R);
+  R.click('[data-act="d-sync-paste"]');
+  await until(() => /コピーした連携リンクが見つかりません/.test(R.toast()));
+  R.clip.paste = '  https://example.github.io/shukatsu/v2/#sync=' + key + '&ep=' + encodeURIComponent(SYNC_EP) + ' ';
+  R.click('[data-act="d-sync-paste"]');
+  await R.answerWhenAsked();
+  await until(() => R.w.localStorage.getItem('sk2_sync_key') === key);
+  assert.equal(R.w.localStorage.getItem('sk2_sync_ep'), SYNC_EP);
+  await until(() => R.sent.some((x) => x.url === SYNC_EP + '/v1/sync'));
+  R.stop();
+});
+
+test('QR：iPhone の Safari で開いたら、ホーム画面のアプリでつなぐかを聞く。アプリでならリンクをコピーするだけでつながない', async () => {
+  const key = (await imp('../js/e2ee.js')).newSyncKey();
+  const hash = '#sync=' + key + '&ep=' + encodeURIComponent(SYNC_EP);
+  const asked = [];
+  const R = await boot({ ua: IPHONE, hash, confirm: (m) => { asked.push(m); return true; } });
+  await until(() => R.clip.text);
+  assert.match(asked[0], /ホーム画面のアプリ/);
+  assert.equal(R.clip.text, 'https://example.github.io/shukatsu/v2/' + hash);
+  assert.equal(R.w.localStorage.getItem('sk2_sync_key'), null);
+  assert.equal(R.w.location.hash, '');
+  R.stop();
+  /* 「このページでつなぐ」なら、いつもの確かめに進む */
+  const asked2 = [];
+  const R2 = await boot({ ua: IPHONE, hash, confirm: (m) => { asked2.push(m); return asked2.length > 1; } });
+  await until(() => R2.w.localStorage.getItem('sk2_sync_key') === key);
+  assert.match(asked2[1], /つなぐ先/);
+  R2.stop();
+});
+
+test('QR：user_id をコピーすると、worker/scripts/user-id.mjs と同じ値になる', async () => {
+  const e = await imp('../js/e2ee.js');
+  const key = e.newSyncKey();
+  const R = await boot({ ls: { sk2_sync_ep: SYNC_EP, sk2_sync_key: key } });
+  await openData(R);
+  R.click('[data-act="d-uid"]');
+  await until(() => R.clip.text);
+  assert.equal(R.clip.text, await W.sha256Hex((await e.deriveKeys(key)).token));
+  assert.match(R.clip.text, /^[0-9a-f]{64}$/);
+  R.stop();
+});
+
+test('QR：同期先を1つに決めてあれば、URL を入れずに始められ、連携リンクにも同期先を載せない', async () => {
+  const R = await boot({ seed: [{ name: '既定の会社', stage: 'ES' }] });
+  R.sync.SYNC_ENDPOINTS.push(SYNC_EP);
+  try {
+    await openData(R);
+    R.d.querySelector('[data-act="d-close"]').click();
+    await openData(R);
+    assert.ok(!R.$('#dEp'), 'URL の欄を出さない');
+    R.click('[data-act="d-sync-new"]');
+    await until(() => R.$('.dataBox') && /未送信：0件/.test(R.$('.dataBox').textContent));
+    const key = R.w.localStorage.getItem('sk2_sync_key');
+    R.click('[data-act="d-sync-link"]');
+    await until(() => R.clip.text);
+    assert.equal(R.clip.text, 'https://example.github.io/shukatsu/v2/#sync=' + key);
+    assert.deepEqual(R.sync.parseLink('#sync=' + key), { key, ep: SYNC_EP });
+    assert.equal(R.sync.parseLink('#sync=' + key + '&ep=' + encodeURIComponent('https://evil.workers.dev')).error, '同期先の URL が正しくありません。');
+  } finally {
+    R.sync.SYNC_ENDPOINTS.length = 0;
+  }
+  R.stop();
+});
+
+// ============================================================
+// 総点検で見つけた所
+// ============================================================
+
+test('総点検：GAS から取り込むとき、パスワードを取れなかった会社があれば名前を出して確かめる。やめたら切り替えない', async () => {
+  const T = mk({ API_KEY: 'k' });
+  T.api('addCompany', { name: '取れる会社', stage: 'ES', pw: 'ok-pw' });
+  const b = T.api('addCompany', { name: '取れない会社', stage: 'ES', pw: 'ng-pw' }).company;
+  const real = T.ctx.route_;
+  T.ctx.route_ = (p) => (p.action === 'getPassword' && p.args.id === b.id ? JSON.stringify({ ok: false, error: '読めませんでした。' }) : real(p));
+  const asked = [];
+  let go = false;
+  const confirm = (m) => { asked.push(m); return /取れませんでした/.test(m) ? go : true; };
+  const R = await boot({ gas: T, confirm, ls: { sk2_ep: GAS_EP, sk2_key: 'k' } });
+  await until(() => R.rows().length);
+  await openData(R);
+  R.$('#dPwImport').checked = true;
+  R.click('[data-act="d-to-local"]');
+  await R.answerWhenAsked();
+  await sleep(30);
+  assert.match(asked.join('\n'), /1社（取れない会社）のパスワードを取れませんでした/);
+  assert.equal(R.w.localStorage.getItem('sk2_mode'), 'gas', 'やめたら切り替えない');
+  go = true;
+  R.$('#dPwImport').checked = true;
+  R.click('[data-act="d-to-local"]');
+  await R.answerWhenAsked();
+  await until(() => R.w.localStorage.getItem('sk2_mode') === 'local');
+  assert.deepEqual(R.db().filter((x) => x.kind === 'p').map((x) => x.data.pw), ['ok-pw']);
+  R.stop();
+});
+
+test('総点検：端末の容量が足りないときは、追加も読み込みも「書き込めませんでした」と出し、画面も元のまま', async () => {
+  const R = await boot({ seed: [{ name: '前からある会社', stage: 'ES' }] });
+  const P = R.w.Storage.prototype;
+  const real = P.setItem;
+  P.setItem = function (k, v) { if (k === 'sk2_db') throw new Error('QuotaExceededError'); return real.call(this, k, v); };
+  R.click('.row');
+  await until(() => R.$('[data-act="done"]'));
+  R.click('[data-act="done"]');
+  await until(() => /容量が足りず/.test(R.toast()));
+  await until(() => R.$('[data-act="done"]'), 3000);
+  assert.equal(R.db().find((x) => x.kind === 'c').data.status, 'todo');
+  await openData(R);
+  const file = new R.w.File([JSON.stringify({ companies: [{ name: '入らない会社', stage: 'ES' }] })], 'b.json', { type: 'application/json' });
+  const input = R.$('#dFile');
+  Object.defineProperty(input, 'files', { value: [file], configurable: true });
+  R.$('#toast').textContent = '';
+  input.dispatchEvent(new R.w.Event('change', { bubbles: true }));
+  await R.answerWhenAsked();
+  await until(() => /容量が足りず/.test(R.toast()));
+  assert.equal(R.db().filter((x) => x.kind === 'c').length, 1);
+  P.setItem = real;
+  R.stop();
+});

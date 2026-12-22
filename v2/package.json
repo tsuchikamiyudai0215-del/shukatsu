@@ -3,7 +3,7 @@
   "private": true,
   "description": "就活ボード（リニューアル版）",
   "scripts": {
-    "test": "node --test \"test/*.test.js\"",
+    "test": "node --test \"test/*.test.js\" \"../worker/test/*.test.js\"",
     "sync": "node scripts/sync.js",
     "push": "node scripts/sync.js && clasp push --force",
     "push:clean": "node scripts/push-clean.js",
@@ -12,7 +12,7 @@
     "webkit": "node scripts/webkit-check.mjs"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.5"
   },
   "devDependencies": {
     "@google/clasp": "^3.4.1",

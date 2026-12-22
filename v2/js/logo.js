@@ -12,6 +12,28 @@
 import { html, safeUrl, replaceHtml } from './html.js';
 import * as storage from './storage.js';
 import * as store from './store.js';
+import { externalOn } from './prefs.js';
+
+/* 外部サービスが OFF のときに外へ出してよい画像か。端末の中にある画像（data:）だけを通す */
+const isLocalImage = (u) => /^data:image\//i.test(String(u || ''));
+
+/* 外部サービスを OFF にしたときに、外の画像を読ませない読み込みの制限を足す。
+   ページの CSP（index.html）は ON のときのために https: の画像を通しているので、OFF の間はここで絞る。
+   足した制限は外せないので、ON に戻したら読み込み直す */
+export function lockExternalImages() {
+  if (typeof document === 'undefined' || document.getElementById('cspNoExt')) return;
+  const m = document.createElement('meta');
+  m.id = 'cspNoExt';
+  m.httpEquiv = 'Content-Security-Policy';
+  /* 送り先も、ページの制限から Wikidata・Wikipedia を抜いたものに絞る（制限は重ねると狭い方が効く） */
+  const base = document.querySelector('meta[http-equiv="Content-Security-Policy"]');
+  const cs = base ? (/connect-src([^;]*)/.exec(base.getAttribute('content') || '') || [])[1] : '';
+  const connect = String(cs || " 'self'").split(/\s+/).filter((x) => x && !/wikidata\.org|wikipedia\.org/.test(x)).join(' ');
+  m.content = "img-src 'self' data: blob:; connect-src " + connect;
+  document.head.appendChild(m);
+}
+
+export const EXT_OFF_MSG = '外部サービスを使う設定が OFF です。記録タブの下の「データと同期」から ON にできます。';
 
 const L = {};
 
@@ -85,6 +107,8 @@ function isManual(c) { return !!L.files[c.id] || !!c.logoManual; }
 
 export function logoUrl(c) {
   if (L.files[c.id]) return L.files[c.id];
+  /* 外部サービスが OFF なら、保存してある URL のロゴも読みに行かない（読むだけで会社のサイトに伝わるため）。頭文字にする */
+  if (!externalOn()) return isLocalImage(c.logo) ? c.logo : null;
   /* 探して見つからなかった会社は頭文字。ドメインのアイコンは、無くても代わりの絵が出てしまうので使わない */
   if (c.logo === 'none') return null;
   if (c.logo) return c.logo;
@@ -191,8 +215,8 @@ export function logoFailed(img) {
   const c = store.company(b.dataset.id) || { id: b.dataset.id, name: '' };
   const s = parseFloat(b.dataset.sz) || 28;
   const toMono = () => replaceHtml(b, mono(c, s));
-  /* 手動で指定した画像が壊れているときは、勝手に別の画像にしない */
-  if (isManual(c)) return toMono();
+  /* 手動で指定した画像が壊れているときは、勝手に別の画像にしない。外部サービスが OFF なら、ほかの候補も探さない */
+  if (isManual(c) || !externalOn()) return toMono();
 
   const doms = logoDomains(c);
   const chain = doms.map(ddgIcon).concat(doms.map(gIcon));
@@ -225,7 +249,7 @@ function paint(c) {
 /* 画像が読めたら true。1×1 の透明な画像を返すサービスがあるので、小さすぎるものは失敗とみなす */
 function probe(url, ms) {
   return new Promise((resolve) => {
-    if (!url) return resolve(false);
+    if (!url || !externalOn()) return resolve(false);
     const img = new window.Image();
     let done = false;
     const finish = (ok) => { if (done) return; done = true; clearTimeout(t); resolve(ok); };
@@ -249,6 +273,8 @@ let wmPause = 0;
 
 /* soon は、追加の画面の候補のように人が待っているもの。間を空けずに送る（止めている間は送らない） */
 async function getJson(url, soon) {
+  /* OFF のときは、どこにも問い合わせない（会社名が外へ出ないように） */
+  if (!externalOn()) return FAIL;
   const now = Date.now();
   if (wmPause > now) return FAIL;
   if (!soon) {
@@ -375,6 +401,7 @@ function pump() {
 
 /* logo 列が空の会社のロゴを、裏で探して保存する */
 export function hydrate(list) {
+  if (!externalOn()) return;
   list.forEach((c) => {
     if (c.kind === 'mgmt' || c.logo || isManual(c) || L.tried.has(c.id)) return;
     L.tried.add(c.id);
@@ -409,6 +436,7 @@ export async function setManualUrl(id, url) {
 }
 
 export async function refetch(id) {
+  if (!externalOn()) throw new Error(EXT_OFF_MSG);
   delete L.files[id];
   storage.setJson('file_logos', L.files);
   L.tried.add(id);
@@ -506,6 +534,14 @@ export function copyFileLogo(from, to) {
   L.files[to] = L.files[from];
   storage.setJson('file_logos', L.files);
   if (L.onChange) L.onChange();
+}
+
+/** 端末にだけ置いた画像のロゴを、新しい id にも写す（GAS から端末内へ取り込んだとき。前の id の分も残し、GAS に戻せるようにする） */
+export function copyFileLogosById(idMap) {
+  let n = 0;
+  for (const [from, to] of idMap) if (L.files[from] && !L.files[to]) { L.files[to] = L.files[from]; n++; }
+  if (n) storage.setJson('file_logos', L.files);
+  return n;
 }
 
 export function forgetLogo(id) {

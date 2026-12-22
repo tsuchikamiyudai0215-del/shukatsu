@@ -1,0 +1,12 @@
+{
+  "name": "shukatsu-sync-worker",
+  "private": true,
+  "type": "module",
+  "description": "就活ボードの同期サーバー（Cloudflare Workers + D1）。実行時に使う npm のパッケージは無い",
+  "scripts": {
+    "test": "node --test \"test/*.test.js\""
+  },
+  "engines": {
+    "node": ">=22.5"
+  }
+}

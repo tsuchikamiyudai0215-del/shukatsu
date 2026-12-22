@@ -190,7 +190,8 @@ test.afterEach(() => { for (const R of Array.from(running)) R.stop(); });
 // ============================================================
 
 test('接続設定：未設定なら設定画面。URL の形と鍵を確かめ、端末にだけ保存する', async () => {
-  const R = await boot({ config: false });
+  /* 初めての端末は端末内保存で始まる（localui.test.js）。ここは GAS の互換モードを選んだ端末 */
+  const R = await boot({ config: false, ls: { sk2_mode: 'gas' } });
   assert.ok(R.$('#cfgEp'));
   assert.equal(R.$('#tabbar').style.display, 'none');
   R.$('#cfgEp').value = 'https://evil.example/exec';

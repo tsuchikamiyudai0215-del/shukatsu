@@ -9,6 +9,7 @@ import { html, join, setHtml, safeUrl } from '../html.js';
 import { ui, saveUi, isWide, setSetOpen, setOpenInChrome, stagePalette, rememberStage, eventKindPalette, rememberEventKind } from '../state.js';
 import * as store from '../store.js';
 import { call } from '../api.js';
+import { isLocal } from '../prefs.js';
 import { logo, keepLogos, manualValue, setManualUrl, refetch, fromFile, forgetLogo, copyFileLogo } from '../logo.js';
 import { toast, toastUndo, busy, copyText } from '../ui/notice.js';
 import { showSheet, closeSheet, isSheetOpen } from '../ui/sheet.js';
@@ -800,7 +801,9 @@ export const detailActions = {
     const ev = store.events().find((e) => e.id === el.dataset.v);
     const c = current();
     const linked = ev && ev.link === 'due' && c && c.status === 'todo';
-    if (!(await ask({ title: 'この予定を削除しますか？', message: linked ? 'つながっている締切も未定になります。カレンダーからも消えます。' : 'カレンダーからも消えます。', ok: '削除', tone: 'red' }))) return;
+    /* 端末内保存では、カレンダーに予定を入れていない */
+    const gone = (linked ? 'つながっている締切も未定になります。' : '') + (isLocal() ? '元には戻せません。' : 'カレンダーからも消えます。');
+    if (!(await ask({ title: 'この予定を削除しますか？', message: gone, ok: '削除', tone: 'red' }))) return;
     const r = await runBusy('deleteEvent', { id: el.dataset.v }, '予定を削除しました。');
     if (r) renderDetail();
   },

@@ -1,5 +1,6 @@
 /*
- * 接続設定。ウェブアプリの URL と鍵は、この端末にだけ保存する。
+ * 接続設定（GAS の互換モード）。ウェブアプリの URL と鍵は、この端末にだけ保存する。
+ * 端末内保存で使うときは、この画面は出ない。ここから端末内保存へ移ることもできる。
  */
 import { html, setHtml } from '../html.js';
 import { config, saveConfig, validEndpoint, hasConfig } from '../api.js';
@@ -13,7 +14,7 @@ export function renderSetup(msg, canCancel) {
   const side = document.getElementById('side');
   if (side) setHtml(side, html``);
   const c = config();
-  setHtml(app, html`<div class="setup"><div class="setupBox"><div class="setupMark">就活</div><div class="setupLead">Apps Script のウェブアプリの URL と鍵を入れてください。<br>この端末にだけ保存され、ページのソースには残りません。</div>${msg && html`<div class="setupErr">${msg}</div>`}<div class="lab">ウェブアプリの URL</div><input class="f" id="cfgEp" placeholder="https://script.google.com/macros/s/.../exec" value="${c.ep}"><div class="lab">鍵</div><input class="f" id="cfgKey" type="password" autocomplete="off" placeholder="${c.key ? '保存済み（変えるときだけ入力）' : 'スクリプトのプロパティの API_KEY'}" data-enter="setup"><button class="big" style="background:#fff;color:#000" data-act="setup">接続する</button>${canCancel && hasConfig() && html`<button class="big" style="background:rgba(255,255,255,.1);color:var(--text);font-weight:500" data-act="setup-cancel">やめる</button>`}</div></div>`);
+  setHtml(app, html`<div class="setup"><div class="setupBox"><div class="setupMark">就活</div><div class="setupLead">Apps Script のウェブアプリの URL と鍵を入れてください。<br>この端末にだけ保存され、ページのソースには残りません。</div>${msg && html`<div class="setupErr">${msg}</div>`}<div class="lab">ウェブアプリの URL</div><input class="f" id="cfgEp" placeholder="https://script.google.com/macros/s/.../exec" value="${c.ep}"><div class="lab">鍵</div><input class="f" id="cfgKey" type="password" autocomplete="off" placeholder="${c.key ? '保存済み（変えるときだけ入力）' : 'スクリプトのプロパティの API_KEY'}" data-enter="setup"><button class="big" style="background:#fff;color:#000" data-act="setup">接続する</button>${canCancel && hasConfig() && html`<button class="big" style="background:rgba(255,255,255,.1);color:var(--text);font-weight:500" data-act="setup-cancel">やめる</button>`}<button class="gh setupLocal" data-act="use-local">GAS を使わずに、この端末だけで使う</button></div></div>`);
 }
 
 export function renderConnecting() {

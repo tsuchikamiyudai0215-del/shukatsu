@@ -6,6 +6,7 @@ import { ui, TERMS, isTwoCol } from '../state.js';
 import * as store from '../store.js';
 import { termCompanies } from './list.js';
 import { netlog } from '../api.js';
+import { isLocal } from '../prefs.js';
 import { dueInstant } from '../format.js';
 
 /* ng を持たない記録（前に残した分）は、結果の書き出しで見分ける */
@@ -125,8 +126,13 @@ export function renderPassport() {
   const was = view.querySelector('.netlog');
   const logHtml = html`<details class="netlog acc"${was && was.open ? html` open` : ''}><summary>通信の記録（直近${log.length}件）</summary>${log.length ? html`<div class="netrows">${log.map((x) => html`<div class="${isNg(x) ? 'ng' : ''}"><span>${x.t}</span><span>${x.what}${x.bg ? '（裏）' : ''}</span><span>${x.result}</span><span>${x.ms == null ? '' : (x.ms / 1000).toFixed(1) + '秒'}</span></div>`)}</div>` : html`<div class="netrows">まだありません。</div>`}</details>`;
 
-  /* 接続先を変えるのは、本番へ切り替える日くらいなので、目立たない下の方に置く */
-  const out = html`<div class="ptitle">${ui.term} 記録</div><div class="pwrap"><div class="pcol">${A}</div><div class="pcol">${B}</div></div><div class="pacts"><div class="btngroup" role="group" aria-label="記録の操作"><button type="button" data-act="swap-terms">${TERMS[1]}を先に並べる</button><span class="gsep" aria-hidden="true"></span><button type="button" data-act="setup-open">接続先を変える</button></div></div>${logHtml}`;
+  /* 接続先を変えるのは、本番へ切り替える日くらいなので、目立たない下の方に置く。
+     データの置き場所・同期・書き出しなどは「データと同期」にまとめる。GAS の互換モードでは、接続先の隣に別の列で置く */
+  const dataBtn = html`<button type="button" data-act="data-open">データと同期</button>`;
+  const acts = isLocal()
+    ? html`<div class="pacts"><div class="btngroup" role="group" aria-label="記録の操作"><button type="button" data-act="swap-terms">${TERMS[1]}を先に並べる</button><span class="gsep" aria-hidden="true"></span>${dataBtn}</div></div>`
+    : html`<div class="pacts"><div class="btngroup" role="group" aria-label="記録の操作"><button type="button" data-act="swap-terms">${TERMS[1]}を先に並べる</button><span class="gsep" aria-hidden="true"></span><button type="button" data-act="setup-open">接続先を変える</button></div></div><div class="pacts"><div class="btngroup" role="group" aria-label="データの操作">${dataBtn}</div></div>`;
+  const out = html`<div class="ptitle">${ui.term} 記録</div><div class="pwrap"><div class="pcol">${A}</div><div class="pcol">${B}</div></div>${acts}${logHtml}`;
   if (!(view === lastPassView && out.s === lastPassHtml && view.querySelector('.pwrap'))) {
     setHtml(view, out);
     lastPassView = view;

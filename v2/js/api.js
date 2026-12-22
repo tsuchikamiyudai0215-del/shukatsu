@@ -1,15 +1,25 @@
 /*
- * GAS のウェブアプリとの通信。
+ * データの読み書きの窓口。
+ * 端末内モード（初めての端末）は js/local/backend.js がその場で答え、GAS の互換モードはウェブアプリへ送る。
+ * どちらも同じ操作名・同じ返事の形なので、画面（store.js）は違いを気にしない。
  * ウェブアプリの URL と鍵は、この端末の保存領域にだけ置く（ページのソースには残さない）。
  * Content-Type を text/plain にすると、事前の確認（preflight）無しで送れる。
  */
 import * as storage from './storage.js';
+import { isLocal } from './prefs.js';
+import { route as localRoute } from './local/backend.js';
 
 export function config() {
   return { ep: storage.get('ep', ''), key: storage.get('key', '') };
 }
 
+/* 端末内モードは設定が要らない。GAS の互換モードだけ URL と鍵を見る */
 export function hasConfig() {
+  if (isLocal()) return true;
+  return hasGasConfig();
+}
+
+export function hasGasConfig() {
   const c = config();
   return !!(c.ep && c.key);
 }
@@ -120,6 +130,11 @@ async function once(action, args, opts, cancel) {
     /* Apps Script が止まったり混み合ったりすると、HTML のエラーページが返る */
     throw /<html/i.test(text) ? transient('GAS でエラーが起きました。少し待ってから試してください。') : new Error('応答の形が違います。');
   }
+  return interpret(j, opts);
+}
+
+/* 返事の中身を読む。GAS でも端末内でも同じ形（{ ok, error, conflict, company, events }）なので、ここで1つにまとめる */
+function interpret(j, opts) {
   /* "null" や数字だけの応答も読めてしまうので、形を確かめる。そのまま進むと、あとで中身を読むところで止まる */
   if (!j || typeof j !== 'object') throw new Error('応答の形が違います。');
   /* 「ok」なのに、あるはずの中身（一覧なら companies、保存なら company）が無いことがある。届いたとはみなさず、やり直す */
@@ -196,6 +211,16 @@ function hedged(action, args, opts) {
  * ・hedge を付けると、返事が遅いときにもう1本並べて出す（読むだけの通信に）
  */
 export async function call(action, args, opts = {}) {
+  /* 端末内モード：その場で処理する。通信が無いので、やり直しも打ち切りも要らない */
+  if (isLocal()) {
+    await Promise.resolve();
+    return interpret(localRoute(action, args || {}), opts);
+  }
+  return callGas(action, args, opts);
+}
+
+/* GAS へ送る。端末内モードのときも、GAS から取り込むときにだけ使う */
+export async function callGas(action, args, opts = {}) {
   const times = opts.keepalive ? 0 : Math.max(0, opts.retry || 0);
   for (let n = 0; ; n++) {
     try {

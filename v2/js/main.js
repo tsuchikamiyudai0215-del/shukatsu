@@ -9,7 +9,10 @@ import { html, setHtml } from './html.js';
 import { ui, resetUi, saveUi, TERMS, swapTerms, isWide, unbindMedia, setSetOpen } from './state.js';
 import * as store from './store.js';
 import { hasConfig, clearConfig, note, netlogRaw, abortStale } from './api.js';
-import { resetLogos, hydrate, logoLoaded, logoFailed, onLogoChange, importLegacyManual, collectLogos, markReadyLogos } from './logo.js';
+import { resetLogos, hydrate, logoLoaded, logoFailed, onLogoChange, importLegacyManual, collectLogos, markReadyLogos, lockExternalImages } from './logo.js';
+import { initPrefs, isLocal, externalOn, setMode } from './prefs.js';
+import * as sync from './sync/engine.js';
+import * as localDb from './local/db.js';
 import { toast, staleShow, staleHide, busy, clearNoticeTimers } from './ui/notice.js';
 import { initSheet, closeSheet, closeThen, dropSheet, isSheetOpen } from './ui/sheet.js';
 import { attachLiquid } from './ui/liquid.js';
@@ -29,6 +32,7 @@ let detailMod = null, detailLoading = null;
 let addMod = null, addLoading = null;
 let searchMod = null, searchLoading = null;
 let setupMod = null, setupLoading = null;
+let dataMod = null, dataLoading = null;
 
 /* 読み込みに失敗したら控えを空に戻し、次に押したときにもう一度読みに行く。
    残したままだと、圏外で一度失敗しただけで再読み込みするまで開けなくなる */
@@ -71,6 +75,49 @@ function loadSetup() {
   if (setupMod) return Promise.resolve(setupMod);
   if (!setupLoading) setupLoading = retryable(import('./views/setup.js').then((m) => { setupMod = m; return m; }), () => { setupLoading = null; });
   return setupLoading;
+}
+
+/* 「データと同期」の画面。めったに開かないので、押したときに読み込む */
+function loadData() {
+  if (dataMod) return Promise.resolve(dataMod);
+  if (!dataLoading) {
+    dataLoading = retryable(import('./views/data.js').then((m) => {
+      dataMod = m;
+      Object.assign(actions, m.dataActions);
+      m.setDataHooks({ restart: restartData, close: closeData, reload: () => window.location.reload() });
+      return m;
+    }), () => { dataLoading = null; });
+  }
+  return dataLoading;
+}
+
+/* 置き場所を変えた・読み込んだ・同期でつないだあとに、データを読み直して一覧から描き直す */
+async function restartData() {
+  store.clearData();
+  resetLogos();
+  ui.openId = null;
+  dropStashes();
+  dropSheet();
+  resetShellRefs();
+  setHtml(document.getElementById('app'), html``);
+  if (!hasConfig()) { stopTickTimer(); (await loadSetup()).renderSetup(); return; }
+  try {
+    await store.refresh();
+    lastFetch = Date.now();
+  } catch (e) {
+    if (e.unauthorized) { (await loadSetup()).renderSetup(e.message); return; }
+    showLoadError(e);
+    return;
+  }
+  renderAll(true);
+  sync.syncNow('切り替え');
+}
+
+/* 「データと同期」を閉じる */
+function closeData() {
+  resetShellRefs();
+  setHtml(document.getElementById('app'), html``);
+  renderAll(true);
 }
 
 function warmViewsAfterPaint() {
@@ -471,6 +518,8 @@ function refresh(quiet) {
 async function refreshOnce(quiet) {
   if (!quiet) staleShow();
   try {
+    /* 端末内モードで同期を使っていれば、先にクラウドと合わせる（失敗しても端末の分で描く） */
+    if (sync.enabled()) await sync.syncNow(quiet ? '戻った' : '更新');
     await store.refresh();
     lastFetch = Date.now();
     staleHide();
@@ -615,6 +664,12 @@ const actions = {
     });
   },
   setup: () => connect(),
+  'data-open': () => {
+    const open = (m) => { ui.openId = null; dropStashes(); dropSheet(); resetShellRefs(); m.renderData(); };
+    return dataMod ? open(dataMod) : loadData().then(open);
+  },
+  /* 接続設定の画面から、GAS を使わずに端末内保存で始める */
+  'use-local': () => { setMode('local'); ['cache', 'outbox'].forEach((k) => { try { window.localStorage.removeItem('sk2_' + k); } catch (e) { /* 何もしない */ } }); return restartData(); },
   'setup-open': () => {
     const open = (m) => { ui.openId = null; dropStashes(); dropSheet(); resetShellRefs(); m.renderSetup('', true); };
     return setupMod ? open(setupMod) : loadSetup().then(open);
@@ -685,6 +740,12 @@ function onInput(e) {
 function onChange(e) {
   const k = e.target.dataset && e.target.dataset.change;
   if (!k) return;
+  if (k.startsWith('d-')) {
+    const t = e.target;
+    loadData().then((m) => (Object.prototype.hasOwnProperty.call(m.dataChanges, k) ? m.dataChanges[k](t) : undefined))
+      .catch((err) => toast(err.message || 'うまくいきませんでした。'));
+    return;
+  }
   if (detailMod && Object.prototype.hasOwnProperty.call(detailMod.detailChanges, k)) {
     detailMod.detailChanges[k](e.target);
   } else {
@@ -860,6 +921,14 @@ function closedSheet() {
   syncTickTimer();
 }
 
+/* URL のフラグメントに同期キーがあれば読み、すぐ消す。無ければ null */
+function takeSyncLink() {
+  const h = window.location.hash || '';
+  if (!/(^#|&)sync=/.test(h)) return null;
+  try { window.history.replaceState(null, '', window.location.pathname + window.location.search); } catch (e) { /* 何もしない */ }
+  return sync.parseLink(h);
+}
+
 export function start() {
   cleanups = [];
   booted = false;
@@ -883,6 +952,14 @@ export function start() {
   stopTickTimer();
   enterTimer = splashTimer = resumeTimer = focusTimer = stashTimer = 0;
   refreshing = null;
+  /* 初めての端末は端末内保存で始める。前から GAS でつないでいた端末は GAS のまま（prefs.js） */
+  initPrefs();
+  /* 外部サービスが OFF の間は、外の画像を読ませない */
+  if (!externalOn()) lockExternalImages();
+  /* 連携リンク（#sync=…）は読んだらすぐ URL から消す（履歴やスクリーンショットに鍵を残さない） */
+  const link = takeSyncLink();
+  sync.resetSync();
+  localDb.reset();
   resetUi();
   store.resetStore();
   resetLogos();
@@ -896,6 +973,10 @@ export function start() {
   /* 最初の描画は boot が行う。それより後の変化だけをここで描き直す */
   store.onChange(() => { if (hasConfig() && document.getElementById('view')) renderAll(); });
   store.onError(onStoreError);
+  /* ほかの端末の変更を取り込んだら、手元の一覧を読み直して描き直す */
+  sync.onRemoteChange(() => { store.refresh().catch(() => {}); });
+  /* 書き換えたら少し待ってから送る。オフラインでも書き換えは端末に残り、次の機会に送る */
+  cleanups.push(localDb.onWrite(() => sync.schedule()));
   onLogoChange(() => renderAll());
   if (detailMod) detailMod.onDetailRerender((changed) => renderAll(!!changed));
   cleanups.push(initSheet(closedSheet));
@@ -930,9 +1011,13 @@ export function start() {
       /* 「取り消す」の待ち中の操作は端末に控えてあるので送らない（マイページを少し見て戻っても取り消せる）。
          閉じるとき（pagehide）は全部送る */
       store.flush(true, { keepDurable: true });
+      /* 裏に回る前に、まだ送っていない変更を送っておく（スマホは裏に回ると止まるため） */
+      if (sync.enabled() && localDb.outbox().length) sync.syncNow('裏へ');
       return;
     }
     syncTickTimer();
+    /* 戻ったら、ほかの端末の変更を取りに行く */
+    if (sync.enabled()) sync.syncNow('戻った');
     /* 裏にいる間に止まっていた通信は、時計も止まっていて打ち切られていない。ここで打ち切ってやり直させる */
     abortStale();
     if (!isEditing() && hasConfig() && document.getElementById('view')) {
@@ -953,6 +1038,13 @@ export function start() {
     }
   });
   listen(window, 'pagehide', () => store.flush(true));
+  /* 開いたまま連携リンクを開いたとき（# の後ろだけ変わるので読み込み直さない）も、読んで URL から消す */
+  listen(window, 'hashchange', () => {
+    const l = takeSyncLink();
+    if (l) loadData().then((m) => m.joinSync(l, { opened: true }));
+  });
+  /* オンラインに戻ったら、すぐ送って取る */
+  listen(window, 'online', () => { if (sync.enabled()) sync.syncNow('オンライン'); });
   let wasWide = isWide();
   listen(window, 'resize', () => {
     if (isWide() === wasWide) return;
@@ -966,7 +1058,12 @@ export function start() {
   keyboardWatch();
   syncTickTimer();
 
-  const ready = boot();
+  const ready = boot().then(() => {
+    if (link) return loadData().then((m) => m.joinSync(link, { opened: true }));
+    /* 控えがあった起動は、さっきの取り直しで同期している。2回走らせない */
+    if (sync.enabled() && Date.now() - (Number(sync.meta().last) || 0) > 5000) sync.syncNow('起動');
+    return undefined;
+  });
   return {
     ready,
     stop() {
@@ -985,6 +1082,7 @@ export function start() {
       resetListCache();
       resetPassportCache();
       store.resetStore();
+      sync.resetSync();
       if (addMod) addMod.resetAdd();
       if (searchMod) searchMod.resetSearch();
       clearNoticeTimers();
