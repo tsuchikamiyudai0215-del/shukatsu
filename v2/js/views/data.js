@@ -409,7 +409,8 @@ const acts = {
     const done = sync.startNew(ep);
     renderData();
     await done;
-    renderData(sync.status().error);
+    /* 待っている間に一覧へ戻っていたら、引き戻さない（失敗は人のアイコンの印で分かる） */
+    if (document.querySelector('.dataView')) renderData(sync.status().error);
   },
 
   'w-signup': () => renderWelcome(true),

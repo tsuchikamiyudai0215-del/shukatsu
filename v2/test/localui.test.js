@@ -989,6 +989,115 @@ test('ログインを決めてあるかの返事：待っている間に GAS へ
   R.stop();
 });
 
+/* 選んだ通信だけを、合図するまで待たせる。待たせている間に別の操作が重なったときの確かめ用 */
+function holdNet(R, pick) {
+  const f = R.w.fetch;
+  const h = { waiting: 0, go: null };
+  const gate = new Promise((r) => { h.go = () => { R.w.fetch = f; r(); }; });
+  R.w.fetch = async (url, o) => {
+    if (pick(String(url).replace(SYNC_EP, ''), o)) { h.waiting++; await gate; }
+    return f(url, o);
+  };
+  return h;
+}
+
+test('同期の途中でクラウドが消されたと分かって止まったら、その知らせを、打ち切られた同期が消さない', async () => {
+  const env = { DB: D1.makeD1(), OPEN_REGISTRATION: '1' };
+  const R = await loggedIn(env, () => true);
+  const { ep, key } = R.sync.syncConfig();
+  const { token } = await e2ee.deriveKeys(key);
+  await R.w.fetch(ep + '/v1/data', { method: 'DELETE', headers: { Authorization: 'Bearer ' + token } });
+  const h = holdNet(R, (p) => p === '/v1/sync');
+  const run = R.sync.syncNow('test');
+  await until(() => h.waiting);
+  assert.equal(await R.sync.checkLogin(), true);
+  h.go();
+  await run;
+  assert.match(R.sync.status().error, /クラウド上のデータが消された/);
+  assert.ok(R.$('#acct').classList.contains('warn'));
+  R.stop();
+});
+
+test('ログアウト：続けて走る同期の途中でやめたら、1回目の同期の知らせを戻さない', async () => {
+  const env = { DB: D1.makeD1(), OPEN_REGISTRATION: '1' };
+  const R = await loggedIn(env, () => true);
+  env.MAX_RECORDS = '1';
+  await (await imp('../js/store.js')).run('addCompany', { name: 'あふれる会社', stage: 'ES' });
+  let n = 0;
+  const h = holdNet(R, (p) => p === '/v1/sync' && ++n === 2);
+  const run = R.sync.syncNow('test');
+  R.sync.syncNow('続けて');
+  await until(() => h.waiting);
+  R.sync.clearSync();
+  h.go();
+  await run;
+  assert.equal(R.sync.status().error, '');
+  assert.equal(R.$('#acct').classList.contains('warn'), false);
+  R.stop();
+});
+
+test('登録：失敗したあと別のアカウントを使って端末のデータを消したら、次の登録に前の会社を戻さない', async () => {
+  const env = { DB: D1.makeD1(), OPEN_REGISTRATION: '1' };
+  const PW = 'correct horse battery';
+  const db = await imp('../js/local/db.js');
+  const R = await loggedIn(env, () => true);
+  const other = R.sync.syncConfig();
+  R.sync.clearSync();
+  await assert.rejects(R.sync.signUp(SYNC_EP, 'taro', PW), /使われています/);
+  R.sync.setSync(other.ep, other.key);
+  R.sync.clearSync();
+  db.wipe();
+  await R.sync.signUp(SYNC_EP, 'jiro', PW);
+  assert.equal(R.sync.loginId(), 'jiro');
+  assert.deepEqual(live(R), []);
+  R.stop();
+});
+
+test('登録・同期の開始：待っている間に別のアカウントへつなぎ替えたら、そのアカウントのログインを書き換えない', async () => {
+  const env = { DB: D1.makeD1(), OPEN_REGISTRATION: '1' };
+  const PW = 'correct horse battery';
+  const R = await loggedIn(env, () => true);
+  const other = R.sync.syncConfig();
+  const logins = () => env.DB.raw.prepare('SELECT user_id, name FROM logins').all();
+  const before = logins();
+  const begin = { signUp: () => R.sync.signUp(SYNC_EP, 'jiro', PW), startNew: () => R.sync.startNew(SYNC_EP) };
+  for (const k of Object.keys(begin)) {
+    R.sync.clearSync();
+    const h = holdNet(R, (p) => p === '/v1/sync');
+    const run = begin[k]().then(() => '', (e) => e.message);
+    await until(() => h.waiting);
+    R.sync.setSync(other.ep, other.key);
+    R.sync.keepLoginId('taro');
+    h.go();
+    const msg = await run;
+    if (k === 'signUp') assert.match(msg, /登録をやめました/);
+    assert.equal(R.sync.syncConfig().key, other.key, k);
+    assert.equal(R.sync.loginId(), 'taro', k);
+    assert.equal(R.sync.loginSet(), '1', k);
+    assert.deepEqual(logins(), before, k);
+  }
+  R.stop();
+});
+
+test('同期の開始：待っている間に一覧へ戻ったら、終わってもアカウントの画面へ引き戻さない', async () => {
+  const env = { DB: D1.makeD1(), OPEN_REGISTRATION: '1' };
+  const R = await boot({ env, seed: [{ name: 'A社', stage: 'ES' }] });
+  await openData(R);
+  R.$('#dEp').value = SYNC_EP;
+  const h = holdNet(R, (p) => p === '/v1/sync');
+  R.click('[data-act="d-sync-new"]');
+  await until(() => h.waiting);
+  R.click('[data-act="d-close"]');
+  assert.ok(R.$('#view'));
+  h.go();
+  await R.sync.whenIdle();
+  await sleep(30);
+  assert.ok(R.$('#view'));
+  assert.ok(!R.$('.dataView'));
+  assert.equal(R.sync.loginSet(), '0');
+  R.stop();
+});
+
 test('連携リンク：使えない鍵や空の先に「置き換え」でつなごうとしても、手元のデータを消さない', async () => {
   const e = await imp('../js/e2ee.js');
   for (const [open, why] of [['0', /使えません/], ['1', /読めるデータがありません/]]) {

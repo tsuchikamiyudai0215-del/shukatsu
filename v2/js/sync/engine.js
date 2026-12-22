@@ -118,6 +118,9 @@ export function setSync(ep, key) {
     storage.setJson('sync_meta', { cursor: 0, offset: 0 });
     ['sync_login', 'login_set'].forEach(storage.remove);
   }
+  /* 別のアカウントにつないだら、途中で終わった登録の鍵は忘れる。あとでその鍵をまた使うと、サーバーに残っている前の会社が、
+     端末から消したあとでも次の登録に入ってしまう */
+  if (S.draft && S.draft.key !== key) S.draft = null;
   S.keys = null;
   nextEpoch();
   S.lastError = '';
@@ -127,9 +130,11 @@ export function setSync(ep, key) {
    作ったばかりの鍵なのでログインはまだ無いと分かっている。サーバーには聞かない */
 export async function startNew(ep) {
   db.markAllDirty();
-  setSync(ep, newSyncKey());
+  const key = newSyncKey();
+  setSync(ep, key);
   await syncNow('始める');
-  if (enabled() && meta().last) storage.set('login_set', '0');
+  /* 待っている間につなぎ替えていたら、今つながっているのは別のアカウント。ログインがあるかもしれない */
+  if (enabled() && syncConfig().key === key && meta().last) storage.set('login_set', '0');
 }
 
 /* 前の続きの目印を捨てて、次の同期で全部を取り直させる（「置き換え」でつなぎ直したときなど） */
@@ -372,7 +377,7 @@ export function syncNow(reason) {
   if (S.running) { S.again = true; return S.running; }
   const me = S.owner = {};
   S.running = (async () => {
-    let changed = false;
+    let changed = false, stopped = false;
     try {
       let warn = '';
       do {
@@ -387,10 +392,14 @@ export function syncNow(reason) {
           if (S.owner !== me) return false;
           /* つなぎ替えたなら、新しい先で始めからやり直す。やめたなら、そこで終わる */
           S.again = enabled();
+          stopped = !S.again;
         }
       } while (S.again);
-      S.lastError = warn;
-      S.offline = false;
+      /* やめたあとの知らせ（クラウドが消された、など）は、やめた側が決めてある。やめる前の結果で上書きしない */
+      if (!stopped) {
+        S.lastError = warn;
+        S.offline = false;
+      }
     } catch (e) {
       S.offline = !!e.offline;
       S.lastError = e.message || '同期できませんでした。';
@@ -531,6 +540,8 @@ export async function signUp(ep, id, password) {
   S.draft = { ep, key };
   try {
     await syncNow('登録');
+    /* 待っている間に連携リンクなどで別のアカウントにつながっていたら、続けるとそのアカウントのログインを書き換えてしまう */
+    if (syncConfig().key !== key) throw new Error('つなぎ先が変わったので、登録をやめました。');
     if (!meta().last) throw new Error(S.lastError || '登録できませんでした。');
     await setLogin(id, password);
   } catch (e) {
