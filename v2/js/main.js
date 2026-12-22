@@ -725,6 +725,16 @@ function onClick(e) {
   }
 }
 
+/* ID とパスワードの欄はフォームにして、送信で受ける。ボタンの押下で受けると、
+   iPhone や Chrome の「パスワードを保存」が出ず、キーボードの「開く」でも進めない */
+function onSubmit(e) {
+  const name = e.target.dataset && e.target.dataset.submit;
+  if (!name) return;
+  e.preventDefault();
+  if (!Object.prototype.hasOwnProperty.call(actions, name)) return;
+  Promise.resolve(actions[name](e.target, e)).catch((err) => { busy(false); toast(err.message || 'うまくいきませんでした。'); });
+}
+
 function onInput(e) {
   const k = e.target.dataset && e.target.dataset.input;
   if (k === 'suggest') {
@@ -989,6 +999,7 @@ export function start() {
   listen(document, 'click', onClick);
   listen(document, 'input', onInput);
   listen(document, 'change', onChange);
+  listen(document, 'submit', onSubmit);
   listen(document, 'keydown', onKey);
   listen(document, 'toggle', onToggle, true);
   /* ロゴの読み込み。img の load と error は泡立たないので、捕まえる側で受ける */

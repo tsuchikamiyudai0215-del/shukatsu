@@ -1,7 +1,7 @@
 /*
  * 「データと同期」の画面。記録タブの下から開く。
  *   ・データの置き場所（端末内／GAS の互換モード）と、GAS からの取り込み・GAS への戻し
- *   ・同期（エンドツーエンド暗号化）：同期キーを作る・ほかの端末をつなぐ（QR・リンク）・やめる・クラウドのデータを消す
+ *   ・同期（エンドツーエンド暗号化）：同期キーを作る・ほかの端末をつなぐ（ログイン・QR・リンク）・やめる・クラウドのデータを消す
  *   ・外部サービス（ロゴ探し・会社名の候補）の ON / OFF
  *   ・JSON の書き出しと読み込み
  *   ・説明と免責
@@ -17,7 +17,7 @@ import { parseImport, importInto, exportData } from '../local/transfer.js';
 import { isLocal, setMode, externalOn, setExternal } from '../prefs.js';
 import { hasGasConfig, callGas } from '../api.js';
 import * as sync from '../sync/engine.js';
-import { newSyncKey } from '../e2ee.js';
+import { newSyncKey, newLoginPassword, LOGIN_PW_MIN } from '../e2ee.js';
 import { copyFileLogosById, lockExternalImages } from '../logo.js';
 import { makeQr, qrPath } from '../qr.js';
 
@@ -74,23 +74,43 @@ function placeSection() {
   const rows = local
     ? html`${rowBtn('d-to-gas', hasGasConfig() ? 'GAS の互換モードに戻す' : 'GAS の互換モードにする', 'blue')}`
     : html`${rowBtn('d-to-local', 'GAS のデータを取り込んで端末内に切り替える', 'blue')}`;
-  return section('building', '#0A84FF', 'データの置き場所', html`<div class="ig-body">${note('今の置き場所：' + now)}${local && note('ログインも接続設定も要りません。オフラインでも追加・編集・削除ができます。カレンダーへの自動登録と Drive のフォルダ作りは、GAS の互換モードだけの機能です。')}${!local && html`<label class="dcheck"><input type="checkbox" id="dPwImport"> パスワードも取り込む（1社ずつ取りに行くので時間がかかります）</label>`}</div>${rows}`);
+  return section('building', '#0A84FF', 'データの置き場所', html`<div class="ig-body">${note('今の置き場所：' + now)}${local && note('この端末だけで使うなら、ログインも接続設定も要りません。オフラインでも追加・編集・削除ができます。カレンダーへの自動登録と Drive のフォルダ作りは、GAS の互換モードだけの機能です。')}${!local && html`<label class="dcheck"><input type="checkbox" id="dPwImport"> パスワードも取り込む（1社ずつ取りに行くので時間がかかります）</label>`}</div>${rows}`);
 }
 
 /* 連携リンクでつなぐ行 */
 const joinRows = () => html`${rowBtn('d-sync-paste', 'コピーしたリンクでつなぐ', 'blue')}<div class="ig-body"><div class="lab">連携リンクを貼ってつなぐ</div><input class="f" id="dLink" type="password" autocomplete="off" placeholder="https://…#sync=…"></div>${rowBtn('d-sync-join', 'この端末をつなぐ', 'blue')}`;
 
+/* 同期先の URL の欄。決まった同期先があるときは出さない */
+const epField = () => !sync.defaultEndpoint() && html`<div class="lab">同期先（Cloudflare Workers の URL）</div><input class="f" id="dEp" inputmode="url" autocomplete="off" placeholder="https://〜.workers.dev" value="${sync.syncConfig().ep}">`;
+const epValue = () => (val('dEp') || sync.defaultEndpoint()).replace(/\/+$/, '');
+
+/* ID とパスワードの欄。name と autocomplete は、端末のパスワード保存に「ログインの欄」と分かってもらうために付ける */
+const loginForm = (act, opts) => html`<form class="ig-body dform" data-submit="${act}"><input class="f" id="dLoginId" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" aria-label="ID" placeholder="ID" value="${opts.id || ''}"><input class="f" id="dLoginPw" name="password" type="password" autocomplete="${opts.fresh ? 'new-password' : 'current-password'}" aria-label="パスワード" placeholder="${opts.fresh ? 'パスワード（' + LOGIN_PW_MIN + '文字以上）' : 'パスワード'}"><label class="dcheck"><input type="checkbox" id="dPwShow" data-change="d-pwshow"> パスワードを表示する</label>${opts.fresh && html`<button type="button" class="dgen" data-act="d-login-gen">強いパスワードを作る</button>`}<button type="submit" class="big">${opts.ok}</button></form>`;
+
+/* ほかの端末で決めた ID とパスワードでつなぐ */
+const loginRows = () => html`<div class="ig-body">${note('ほかの端末で決めた ID とパスワードを入れると、同じデータが出ます。')}${iosTab() && note('ホーム画面のアプリで使うなら、ここではなく、アプリの中でログインしてください。')}${epField()}</div>${loginForm('d-login', { ok: 'ログイン' })}`;
+
+/* ログインを使わないつなぎ方。ふだんは要らないので、たたんでおく */
+const more = (title, body, open) => html`<details class="dmore"${open ? html` open` : ''}><summary>${title}</summary>${body}</details>`;
+
+/* 同期している端末で、ログインの ID とパスワードを決める */
+function loginSetup() {
+  const id = sync.loginId();
+  const form = loginForm('d-login-set', { fresh: true, id, ok: id ? 'この内容に変える' : '決める' });
+  if (id) return html`<div class="ig-body">${note('ログインの ID：' + id)}${note('ほかの端末では、この ID とパスワードでログインします。')}</div>${more('ID やパスワードを変える', html`<div class="ig-body">${note('パスワードを忘れたときも、ここで決め直せます。前のものは使えなくなりますが、もうつないである端末はそのまま使えます。')}</div>${form}${rowBtn('d-login-remove', 'ログインを使うのをやめる', 'red')}`)}`;
+  return html`<div class="ig-body">${note('ID とパスワードを決めると、ほかの端末ではログインするだけで同じデータが出ます。もう別の端末で決めてあれば、ここで決める必要はありません（決めると、前のものは使えなくなります）。')}${note('パスワードを知っている人は、データを全部読めます。ほかで使っているものは使わないでください。')}</div>${form}`;
+}
+
 function syncSection() {
   /* GAS の互換モードの端末でも、つなぐ口は出す。iPhone のホーム画面のアプリは QR やリンクから直接開けず、
      ここが無いと、先に GAS から取り込むしかない。すると同じ会社が別の id で入り、統合で二重になる */
-  if (!isLocal()) return section('key', '#30D158', '同期（エンドツーエンド暗号化）', html`<div class="ig-body">${note('ほかの端末で同期を始めてあれば、その端末とつなげます。つなぐと、この端末は端末内保存に切り替わり、つないだ先のデータになります。')}</div>${joinRows()}`);
+  if (!isLocal()) return section('key', '#30D158', '同期（エンドツーエンド暗号化）', html`<div class="ig-body">${note('ほかの端末で同期を始めてあれば、その端末とつなげます。つなぐと、この端末は端末内保存に切り替わり、つないだ先のデータになります。')}</div>${loginRows()}${more('リンクでつなぐ', joinRows())}`);
   const c = sync.syncConfig();
   const st = sync.status();
   if (!st.enabled) {
-    const dep = sync.defaultEndpoint();
-    return section('key', '#30D158', '同期（エンドツーエンド暗号化）', html`<div class="ig-body">${note('ほかの端末と同じデータを使うときだけ設定します。データはこの端末で暗号化してから送るので、同期先のサーバーにも中身は読めません。')}${!dep && html`<div class="lab">同期先（Cloudflare Workers の URL）</div><input class="f" id="dEp" inputmode="url" autocomplete="off" placeholder="https://〜.workers.dev" value="${c.ep}">`}</div>${rowBtn('d-sync-new', '同期キーを作って始める', 'blue')}<div class="ig-body">${note('ほかの端末で始めているときは、その端末の「つなぐ QR を出す」をこの端末のカメラで読みます。')}</div>${joinRows()}`);
+    return section('key', '#30D158', '同期（エンドツーエンド暗号化）', html`<div class="ig-body">${note('ほかの端末と同じデータを使うときだけ設定します。データはこの端末で暗号化してから送るので、同期先のサーバーにも中身は読めません。')}</div>${loginRows()}${rowBtn('d-sync-new', 'はじめて使う（この端末から同期を始める）', 'blue')}${more('QR やリンクでつなぐ', html`<div class="ig-body">${note('同期している端末の「つなぐ QR を出す」を、この端末のカメラで読みます。')}</div>${joinRows()}`)}`);
   }
-  return section('key', '#30D158', '同期（エンドツーエンド暗号化）', html`<div class="ig-body">${note('同期先：' + c.ep)}${note('未送信：' + st.pending + '件　最後の同期：' + fmtTime(st.last))}${st.error && html`<div class="dnote derr">${st.error}</div>`}</div>${rowBtn('d-sync-now', '今すぐ同期する', 'blue')}${rowBtn('d-sync-qr', qrOpen ? 'QR をしまう' : 'ほかの端末をつなぐ QR を出す', 'blue')}${qrOpen && qrBlock()}${rowBtn('d-sync-link', 'ほかの端末をつなぐリンクをコピー', 'blue')}<div class="ig-body">${note('同期サーバーを自分で置いたときは、サーバーの ALLOWED_USER_IDS にこの端末の user_id を入れると使えるようになります（中身も鍵も分からない値です）。')}</div>${rowBtn('d-uid', 'user_id をコピー', 'blue')}${rowBtn('d-sync-stop', 'この端末の同期をやめる', 'red')}${rowBtn('d-cloud-delete', 'クラウド上のデータを完全に消す', 'red')}`);
+  return section('key', '#30D158', '同期（エンドツーエンド暗号化）', html`<div class="ig-body">${note('同期先：' + c.ep)}${note('未送信：' + st.pending + '件　最後の同期：' + fmtTime(st.last))}${st.error && html`<div class="dnote derr">${st.error}</div>`}</div>${rowBtn('d-sync-now', '今すぐ同期する', 'blue')}${loginSetup()}${more('QR やリンクでつなぐ', html`${rowBtn('d-sync-qr', qrOpen ? 'QR をしまう' : 'ほかの端末をつなぐ QR を出す', 'blue')}${qrOpen && qrBlock()}${rowBtn('d-sync-link', 'ほかの端末をつなぐリンクをコピー', 'blue')}`, qrOpen)}<div class="ig-body">${note('同期サーバーを自分で置いたときは、サーバーの ALLOWED_USER_IDS にこの端末の user_id を入れると使えるようになります（中身も鍵も分からない値です）。')}</div>${rowBtn('d-uid', 'user_id をコピー', 'blue')}${rowBtn('d-sync-stop', 'この端末の同期をやめる', 'red')}${rowBtn('d-cloud-delete', 'クラウド上のデータを完全に消す', 'red')}`);
 }
 
 function extSection() {
@@ -103,7 +123,7 @@ function backupSection() {
 }
 
 function aboutSection() {
-  return section('flag', '#8E8E93', '説明と免責', html`<div class="ig-body"><details class="dabout"><summary>読む</summary><p>データは最初、この端末のブラウザの保存領域にだけ置きます。パスワードも含めて暗号化せずに置くので、この端末を使える人には見られることがあります。ブラウザのデータを消す・アプリを消す・端末をなくすと、データも消えます。ときどき JSON で書き出してください。</p><p>同期を使うと、データはこの端末で AES-256-GCM で暗号化してから送ります。暗号化の鍵は同期キーから作り、端末の外には出しません。同期先のサーバーが受け取るのは、ランダムな id・時刻・暗号文と、使う人を見分けるための値（同期キーから作りますが、暗号化の鍵は分かりません）です。通信なので、IP アドレスも同期先に伝わります。</p><p>同期キー（連携リンク）を知っている人は、データを全部読めます。自分の端末にだけ渡してください。同期キーをなくすと、クラウドの暗号文から元に戻す方法はありません（運営者にも戻せません）。</p><p>「クラウド上のデータを完全に消す」は、暗号文と削除の印をサーバーから消します。サーバーの会社（Cloudflare）の復元用の控えには最長7日ほど残ることがありますが、中身は暗号文のままです。使えなくした印として、使う人を見分ける値だけは残します。その同期キーはもう使えなくなり、ほかの端末も次に同期したときに止まります。この端末のデータは残ります。</p><p>人から送られた連携リンクではつながないでください。リンクを作った人に、そのあと入れたデータを読まれます。</p><p>このアプリは、作った人が自分で使うためのものです。データの消失や、同期先のサービスの止まりなどについて保証はしません。わざと、または重い不注意で損害を与えたときなど、法律で責任を負う場合は別です。</p></details></div>`);
+  return section('flag', '#8E8E93', '説明と免責', html`<div class="ig-body"><details class="dabout"><summary>読む</summary><p>データは最初、この端末のブラウザの保存領域にだけ置きます。パスワードも含めて暗号化せずに置くので、この端末を使える人には見られることがあります。ブラウザのデータを消す・アプリを消す・端末をなくすと、データも消えます。ときどき JSON で書き出してください。</p><p>同期を使うと、データはこの端末で AES-256-GCM で暗号化してから送ります。暗号化の鍵は同期キーから作り、端末の外には出しません。同期先のサーバーが受け取るのは、ランダムな id・時刻・暗号文と、使う人を見分けるための値（同期キーから作りますが、暗号化の鍵は分かりません）です。通信なので、IP アドレスも同期先に伝わります。</p><p>ログインの ID とパスワードを決めると、ID を変換した値、パスワードから作ったログインの印、パスワードから作った鍵で包んだ同期キーも同期先に置きます。パスワードそのものは送りません。ただし、当てられやすいパスワードだと、サーバーの中身を手に入れた人にデータを読まれるおそれがあります。</p><p>ログインの ID とパスワード、または同期キー（連携リンク）を知っている人は、データを全部読めます。自分だけで使ってください。パスワードを忘れても、つないである端末があれば決め直せます。つないである端末が1台も無く、パスワードも同期キーも分からなくなると、クラウドの暗号文から元に戻す方法はありません（運営者にも戻せません）。</p><p>「クラウド上のデータを完全に消す」は、暗号文と削除の印をサーバーから消します。サーバーの会社（Cloudflare）の復元用の控えには最長7日ほど残ることがありますが、中身は暗号文のままです。使えなくした印として、使う人を見分ける値だけは残します。ログインの ID とパスワードも消え、その同期キーはもう使えなくなり、ほかの端末も次に同期したときに止まります。この端末のデータは残ります。</p><p>人から送られた連携リンクではつながないでください。リンクを作った人に、そのあと入れたデータを読まれます。</p><p>このアプリは、作った人が自分で使うためのものです。データの消失や、同期先のサービスの止まりなどについて保証はしません。わざと、または重い不注意で損害を与えたときなど、法律で責任を負う場合は別です。</p></details></div>`);
 }
 
 export function renderData(msg) {
@@ -112,12 +132,18 @@ export function renderData(msg) {
   if (dock) dock.style.display = 'none';
   const side = document.getElementById('side');
   if (side) setHtml(side, html``);
-  setHtml(app, html`<div class="setup dataView"><div class="setupBox dataBox"><div class="setupMark">データと同期</div>${msg && html`<div class="setupErr">${msg}</div>`}${placeSection()}${syncSection()}${extSection()}${backupSection()}${aboutSection()}<button class="big dclose" data-act="d-close">戻る</button></div></div>`);
+  setHtml(app, html`<div class="setup dataView"><div class="setupBox dataBox"><div class="setupMark">データと同期</div>${msg && html`<div class="setupErr">${msg}</div>`}${syncSection()}${placeSection()}${extSection()}${backupSection()}${aboutSection()}<button class="big dclose" data-act="d-close">戻る</button></div></div>`);
 }
 
 function val(id) {
   const el = document.getElementById(id);
   return el ? String(el.value || '').trim() : '';
+}
+function showPw(on) {
+  const el = document.getElementById('dLoginPw');
+  const box = document.getElementById('dPwShow');
+  if (el) el.type = on ? 'text' : 'password';
+  if (box) box.checked = on;
 }
 function checked(id) {
   const el = document.getElementById(id);
@@ -158,11 +184,12 @@ export async function joinSync(link, opts) {
       return false;
     }
   }
-  /* リンクを開いただけでつながないよう、必ずつなぐ先を見せて確かめる。人から送られたリンクでつなぐと、
+  /* 自分で ID とパスワードを入れたとき（opts.login）は、つなぐ先を自分で選んでいるので聞かない。
+     リンクを開いただけでつながないよう、必ずつなぐ先を見せて確かめる。人から送られたリンクでつなぐと、
      そのあと入れる会社やパスワードが、リンクを作った人の鍵で暗号化されて、その人のサーバーへ送られてしまう */
   const cur = sync.syncConfig();
   const switching = sync.enabled() && (cur.ep !== link.ep || cur.key !== link.key);
-  const go = await ask({
+  const go = (opts && opts.login) || await ask({
     title: 'この同期先につなぎますか？',
     message: 'つなぐ先：' + link.ep + '。これからのデータは、このリンクの同期キーで暗号化してここへ送ります。自分の端末で作ったリンクでなければ、つながないでください（作った人にデータを全部読まれます）。' +
       (switching ? '今の同期（' + cur.ep + '）はやめます。' : ''),
@@ -175,13 +202,14 @@ export async function joinSync(link, opts) {
     if (!ok) return false;
   }
   const local = isLocal();
-  const how = await askHow('つなぐ先');
+  const how = await askHow(opts && opts.login ? 'クラウド' : 'つなぐ先');
   if (!how) return false;
   db.reset();
   if (!local) { setMode('local'); dropModeCaches(); }
   /* 統合は、送る印を付け切ってからつなぐ（付け切れなければ、つながずに止まる）。置き換えは、つないでから消す */
   if (how !== 'replace') db.markAllDirty();
   sync.setSync(link.ep, link.key);
+  if (link.id) sync.keepLoginId(link.id);
   if (how === 'replace') { db.wipe(); dropModeCaches(); }
   /* 置き換えたら、同じ同期先のつなぎ直しでも、前の続きからではなく全部を取り直す（でないと手元が空のまま） */
   if (how === 'replace') sync.restartCursor();
@@ -244,9 +272,9 @@ const acts = {
   },
 
   'd-sync-new': async () => {
-    const ep = (val('dEp') || sync.defaultEndpoint()).replace(/\/+$/, '');
+    const ep = epValue();
     if (!sync.validSyncEndpoint(ep)) { toast('同期先の URL は https://〜.workers.dev の形です。'); return; }
-    const ok = await ask({ title: '同期を始めますか？', message: '新しい同期キーを作り、この端末のデータを暗号化して送ります。同期キーをなくすと、クラウドから元に戻す方法はありません。始めたら、ほかの端末をつなぐリンクを控えてください。', ok: '始める' });
+    const ok = await ask({ title: '同期を始めますか？', message: '新しい同期キーを作り、この端末のデータを暗号化して送ります。同期キーをなくすと、クラウドから元に戻す方法はありません。始めたら、ログインの ID とパスワードを決めてください。', ok: '始める' });
     if (!ok) return;
     db.reset();
     db.markAllDirty();
@@ -254,6 +282,44 @@ const acts = {
     renderData();
     await sync.syncNow('始める');
     renderData(sync.status().error);
+  },
+
+  'd-login': async () => {
+    const id = val('dLoginId'), pw = val('dLoginPw');
+    if (!id || !pw) { toast('ID とパスワードを入れてください。'); return; }
+    busy(true);
+    let link;
+    try { link = await sync.login(epValue(), id, pw); } finally { busy(false); }
+    const done = await joinSync(link, { login: true });
+    /* うまくいったら、そのまま一覧でデータを見せる。だめなら理由をこの画面に出す */
+    if (done && sync.status().error) renderData(sync.status().error);
+  },
+
+  'd-login-set': async () => {
+    const id = val('dLoginId'), pw = val('dLoginPw');
+    if (!id || !pw) { toast('ID とパスワードを入れてください。'); return; }
+    /* 表示したままだと、端末のパスワード保存が「パスワードの欄」と気付かない */
+    showPw(false);
+    busy(true);
+    try { await sync.setLogin(id, pw); } finally { busy(false); }
+    renderData();
+    toast('決めました。ほかの端末でログインできます。', true);
+  },
+
+  'd-login-gen': () => {
+    const el = document.getElementById('dLoginPw');
+    if (!el) return;
+    el.value = newLoginPassword();
+    showPw(true);
+    toast('作りました。忘れないように控えてください。', true);
+  },
+
+  'd-login-remove': async () => {
+    const ok = await ask({ title: 'ログインを使うのをやめますか？', message: 'この ID とパスワードでは、もうログインできなくなります。つないである端末の同期とデータはそのままです。', ok: 'やめる', tone: 'red' });
+    if (!ok) return;
+    busy(true);
+    try { await sync.removeLogin(); } finally { busy(false); }
+    renderData();
   },
 
   'd-sync-join': async () => {
@@ -299,7 +365,7 @@ const acts = {
   },
 
   'd-sync-stop': async () => {
-    const ok = await ask({ title: 'この端末の同期をやめますか？', message: 'この端末のデータは残ります。クラウドのデータとほかの端末はそのままです。同期キーをほかに控えていなければ、もうつなぎ直せません。', ok: 'やめる', tone: 'red' });
+    const ok = await ask({ title: 'この端末の同期をやめますか？', message: 'この端末のデータは残ります。クラウドのデータとほかの端末はそのままです。' + (sync.loginId() ? 'つなぎ直すときは、ID とパスワードでログインします。' : 'ログインの ID とパスワードを決めていないか、連携リンクを控えていなければ、もうつなぎ直せません。'), ok: 'やめる', tone: 'red' });
     if (!ok) return;
     sync.clearSync();
     closeQr();
@@ -307,7 +373,7 @@ const acts = {
   },
 
   'd-cloud-delete': async () => {
-    const ok = await ask({ title: 'クラウド上のデータを完全に消しますか？', message: '暗号文と削除の印をサーバーから消し、この端末の同期も止めます。サーバーの会社の復元用の控えには最長7日ほど残ることがありますが、中身は暗号文のままです。この端末のデータは残ります。この同期キーはもう使えなくなり、ほかの端末も次に同期したときに止まります。元には戻せません。', slide: '引いて完全に消す', tone: 'red' });
+    const ok = await ask({ title: 'クラウド上のデータを完全に消しますか？', message: '暗号文と削除の印をサーバーから消し、この端末の同期も止めます。サーバーの会社の復元用の控えには最長7日ほど残ることがありますが、中身は暗号文のままです。この端末のデータは残ります。この同期キーとログインの ID・パスワードはもう使えなくなり、ほかの端末も次に同期したときに止まります。元には戻せません。', slide: '引いて完全に消す', tone: 'red' });
     if (!ok) return;
     busy(true);
     try {
@@ -402,4 +468,4 @@ export async function importFile(input) {
 /* main.js の data-act の表に足す */
 export const dataActions = acts;
 
-export const dataChanges = { 'd-file': (el) => importFile(el) };
+export const dataChanges = { 'd-file': (el) => importFile(el), 'd-pwshow': (el) => showPw(el.checked) };

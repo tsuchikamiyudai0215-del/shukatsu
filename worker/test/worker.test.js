@@ -491,3 +491,103 @@ test('Worker（総点検）：毎日の片付けは、100人分あっても1回�
   assert.equal(E.DB.raw.prepare('SELECT pruned_sut AS s FROM users WHERE user_id = ?').get(await sha256Hex(toks[7])).s, suts[7]);
   assert.equal(await cleanup(invocation(E), T0), 0);
 });
+
+// ============================================================
+// ログイン（ID とパスワードで、包んだ同期キーを受け取る）
+// ============================================================
+
+const wrapped = () => ({ iv: b64u(randomBytes(12)), ct: b64u(randomBytes(48)) });
+const loginBody = (name, auth) => Object.assign({ name, auth }, wrapped());
+const L = { path: '/v1/login' };
+
+test('ログイン：決めた ID と印が合うときだけ、包んだ同期キーを返す。違うときは理由を分けずに断る', async () => {
+  const E = env();
+  const t = token(), name = token(), auth = token();
+  assert.equal((await call(E, t, loginBody(name, auth), { ...L, method: 'PUT' })).j.error, 'sync_first', '同期していない人は決められない');
+  await call(E, t, { since: 0 });
+  const b = loginBody(name, auth);
+  assert.equal((await call(E, t, b, { ...L, method: 'PUT' })).status, 200);
+  const ok = await call(E, null, { name, auth }, L);
+  assert.deepEqual(ok.j, { ok: true, iv: b.iv, ct: b.ct });
+  const wrong = await call(E, null, { name, auth: token() }, L);
+  const none = await call(E, null, { name: token(), auth }, L);
+  assert.equal(wrong.status, 401);
+  assert.deepEqual(wrong.j, none.j, 'ID があるかどうかは分からない');
+  /* 印もトークンも、そのままの形ではどこにも残らない */
+  const dump = JSON.stringify(E.DB.raw.prepare('SELECT * FROM logins').all()) + JSON.stringify(E.DB.raw.prepare('SELECT * FROM hits').all());
+  assert.ok(!dump.includes(auth) && !dump.includes(t));
+});
+
+test('ログイン：形の違うもの・トークンの無い設定・よそのオリジンは断る', async () => {
+  const E = env();
+  const t = token();
+  await call(E, t, { since: 0 });
+  assert.equal((await call(E, null, loginBody(token(), token()), { ...L, method: 'PUT' })).status, 401);
+  assert.equal((await call(E, null, null, { ...L, method: 'DELETE' })).status, 401);
+  for (const bad of [{}, [], { name: 'x', auth: token() }, { name: token() }]) assert.equal((await call(E, null, bad, L)).status, 400);
+  for (const p of [{ iv: 'a' }, { ct: 'a'.repeat(63) }, { name: 1 }, { auth: null }]) {
+    assert.equal((await call(E, t, Object.assign(loginBody(token(), token()), p), { ...L, method: 'PUT' })).status, 400);
+  }
+  assert.equal((await call(E, null, 'x'.repeat(3000), L)).status, 413);
+  assert.equal((await call(E, null, { name: token(), auth: token() }, { ...L, origin: 'https://evil.example' })).status, 403);
+  assert.equal((await call(E, null, null, { ...L, method: 'GET' })).status, 404);
+  assert.match(corsMethods(await handle(new Request('https://x.workers.dev/v1/login', { method: 'OPTIONS', headers: { Origin: ORIGIN } }), invocation(E), T0)), /PUT/);
+});
+const corsMethods = (res) => res.headers.get('Access-Control-Allow-Methods');
+
+test('ログイン：決め直すと前のものは使えない。ほかの人の ID は奪えず、そのとき自分の前の分は残る', async () => {
+  const E = env();
+  const a = token(), b = token(), nameA = token(), nameB = token(), authA = token(), authB = token();
+  for (const t of [a, b]) await call(E, t, { since: 0 });
+  await call(E, a, loginBody(nameA, authA), { ...L, method: 'PUT' });
+  await call(E, b, loginBody(nameB, authB), { ...L, method: 'PUT' });
+  const steal = await call(E, b, loginBody(nameA, authB), { ...L, method: 'PUT' });
+  assert.equal(steal.status, 409);
+  assert.equal(steal.j.error, 'taken');
+  assert.equal((await call(E, null, { name: nameA, auth: authA }, L)).status, 200);
+  assert.equal((await call(E, null, { name: nameB, auth: authB }, L)).status, 200);
+  /* 同じ ID でパスワードだけ変える */
+  const auth2 = token();
+  await call(E, a, loginBody(nameA, auth2), { ...L, method: 'PUT' });
+  assert.equal((await call(E, null, { name: nameA, auth: authA }, L)).status, 401);
+  assert.equal((await call(E, null, { name: nameA, auth: auth2 }, L)).status, 200);
+  /* ID も変える */
+  const name2 = token();
+  await call(E, a, loginBody(name2, auth2), { ...L, method: 'PUT' });
+  assert.equal((await call(E, null, { name: nameA, auth: auth2 }, L)).status, 401);
+  assert.equal(E.DB.raw.prepare('SELECT COUNT(*) AS n FROM logins').get().n, 2, '1人に1つ');
+  /* やめる */
+  assert.equal((await call(E, a, null, { ...L, method: 'DELETE' })).status, 200);
+  assert.equal((await call(E, null, { name: name2, auth: auth2 }, L)).status, 401);
+  assert.equal((await call(E, null, { name: nameB, auth: authB }, L)).status, 200, 'ほかの人の分は消えない');
+});
+
+test('ログイン：試せる回数は ID ごとに1日30回、IP ごとに1分10回。IP を変えても、毎日の片付けをはさんでも数えは続く', async () => {
+  const E = env();
+  const t = token(), name = token(), auth = token();
+  await call(E, t, { since: 0 });
+  await call(E, t, loginBody(name, auth), { ...L, method: 'PUT' });
+  const day = Math.floor(T0 / 86400000) * 86400000;
+  for (let i = 0; i < 30; i++) assert.equal((await call(E, null, { name, auth: token() }, { ...L, ip: '10.0.0.' + i, now: day + i * 1000 })).status, 401);
+  await cleanup(invocation(E), day + 20 * 3600000);
+  const over = await call(E, null, { name, auth }, { ...L, ip: '10.0.1.1', now: day + 21 * 3600000 });
+  assert.equal(over.status, 429, '合っていても断る');
+  assert.equal((await call(E, t, { since: 0 }, { now: day + 21 * 3600000 })).status, 200, 'もうつないである端末の同期は止まらない');
+  assert.equal((await call(E, null, { name, auth }, { ...L, now: day + 86400000 + 1000 })).status, 200, '次の日は試せる');
+  const st = [];
+  for (let i = 0; i < 11; i++) st.push((await call(E, null, { name: token(), auth }, { ...L, ip: '10.9.9.9' })).status);
+  assert.deepEqual(st, Array(10).fill(401).concat(429));
+});
+
+test('ログイン：「完全に消す」でログインも消え、もう決められない。許していない人はログインでも使えない', async () => {
+  const E = env();
+  const t = token(), name = token(), auth = token();
+  await call(E, t, { since: 0 });
+  await call(E, t, loginBody(name, auth), { ...L, method: 'PUT' });
+  const closed = Object.assign({}, E, { OPEN_REGISTRATION: '0', ALLOWED_USER_IDS: 'f'.repeat(64) });
+  assert.equal((await call(closed, null, { name, auth }, L)).status, 403);
+  await call(E, t, null, { path: '/v1/data', method: 'DELETE' });
+  assert.equal(E.DB.raw.prepare('SELECT COUNT(*) AS n FROM logins').get().n, 0);
+  assert.equal((await call(E, null, { name, auth }, L)).status, 401);
+  assert.equal((await call(E, t, loginBody(name, auth), { ...L, method: 'PUT' })).status, 410);
+});

@@ -96,3 +96,51 @@ test('E2EE：base64url の読み書き', () => {
   assert.throws(() => E.fromB64u('ab+c'));
   assert.throws(() => E.fromB64u('a'));
 });
+
+test('ログイン：ID とパスワードから、サーバーへ送る印と、取り出せない「包む鍵」を分けて作る。大文字・全角・前後の空白の違いは同じとみなす', async () => {
+  const a = await E.deriveLogin('Yudai.S', 'correct horse battery');
+  const b = await E.deriveLogin(' ｙudai.s ', 'correct horse battery ');
+  assert.equal(a.id, 'yudai.s');
+  assert.equal(a.name, b.name);
+  assert.equal(a.auth, b.auth);
+  for (const v of [a.name, a.auth]) assert.match(v, /^[A-Za-z0-9_-]{43}$/);
+  assert.equal(a.wrapKey.extractable, false);
+  const other = await E.deriveLogin('someone', 'correct horse battery');
+  assert.notEqual(other.auth, a.auth, '同じパスワードでも、ID が違えば別の値');
+  assert.notEqual((await E.deriveLogin('yudai.s', 'Correct horse battery')).auth, a.auth);
+  /* 前の版で決めたログインが使えなくならないよう、作り方を変えていないことを決まった値で確かめる */
+  const { pbkdf2Sync, hkdfSync, createHash } = require('node:crypto');
+  const master = pbkdf2Sync('correct horse battery', 'shukatsu-board/login/v1/pw/yudai.s', 600000, 32, 'sha256');
+  assert.equal(a.auth, Buffer.from(hkdfSync('sha256', master, 'shukatsu-board/e2ee/v1', 'shukatsu-board/login-auth', 32)).toString('base64url'));
+  assert.equal(a.name, createHash('sha256').update('shukatsu-board/login/v1/name/yudai.s').digest('base64url'));
+});
+
+test('ログイン：包んだ同期キーは、同じ ID とパスワードでだけ開ける。書き換えや、別の ID への差し替えは開けない', async () => {
+  const key = E.newSyncKey();
+  const me = await E.deriveLogin('me.id', 'correct horse battery');
+  const box = await E.wrapSyncKey(me, key);
+  assert.equal(box.iv.length, 16);
+  assert.equal(box.ct.length, 64);
+  assert.equal(await E.unwrapSyncKey(me, box), key);
+  assert.equal(await E.unwrapSyncKey(await E.deriveLogin('me.id', 'correct horse battery'), box), key);
+  await assert.rejects(() => E.unwrapSyncKey({ ...me, name: 'x' }, box));
+  const u = E.fromB64u(box.ct); u[0] ^= 1;
+  await assert.rejects(() => E.unwrapSyncKey(me, { iv: box.iv, ct: E.b64u(u) }), /開けませんでした/);
+  const wrong = await E.deriveLogin('me.id', 'correct horse batterz');
+  await assert.rejects(() => E.unwrapSyncKey(wrong, box));
+});
+
+test('ログイン：弱いパスワードと形の違う ID は断り、自動で作ったものは通る', () => {
+  for (const bad of ['short-pw-1', 'aaaaaaaaaaaaaa', 'my-Password-2026', 'taro-taro-x9k2', '123456789012', 'shukatsu-board-9']) {
+    assert.throws(() => E.checkLoginPassword('taro', bad), /パスワード/, bad);
+  }
+  for (const bad of ['', 'ab', 'a b c', 'x'.repeat(65)]) assert.throws(() => E.parseLoginId(bad), /ID/);
+  const seen = new Set();
+  for (let i = 0; i < 50; i++) {
+    const p = E.newLoginPassword();
+    assert.match(p, /^([a-hj-km-np-z2-9]{4}-){4}[a-hj-km-np-z2-9]{4}$/);
+    E.checkLoginPassword('taro', p);
+    seen.add(p);
+  }
+  assert.equal(seen.size, 50);
+});

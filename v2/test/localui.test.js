@@ -654,3 +654,84 @@ test('総点検：端末の容量が足りないときは、追加も読み込�
   P.setItem = real;
   R.stop();
 });
+
+/* フォームの送信。ボタンを押すのと同じ */
+const submit = (R, name) => R.$(`form[data-submit="${name}"] button[type="submit"]`).click();
+
+test('ログイン：1台目で ID とパスワードを決め、まっさらな2台目は一覧のボタンから入って、ログインするだけでデータが出る', async () => {
+  const env = { DB: D1 ? D1.makeD1() : null, OPEN_REGISTRATION: '1' };
+  const A = await boot({ env, seed: [{ name: 'ログインの会社', stage: 'ES', pw: 'my-pw' }] });
+  await openData(A);
+  A.$('#dEp').value = SYNC_EP;
+  A.click('[data-act="d-sync-new"]');
+  await until(() => A.$('form[data-submit="d-login-set"]') && /未送信：0件/.test(A.$('.dataBox').textContent));
+  assert.equal(A.$('#dLoginPw').getAttribute('autocomplete'), 'new-password');
+  A.$('#dLoginId').value = 'Taro';
+  A.$('#dLoginPw').value = 'short';
+  submit(A, 'd-login-set');
+  await until(() => /12文字以上/.test(A.toast()));
+  assert.equal(A.$('#dLoginId').value, 'Taro', '断られても、入れた分は残す');
+  A.click('[data-act="d-login-gen"]');
+  const pw = A.$('#dLoginPw').value;
+  assert.match(pw, /^(\w{4}-){4}\w{4}$/);
+  assert.equal(A.$('#dLoginPw').type, 'text', '控えられるように見せる');
+  submit(A, 'd-login-set');
+  assert.equal(A.$('#dLoginPw').type, 'password', '送るときは隠す');
+  await until(() => /ログインの ID：taro/.test(A.$('.dataBox').textContent));
+  const put = A.sent.find((x) => x.url === SYNC_EP + '/v1/login');
+  for (const s of ['taro', pw, A.w.localStorage.getItem('sk2_sync_key')]) assert.ok(!put.body.includes(s), s);
+  assert.ok(!JSON.stringify(Object.assign({}, A.w.localStorage)).includes(pw), 'パスワードは端末に残さない');
+  A.stop();
+
+  const asked = [];
+  const B = await boot({ env, confirm: (m) => { asked.push(m); return true; } });
+  B.click('.emptyNote [data-act="data-open"]');
+  await until(() => B.$('form[data-submit="d-login"]'));
+  assert.equal(B.$('#dLoginPw').getAttribute('autocomplete'), 'current-password');
+  B.$('#dEp').value = SYNC_EP;
+  B.$('#dLoginId').value = 'taro';
+  B.$('#dLoginPw').value = 'wrong-password-x';
+  submit(B, 'd-login');
+  await until(() => /ID かパスワードが違います/.test(B.toast()));
+  assert.equal(B.w.localStorage.getItem('sk2_sync_key'), null);
+  B.$('#dLoginPw').value = pw;
+  submit(B, 'd-login');
+  await until(() => B.rows().includes('ログインの会社'));
+  assert.deepEqual(asked, [], '何も聞かずに出る');
+  assert.equal(B.w.localStorage.getItem('sk2_sync_login'), 'taro');
+  assert.ok(!B.$('.emptyNote [data-act="data-open"]'));
+  B.stop();
+});
+
+test('ログイン：この端末にデータがあれば、統合か置き換えかを聞く。GAS の互換モードの端末は、切り替えてよいかも聞く', async () => {
+  const e = await imp('../js/e2ee.js');
+  const env = { DB: D1.makeD1(), OPEN_REGISTRATION: '1' };
+  const PW = 'correct horse battery';
+  const A = await boot({ env, seed: [{ name: 'クラウドの会社', stage: 'ES' }], ls: { sk2_sync_ep: SYNC_EP, sk2_sync_key: e.newSyncKey() } });
+  await A.sync.syncNow('test');
+  await A.sync.setLogin('taro', PW);
+  A.stop();
+  const go = async (R) => {
+    await openData(R);
+    R.$('#dEp').value = SYNC_EP;
+    R.$('#dLoginId').value = 'taro';
+    R.$('#dLoginPw').value = PW;
+    submit(R, 'd-login');
+    await R.answerWhenAsked();
+  };
+  const asked = [];
+  const B = await boot({ env, seed: [{ name: '手元の会社', stage: 'ES' }], confirm: (m) => { asked.push(m); return true; } });
+  await go(B);
+  await until(() => B.db().filter((x) => x.kind === 'c').length === 2);
+  assert.equal(asked.length, 1);
+  assert.match(asked[0], /統合.*クラウド/);
+  B.stop();
+  const T = mk({ API_KEY: 'k' });
+  T.api('addCompany', { name: 'シートの会社', stage: 'ES' });
+  const asked2 = [];
+  const C = await boot({ env, gas: T, ls: { sk2_ep: GAS_EP, sk2_key: 'k' }, confirm: (m) => { asked2.push(m); return true; } });
+  await go(C);
+  await until(() => C.w.localStorage.getItem('sk2_mode') === 'local' && C.db().length >= 1);
+  assert.match(asked2[0], /GAS の互換モード/);
+  C.stop();
+});

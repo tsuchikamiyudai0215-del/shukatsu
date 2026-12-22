@@ -31,6 +31,19 @@ CREATE TABLE IF NOT EXISTS hits (
   PRIMARY KEY (k, win)
 );
 
+-- ログイン（ID とパスワード）で同期キーを受け取るための控え。1人に1つ。
+-- ID もパスワードも端末でハッシュや鍵に変えてから届くので、そのままの形ではどこにも無い。
+CREATE TABLE IF NOT EXISTS logins (
+  name TEXT PRIMARY KEY,                   -- ID の SHA-256（端末で計算した base64url）
+  user_id TEXT NOT NULL,
+  verifier TEXT NOT NULL,                  -- パスワードから作った「ログインの印」の SHA-256（16進）
+  iv TEXT NOT NULL,                        -- 同期キーを包んだときの IV
+  ct TEXT NOT NULL,                        -- パスワードから作った鍵で包んだ同期キー。サーバーには開けない
+  updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS logins_by_user ON logins (user_id);
+
 -- 「クラウド上のデータを完全に消す」で消した user_id。同期をやめていない端末から送られても、データを作り直さない
 CREATE TABLE IF NOT EXISTS revoked (
   user_id TEXT PRIMARY KEY,

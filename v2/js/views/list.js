@@ -6,6 +6,7 @@ import { html, join, setHtml } from '../html.js';
 import { ui, saveUi } from '../state.js';
 import * as store from '../store.js';
 import { isLocal } from '../prefs.js';
+import { enabled as syncOn } from '../sync/engine.js';
 import { logo, keepLogos, collectLogos } from '../logo.js';
 import { rem, dueRem, dueInstant, since, fdate, ftime, instant, evActive, evOngoing, evEndAt, evTile, evShort, byStart } from '../format.js';
 
@@ -256,7 +257,7 @@ export function renderList(onEmptyReset) {
   if (agenda[0]) top = heroHtml(agenda[0], now);
   else if (!store.companies().length) {
     /* 端末内保存には接続設定が無い。GAS の互換モードのときだけ、つなぎ先の間違いを疑えるようにする */
-    top = html`<div class="emptyNote">まだ会社が登録されていません。<br>下の＋から追加できます。${!isLocal() && html`<button class="gh" style="display:block;margin:14px auto 0" data-act="reset-cfg">接続設定をやり直す</button>`}</div>`;
+    top = html`<div class="emptyNote">まだ会社が登録されていません。<br>下の＋から追加できます。${!isLocal() && html`<button class="gh" style="display:block;margin:14px auto 0" data-act="reset-cfg">接続設定をやり直す</button>`}${isLocal() && !syncOn() && html`<button class="gh" style="display:block;margin:14px auto 0" data-act="data-open">ログインしてほかの端末のデータを出す</button>`}</div>`;
   } else top = html`<div style="color:var(--dim);font-size:14px;padding:20px 0">予定も締切もありません。</div>`;
 
   const lanes = G.map((g) => {

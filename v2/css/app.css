@@ -1494,6 +1494,15 @@ details.acc.acc-moving:not(.acc-closing) > :not(summary){animation:optIn .36s va
 .dcheck{display:flex;align-items:center;gap:10px;font-size:14px;color:var(--text);margin-top:10px}
 .dcheck input{flex:none;width:18px;height:18px;margin:0;accent-color:var(--blue)}
 .dabout summary{cursor:pointer;color:var(--blue);font-size:15px}
+.dform .f{margin-bottom:10px}
+.dform .big{margin-top:14px}
+.dform .dcheck{margin-top:2px}
+.dgen{display:block;margin-top:10px;padding:8px 0;background:none;border:none;color:var(--blue);font-size:15px;cursor:pointer}
+/* たたんだ「ほかの方法」。中の行も、まとまりの直下にあるときと同じ見た目にする */
+.dmore{margin:0 18px;border-top:1px solid var(--ios-sep)}
+.dmore > summary{cursor:pointer;color:var(--blue);font-size:15px;padding:14px 0}
+.dmore .ig-body{padding:14px 0;border-top:1px solid var(--ios-sep)}
+.dmore .irow{width:100%;border-top:1px solid var(--ios-sep)}
 /* QR は白地に黒でないと読めない端末があるので、暗い見た目でも白い台に載せる */
 .dqr{margin:10px auto 4px;width:min(260px,70vw);padding:0;border-radius:14px;overflow:hidden;background:#fff}
 .dqr svg{display:block;width:100%;height:auto}

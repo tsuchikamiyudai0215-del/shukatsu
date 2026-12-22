@@ -3,9 +3,13 @@
  *
  * ゼロ知識：サーバーに来るのは、ランダムな id・時刻・IV・暗号文だけ。暗号化鍵は端末の外に出ないので、
  * ここではどの会社を受けているかも、予定か会社かも分からない。
+ * ログインを使う人だけ、ID のハッシュ・ログインの印・パスワードから作った鍵で包んだ同期キーも預かる。
  *
  *   POST   /v1/sync   送る（push）と差分を取る（since 以降）を1往復で
  *   DELETE /v1/data   自分のデータを全部、物理的に消す
+ *   PUT    /v1/login  ログインの ID とパスワードを決める（変える）
+ *   DELETE /v1/login  ログインをやめる
+ *   POST   /v1/login  ログインする。包んだ同期キーを返す（これだけはトークンが要らない）
  *   GET    /v1/health 生きているか
  *
  * 認証：Authorization: Bearer <トークン>。トークンは端末が同期キーから HKDF で作った 256bit の値。
@@ -26,7 +30,9 @@ const DEFAULTS = {
   IP_RATE_PER_MIN: 120,       // 1つの IP から1分に受ける回数（同期キーを作り替えての連打を止める）
   TOMBSTONE_DAYS: 30,         // 削除の印を残す日数
   CLOCK_SKEW_MS: 10 * 60000,  // 端末の時刻がこれ以上先なら受けない（未来の時刻で勝ち続けるのを防ぐ）
-  NEW_USERS_PER_DAY: 20       // 誰でも使えるようにしたとき、1日に増やせる人数
+  NEW_USERS_PER_DAY: 20,      // 誰でも使えるようにしたとき、1日に増やせる人数
+  LOGIN_IP_PER_MIN: 10,       // 1つの IP から1分にログインを試せる回数
+  LOGIN_PER_DAY: 30           // 1つの ID に1日にログインを試せる回数（IP を変えながらの総当たりを止める）
 };
 
 /* 手元で試すときの localhost は、wrangler dev が読む .dev.vars で足す（本番には入れない） */
@@ -38,6 +44,9 @@ const B64U_RE = /^[A-Za-z0-9_-]+$/;
 /* 12 バイトの IV は base64url で 16 文字。空データの暗号文は認証タグ 16 バイトだけで 22 文字 */
 const IV_LEN = 16;
 const EMPTY_CT_LEN = 22;
+/* 包んだ同期キー：32 バイト＋認証タグ 16 バイトで 64 文字 */
+const WRAPPED_LEN = 64;
+const MAX_LOGIN_BODY = 2048;
 
 function num(env, k) {
   const v = env && env[k] != null && env[k] !== '' ? Number(env[k]) : NaN;
@@ -84,7 +93,7 @@ function corsHeaders(origin, env) {
   if (!originAllowed(origin, env)) return {};
   return {
     'Access-Control-Allow-Origin': origin,
-    'Access-Control-Allow-Methods': 'POST, DELETE, GET, OPTIONS',
+    'Access-Control-Allow-Methods': 'POST, PUT, DELETE, GET, OPTIONS',
     'Access-Control-Allow-Headers': 'Authorization, Content-Type',
     'Access-Control-Max-Age': '600',
     Vary: 'Origin'
@@ -127,13 +136,14 @@ async function readCapped(request, max) {
   return new TextDecoder().decode(all);
 }
 
-/* 1分ごとの窓で数える。Free プランの D1 だけで動く（有料の機能は使わない） */
-async function hit(env, key, limit, nowMs) {
-  const win = Math.floor(nowMs / 60000);
+/* 1分ごとの窓で数える。Free プランの D1 だけで動く（有料の機能は使わない）。
+   daily なら1日ごと。毎日の片付けは古い窓を消すので、途中で数えが消えないよう、窓の値はその日の終わりの時刻にする */
+async function hit(env, key, limit, nowMs, daily) {
+  const win = daily ? (Math.floor(nowMs / 86400000) + 1) * 1440 : Math.floor(nowMs / 60000);
   const row = await env.DB.prepare(
     'INSERT INTO hits (k, win, n) VALUES (?1, ?2, 1) ON CONFLICT (k, win) DO UPDATE SET n = n + 1 RETURNING n'
   ).bind(key, win).first();
-  if (row && Number(row.n) > limit) throw new HttpError(429, 'rate_limited', '少し時間をおいてから試してください。');
+  if (row && Number(row.n) > limit) throw new HttpError(429, 'rate_limited', daily ? 'ログインを試した回数が多すぎます。明日また試してください。' : '少し時間をおいてから試してください。');
 }
 
 // ============================================================
@@ -306,10 +316,56 @@ async function deleteAll(env, userId, nowMs) {
     env.DB.prepare('INSERT INTO revoked (user_id, at) SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM users WHERE user_id = ?1) ' +
       'ON CONFLICT (user_id) DO NOTHING').bind(userId, nowMs),
     env.DB.prepare('DELETE FROM records WHERE user_id = ?1').bind(userId),
-    env.DB.prepare('DELETE FROM users WHERE user_id = ?1').bind(userId)
+    env.DB.prepare('DELETE FROM users WHERE user_id = ?1').bind(userId),
+    /* 残すと、もう使えない同期キーを受け取るログインになってしまう */
+    env.DB.prepare('DELETE FROM logins WHERE user_id = ?1').bind(userId)
   ]);
   const r = res[1] || {};
   return { ok: true, deleted: Number((r.meta && r.meta.changes) || 0) };
+}
+
+// ============================================================
+// ログイン（ID とパスワードで、包んだ同期キーを受け取る）
+// ============================================================
+
+const isStr = (v, re, len) => typeof v === 'string' && re.test(v) && (!len || v.length === len);
+
+/* ID とパスワードを決める。前に決めた分は置き換える。
+   ほかの人の ID は奪えない（ON CONFLICT の WHERE）。取れなかったときは、前の自分の分も消さない。
+   users にいることも同じ文の中で見る。別に見ると、同時に「完全に消す」を押したときに、消した人のログインが残る */
+async function setLogin(env, userId, b, nowMs) {
+  if (!b || !isStr(b.name, TOKEN_RE) || !isStr(b.auth, TOKEN_RE) || !isStr(b.iv, B64U_RE, IV_LEN) || !isStr(b.ct, B64U_RE, WRAPPED_LEN)) {
+    throw new HttpError(400, 'bad_request', '送る形が違います。');
+  }
+  const res = await env.DB.batch([
+    env.DB.prepare('INSERT INTO logins (name, user_id, verifier, iv, ct, updated_at) SELECT ?1, ?2, ?3, ?4, ?5, ?6 ' +
+      'WHERE EXISTS (SELECT 1 FROM users WHERE user_id = ?2) ' +
+      'ON CONFLICT (name) DO UPDATE SET verifier = excluded.verifier, iv = excluded.iv, ct = excluded.ct, updated_at = excluded.updated_at ' +
+      'WHERE logins.user_id = excluded.user_id RETURNING name').bind(b.name, userId, await sha256Hex(b.auth), b.iv, b.ct, nowMs),
+    env.DB.prepare('DELETE FROM logins WHERE user_id = ?1 AND name <> ?2 AND EXISTS (SELECT 1 FROM logins WHERE name = ?2 AND user_id = ?1)').bind(userId, b.name),
+    env.DB.prepare('SELECT 1 AS x FROM users WHERE user_id = ?1').bind(userId)
+  ]);
+  if (res[0].results && res[0].results.length) return { ok: true };
+  if (!(res[2].results && res[2].results.length)) throw new HttpError(409, 'sync_first', '先に1回同期してから決めてください。');
+  throw new HttpError(409, 'taken', 'この ID は使われています。別の ID にしてください。');
+}
+
+async function removeLogin(env, userId) {
+  await env.DB.prepare('DELETE FROM logins WHERE user_id = ?1').bind(userId).run();
+  return { ok: true };
+}
+
+/* ログインする。ID が無いのかパスワードが違うのかは答えない（ID を探し当てる手がかりにさせない）。
+   回数は、合っているかを見る前に数える（同時にたくさん送って、数える前に試されるのを防ぐ） */
+async function login(env, b, ipKey, nowMs) {
+  if (ipKey) await hit(env, 'li:' + ipKey, num(env, 'LOGIN_IP_PER_MIN'), nowMs);
+  if (!b || !isStr(b.name, TOKEN_RE) || !isStr(b.auth, TOKEN_RE)) throw new HttpError(400, 'bad_request', '送る形が違います。');
+  await hit(env, 'ln:' + b.name, num(env, 'LOGIN_PER_DAY'), nowMs, true);
+  const row = await env.DB.prepare('SELECT user_id, verifier, iv, ct FROM logins WHERE name = ?1').bind(b.name).first();
+  const same = timingSafeEqual(row ? row.verifier : '0'.repeat(64), await sha256Hex(b.auth));
+  if (!row || !same) throw new HttpError(401, 'login_failed', 'ID かパスワードが違います。');
+  if (!userAllowed(env, row.user_id)) throw new HttpError(403, 'forbidden', 'この同期先は使えません。');
+  return { ok: true, iv: row.iv, ct: row.ct };
 }
 
 const openRegistration = (env) => String((env && env.OPEN_REGISTRATION) || '') === '1';
@@ -345,22 +401,29 @@ export async function handle(request, env, nowMs) {
     if (url.pathname === '/v1/health' && request.method === 'GET') return json({ ok: true, service: 'shukatsu-sync' }, 200, cors);
     const isSync = url.pathname === '/v1/sync' && request.method === 'POST';
     const isDelete = url.pathname === '/v1/data' && request.method === 'DELETE';
-    if (!isSync && !isDelete) throw new HttpError(404, 'not_found', '見つかりません。');
+    const isLogin = url.pathname === '/v1/login' && ['POST', 'PUT', 'DELETE'].includes(request.method);
+    if (!isSync && !isDelete && !isLogin) throw new HttpError(404, 'not_found', '見つかりません。');
 
     /* IP はそのまま残さず、ハッシュにして数えるだけに使う */
     const ip = request.headers.get('CF-Connecting-IP') || '';
-    if (ip) await hit(env, 'ip:' + (await sha256Hex('ip:' + ip)).slice(0, 32), num(env, 'IP_RATE_PER_MIN'), now);
+    const ipKey = ip ? (await sha256Hex('ip:' + ip)).slice(0, 32) : '';
+    if (ipKey) await hit(env, 'ip:' + ipKey, num(env, 'IP_RATE_PER_MIN'), now);
+    const readJson = async (max) => {
+      const text = await readCapped(request, max);
+      try { return JSON.parse(text || '{}'); } catch (e) { throw new HttpError(400, 'bad_request', '送る形が違います。'); }
+    };
+    if (isLogin && request.method === 'POST') return json(await login(env, await readJson(MAX_LOGIN_BODY), ipKey, now), 200, cors);
     const userId = await authenticate(request, env);
     await hit(env, 'u:' + userId, num(env, 'RATE_PER_MIN'), now);
 
     if (isDelete) return json(await deleteAll(env, userId, now), 200, cors);
+    if (isLogin && request.method === 'DELETE') return json(await removeLogin(env, userId), 200, cors);
 
     if (await env.DB.prepare('SELECT 1 AS x FROM revoked WHERE user_id = ?1').bind(userId).first()) {
       throw new HttpError(410, 'revoked', 'この同期キーのデータは消されています。');
     }
-    const text = await readCapped(request, num(env, 'MAX_BODY'));
-    let body;
-    try { body = JSON.parse(text || '{}'); } catch (e) { throw new HttpError(400, 'bad_request', '送る形が違います。'); }
+    if (isLogin) return json(await setLogin(env, userId, await readJson(MAX_LOGIN_BODY), now), 200, cors);
+    const body = await readJson(num(env, 'MAX_BODY'));
     const known = await env.DB.prepare('SELECT 1 AS x FROM users WHERE user_id = ?1').bind(userId).first();
     if (!known && openRegistration(env) && !String(env.ALLOWED_USER_IDS || '').trim()) {
       const day = Math.floor(now / 86400000) * 86400000;

@@ -10,7 +10,7 @@
  */
 import * as db from '../local/db.js';
 import * as storage from '../storage.js';
-import { deriveKeys, seal, open, parseSyncKey } from '../e2ee.js';
+import { deriveKeys, seal, open, parseSyncKey, checkLoginPassword, deriveLogin, parseLoginId, wrapSyncKey, unwrapSyncKey } from '../e2ee.js';
 import { note } from '../api.js';
 import { isLocal } from '../prefs.js';
 
@@ -97,7 +97,10 @@ export function setSync(ep, key) {
   storage.set('sync_ep', e);
   storage.set('sync_key', key);
   /* 鍵か同期先が変わったら、前の続きの目印は使えない。全部を取り直す */
-  if (prev.ep !== e || prev.key !== key) storage.setJson('sync_meta', { cursor: 0, offset: 0 });
+  if (prev.ep !== e || prev.key !== key) {
+    storage.setJson('sync_meta', { cursor: 0, offset: 0 });
+    storage.remove('sync_login');
+  }
   S.keys = null;
   nextEpoch();
   S.lastError = '';
@@ -108,7 +111,7 @@ export function restartCursor() { nextEpoch(); setMeta({ cursor: 0 }); }
 
 /* 同期をやめる（この端末のデータは残す） */
 export function clearSync() {
-  ['sync_ep', 'sync_key', 'sync_meta'].forEach(storage.remove);
+  ['sync_ep', 'sync_key', 'sync_meta', 'sync_login'].forEach(storage.remove);
   S.keys = null;
   S.keyOf = '';
   nextEpoch();
@@ -136,8 +139,9 @@ async function keys() {
 // 通信
 // ============================================================
 
-async function post(path, token, body, method) {
-  const { ep } = syncConfig();
+/* token が空なら付けない（ログインのときは、まだ持っていない）。at は、まだつないでいない同期先へ送るとき */
+async function post(path, token, body, method, at) {
+  const ep = at || syncConfig().ep;
   if (!validSyncEndpoint(ep)) throw new Error('同期先の URL が正しくありません。');
   const f = S.fetch || window.fetch;
   const ctl = typeof AbortController === 'function' ? new AbortController() : null;
@@ -147,7 +151,7 @@ async function post(path, token, body, method) {
   try {
     res = await f(ep + path, {
       method: method || 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+      headers: Object.assign({ 'Content-Type': 'application/json' }, token ? { Authorization: 'Bearer ' + token } : {}),
       body: body == null ? undefined : JSON.stringify(body),
       /* 同期先へは利用者の情報（Cookie など）を一切付けない */
       credentials: 'omit',
@@ -394,6 +398,42 @@ export async function deleteCloud() {
   setMeta({ cursor: 0 });
   /* 端末に残っている分は、また同期すると送られる。消したあとは同期も止める */
   return r;
+}
+
+// ============================================================
+// ログイン（ID とパスワード）
+// ============================================================
+
+/* この端末で決めた・ログインした ID。画面に出すだけで、パスワードはどこにも残さない */
+export function loginId() { return storage.get('sync_login', ''); }
+
+/* ID とパスワードで、つなぎ先（連携リンクと同じ形）を受け取る。ここではまだつながない */
+export async function login(ep, id, password) {
+  if (!validSyncEndpoint(ep)) throw new Error('同期先の URL は https://〜.workers.dev の形です。');
+  const me = await deriveLogin(id, password);
+  const box = await post('/v1/login', '', { name: me.name, auth: me.auth }, 'POST', ep);
+  return { ep, key: await unwrapSyncKey(me, box), id: me.id };
+}
+
+/* つないだあとに、ログインした ID を控える */
+export function keepLoginId(id) { storage.set('sync_login', id); }
+
+/* 今の同期キーを受け取るための ID とパスワードを決める（前に決めた分は使えなくなる） */
+export async function setLogin(id, password) {
+  checkLoginPassword(parseLoginId(id), password);
+  const { ep, key } = syncConfig();
+  const { token } = await keys();
+  const me = await deriveLogin(id, password);
+  const box = await wrapSyncKey(me, key);
+  await post('/v1/login', token, { name: me.name, auth: me.auth, iv: box.iv, ct: box.ct }, 'PUT', ep);
+  /* 待っている間につなぎ先が変わったら、前の先の ID なので控えない */
+  if (syncConfig().key === key) keepLoginId(me.id);
+}
+
+export async function removeLogin() {
+  const { token } = await keys();
+  await post('/v1/login', token, null, 'DELETE');
+  storage.remove('sync_login');
 }
 
 // ============================================================

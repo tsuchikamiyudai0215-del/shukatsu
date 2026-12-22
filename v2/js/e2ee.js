@@ -3,6 +3,7 @@
  *
  * 同期キー：getRandomValues で作る 32 バイト（256bit）のでたらめな値だけ。人が考えた合言葉は受け付けない
  *   （短い合言葉はサーバーに渡ったトークンから総当たりで当てられてしまうため）。
+ *   ログインのパスワードは人が決めるので、データの鍵には使わず、同期キーを包むのにだけ使う（下の「ログイン」）。
  * 同期キーから HKDF-SHA-256 で2つを分けて作る。
  *   ・認証用のトークン：サーバーへ送る。サーバーはこれをさらに SHA-256 にかけて利用者を見分ける
  *   ・データの暗号化鍵：AES-256-GCM。extractable:false にして、ブラウザの外へ取り出せないようにする
@@ -77,6 +78,92 @@ export async function deriveKeys(syncKey) {
   const encKey = await s.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: SALT, info: INFO_ENC }, base,
     { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
   return { token: b64u(bits), encKey };
+}
+
+// ============================================================
+// ログイン（ID とパスワードから、同期キーを取り出す）
+// ============================================================
+
+/*
+ * パスワードはサーバーへ送らない。PBKDF2 でわざと時間をかけて伸ばし、HKDF で2つに分ける。
+ *   ・ログインの印：サーバーへ送る。合っていれば、包んだ同期キーが返ってくる
+ *   ・包む鍵：端末の外に出さない。これで同期キーを開く
+ * サーバーの控えが漏れると、パスワードを1つずつ試すことはできてしまう。だから時間のかかる計算にし、弱いパスワードも断る。
+ * ID を塩に入れるので、同じパスワードの人がいても、別の値になる。
+ */
+const LOGIN_ITER = 600000;
+const LOGIN_SALT = 'shukatsu-board/login/v1/';
+const INFO_LOGIN_AUTH = te.encode('shukatsu-board/login-auth');
+const INFO_LOGIN_WRAP = te.encode('shukatsu-board/login-wrap/aes-256-gcm');
+export const LOGIN_PW_MIN = 12;
+
+/* 大文字・全角の打ち間違いで別の ID にならないようにそろえる（iPhone は頭を大文字にしがち） */
+export function parseLoginId(s) {
+  const id = String(s == null ? '' : s).normalize('NFKC').trim().toLowerCase();
+  if (!/^\S{3,64}$/.test(id)) throw new Error('ID は3〜64文字で、空白を入れずに決めてください。');
+  return id;
+}
+
+const normPw = (s) => String(s == null ? '' : s).normalize('NFKC').trim();
+
+/* 決めるときの確かめ。ログインのときは見ない（決まりを変えても、前に決めた人が入れるように） */
+export function checkLoginPassword(id, pw) {
+  const p = normPw(pw);
+  if (p.length < LOGIN_PW_MIN) throw new Error('パスワードは' + LOGIN_PW_MIN + '文字以上にしてください。');
+  const low = p.toLowerCase();
+  if (new Set(low).size < 6 || low.includes(id) || /password|passw0rd|qwerty|123456|abcdef|shukatsu|syukatsu/.test(low)) {
+    throw new Error('当てられやすいパスワードです。「強いパスワードを作る」を使ってください。');
+  }
+}
+
+/* 見間違えやすい文字（i・l・o・0・1）を抜いた 31 文字から 20 文字（約 99bit） */
+export function newLoginPassword() {
+  const abc = 'abcdefghjkmnpqrstuvwxyz23456789';
+  let s = '';
+  while (s.length < 20) {
+    for (const b of globalThis.crypto.getRandomValues(new Uint8Array(32))) {
+      /* 31 で割り切れない端の値を捨てる。そのまま余りを取ると、前の方の文字が出やすくなる */
+      if (b < 248 && s.length < 20) s += abc[b % 31];
+    }
+  }
+  return s.match(/.{4}/g).join('-');
+}
+
+/* ID とパスワードから、サーバーへ送る名前と印、取り出せない「包む鍵」を作る */
+export async function deriveLogin(loginId, password) {
+  const id = parseLoginId(loginId);
+  const pw = normPw(password);
+  if (!pw) throw new Error('パスワードを入れてください。');
+  const s = subtle();
+  const name = b64u(await s.digest('SHA-256', te.encode(LOGIN_SALT + 'name/' + id)));
+  const pwKey = await s.importKey('raw', te.encode(pw), 'PBKDF2', false, ['deriveBits']);
+  const master = await s.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: te.encode(LOGIN_SALT + 'pw/' + id), iterations: LOGIN_ITER }, pwKey, 256);
+  const base = await s.importKey('raw', master, 'HKDF', false, ['deriveBits', 'deriveKey']);
+  const auth = await s.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: SALT, info: INFO_LOGIN_AUTH }, base, 256);
+  const wrapKey = await s.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: SALT, info: INFO_LOGIN_WRAP }, base,
+    { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  return { id, name, auth: b64u(auth), wrapKey };
+}
+
+/* 包んだ同期キーを、どの ID のものかと結び付ける（別の ID の分と差し替えられたら開けないように） */
+const loginAad = (name) => te.encode(JSON.stringify(['sk2l1', name]));
+
+export async function wrapSyncKey(login, syncKey) {
+  const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+  const ct = await subtle().encrypt({ name: 'AES-GCM', iv, additionalData: loginAad(login.name), tagLength: 128 }, login.wrapKey, parseSyncKey(syncKey));
+  return { iv: b64u(iv), ct: b64u(ct) };
+}
+
+export async function unwrapSyncKey(login, box) {
+  let key;
+  try {
+    key = b64u(await subtle().decrypt({ name: 'AES-GCM', iv: fromB64u(box.iv), additionalData: loginAad(login.name), tagLength: 128 },
+      login.wrapKey, fromB64u(box.ct)));
+  } catch (e) {
+    throw new Error('同期キーを開けませんでした（書き換えられているかもしれません）。');
+  }
+  parseSyncKey(key);
+  return key;
 }
 
 /* AAD。どのレコードの、どの時点の、消したかどうかを暗号文に結び付ける */

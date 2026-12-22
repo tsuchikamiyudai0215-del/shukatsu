@@ -937,3 +937,39 @@ test('総点検：長すぎて入らないロゴは、途中で切らずに空�
   assert.equal(p.companies[0].logo, '');
   assert.equal(p.companies[1].logo, 'https://b.example/logo.png');
 });
+
+test('ログイン：決めた ID とパスワードで、別の端末が同じデータを受け取る。決め直すと前のパスワードは使えない', async () => {
+  const PW = 'correct horse battery';
+  const key = e2ee.newSyncKey();
+  use('A');
+  api('addCompany', { name: 'ログインの会社', stage: 'ES', pw: 'login-pw' });
+  sync.setSync(EP, key);
+  await assert.rejects(() => sync.setLogin('Taro', PW), /先に1回同期/);
+  await sync.syncNow();
+  await assert.rejects(() => sync.setLogin('taro', 'short'), /12文字以上/);
+  assert.equal(sync.loginId(), '');
+  await sync.setLogin('Taro', PW);
+  assert.equal(sync.loginId(), 'taro');
+  /* サーバーにも端末にも、ID・パスワード・同期キーをそのまま残さない */
+  const dump = JSON.stringify(['logins', 'hits', 'users'].map((t) => ENV.DB.raw.prepare('SELECT * FROM ' + t).all()));
+  for (const s of ['taro', PW, key]) assert.ok(!dump.includes(s), s);
+  assert.ok(![...devices.get('A').m.values()].join().includes(PW));
+  use('B');
+  await assert.rejects(() => sync.login(EP, 'taro', PW + 'x'), /ID かパスワードが違います/);
+  await assert.rejects(() => sync.login('https://evil.example', 'taro', PW), /workers\.dev/);
+  const link = await sync.login(EP, 'TARO', PW);
+  assert.deepEqual(link, { ep: EP, key, id: 'taro' });
+  sync.setSync(link.ep, link.key);
+  await sync.syncNow();
+  assert.deepEqual(names(), ['ログインの会社']);
+  assert.equal(api('getPassword', { id: api('getData').companies[0].id }).pw, 'login-pw');
+  /* B で決め直す。つないである A の同期は止まらない */
+  await sync.setLogin('taro', 'another long secret');
+  use('A');
+  await assert.rejects(() => sync.login(EP, 'taro', PW), /違います/);
+  await sync.syncNow();
+  assert.equal(sync.status().error, '');
+  await sync.removeLogin();
+  assert.equal(sync.loginId(), '');
+  await assert.rejects(() => sync.login(EP, 'taro', 'another long secret'), /違います/);
+});
