@@ -221,6 +221,37 @@ test('Worker：レート制限（1人あたりと、IP ごと）。窓が変わ�
   assert.ok(!JSON.stringify(E2.DB.raw.prepare('SELECT * FROM hits').all()).includes('203.0.113.9'));
 });
 
+test('Worker：D1 との往復は、空の同期が2回・送る同期が3回・ログインの問い合わせが1回・ログインが2回', async () => {
+  const E = env();
+  const t = token(), name = token(), auth = token();
+  await call(E, t, { since: 0 });
+  await call(E, t, loginBody(name, auth), { ...L, method: 'PUT' });
+  const count = async (tok, body, o) => {
+    const one = invocation(E);
+    const r = await call({ ...one, DB: { ...one.DB, invocation: null } }, tok, body, { ip: '203.0.113.9', ...o });
+    assert.equal(r.status, 200);
+    return one.DB.queries();
+  };
+  assert.equal(await count(t, { since: 0 }), 2);
+  assert.equal(await count(t, { since: 0, push: [rec(randomUUID(), T0 - 5)] }), 3);
+  assert.equal(await count(t, null, { ...L, method: 'GET' }), 1);
+  assert.equal(await count(null, { name, auth }, L), 2);
+});
+
+test('Worker：Origin の無いログインは、数えも書かずに断る', async () => {
+  const E = env();
+  const r = await call(E, null, { name: token(), auth: token() }, { ...L, origin: '', ip: '203.0.113.9' });
+  assert.equal(r.status, 403);
+  assert.equal(E.DB.raw.prepare('SELECT COUNT(*) AS n FROM hits').get().n, 0);
+});
+
+test('Worker：使えない鍵を試し続けても、IP ごとの回数で止まる', async () => {
+  const E = { DB: makeD1(), IP_RATE_PER_MIN: '2' };
+  const codes = [];
+  for (let i = 0; i < 3; i++) codes.push((await call(E, token(), { since: 0 }, { ip: '203.0.113.9' })).status);
+  assert.deepEqual(codes, [403, 403, 429]);
+});
+
 test('Worker：IPv6 は /64 でまとめて数える。後ろを変えながら送っても、回数の制限をすり抜けられない', async () => {
   assert.equal(ipBlock('203.0.113.9'), '203.0.113.9');
   assert.equal(ipBlock('2001:DB8:0:1::5'), ipBlock('2001:db8::1:ffff:0:0:9'));
@@ -337,6 +368,7 @@ test('Worker（監査 H3）：既定では誰も使えない。誰でも使え�
   const c = await call(E, token(), { since: 0 });
   assert.equal(c.status, 429);
   assert.equal(c.j.error, 'busy');
+  assert.equal(E.DB.raw.prepare('SELECT COUNT(*) AS n FROM users').get().n, 2);
   /* 前からいる人は使える。次の日はまた増やせる */
   assert.equal((await call(E, a, { since: 0 })).status, 200);
   assert.equal((await call(E, token(), { since: 0 }, { now: T0 + 86400000 })).status, 200);

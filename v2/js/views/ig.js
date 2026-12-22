@@ -24,7 +24,7 @@ export const ICONS = {
 };
 
 /* 見出しつきのまとまり。中身は行を並べ、行どうしは細い線で区切る */
-export const section = (icon, color, title, body) => html`<section class="ig"><div class="ig-head"><span class="ig-ic" style="background:${color}">${ICONS[icon]}</span><span class="ig-title">${title}</span></div>${body}</section>`;
+export const section = (icon, color, title, body) => html`<section class="ig"><div class="ig-head"><span class="ig-ic" style="background:${color}">${ICONS[icon]}</span><span class="ig-title" role="heading" aria-level="2">${title}</span></div>${body}</section>`;
 
 /* まとまりの中の、押せる行。文字だけで、色で意味を分ける（青：ふつう、赤：やめる方向） */
-export const rowBtn = (act, text, tone) => html`<button class="irow ${tone || ''}" data-act="${act}">${text}</button>`;
+export const rowBtn = (act, text, tone) => html`<button type="button" class="irow ${tone || ''}" data-act="${act}">${text}</button>`;

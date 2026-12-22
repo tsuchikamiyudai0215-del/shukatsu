@@ -138,6 +138,8 @@ function saveCache() {
   /* 中身が前とまったく同じなら、端末の保存領域への書き直しを省く */
   if (body === s.lastCache) return;
   s.lastCache = body;
+  /* 端末内モードは、保存そのもの（sk2_db）がすぐ読めるので控えは要らない。書くと容量も時間も2倍かかる */
+  if (isLocal()) return;
   storage.set('cache', body.slice(0, -1) + ',"at":' + Date.now() + '}');
 }
 

@@ -38,7 +38,9 @@
   --line:rgba(255,255,255,0.14);
   --line-soft:rgba(255,255,255,0.06);
   --text:#FFFFFF; --muted:var(--n-9); --dim:var(--n-7);
-  --blue:#0A84FF; --go:#30D158; --wait:#FF9F0A; --hot:#FF453A; --fail:#6E3E4B;
+  --blue:#0A84FF; --go:#30D158; --wait:#FF9F0A; --hot:#FF453A; --fail:#6E3E4B; --indigo:#5E5CE6;
+  /* 失敗の文。--hot のままだと暗い地に小さい字で読みにくいので、薄くする */
+  --hot-text:#FFC9C4;
 
   /* 一覧のタイルの影。タイルは60社分並ぶので、影は1つの軽いものにする（2重だとスクロールが重くなる） */
   --tile-shadow:0 1px 3px rgba(0,0,0,.35);
@@ -892,7 +894,7 @@ input[type="date"],input[type="time"]{
 .setupMark{outline:none;font-size:26px;font-weight:700;letter-spacing:.24em;padding-left:.24em;text-align:center}
 .setupLead{font-size:12px;color:var(--muted);line-height:var(--lh-body);margin-top:14px;text-align:center}
 .setupErr{margin-top:14px;padding:10px 12px;border-radius:12px;font-size:12px;line-height:1.7;
-  background:rgba(255,69,58,.16);border:1px solid rgba(255,69,58,.4);color:#FFC9C4}
+  background:rgba(255,69,58,.16);border:1px solid rgba(255,69,58,.4);color:var(--hot-text)}
 .setupBox .lab{margin:18px 0 8px}
 #toast{position:fixed;left:50%;transform:translate3d(-50%,26px,0) scale(.9);
   bottom:calc(96px + env(safe-area-inset-bottom));z-index:var(--z-notice);opacity:0;pointer-events:none;
@@ -1503,7 +1505,7 @@ details.acc.acc-moving:not(.acc-closing) > :not(summary){animation:optIn .36s va
 .dataBox .ig{background:var(--ios-group)}
 .dnote{font-size:13px;line-height:var(--lh-body);color:var(--ios-label2);margin:2px 0}
 .dnote + .dnote{margin-top:6px}
-.dnote.derr{color:#FFC9C4}
+.dnote.derr{color:var(--hot-text)}
 /* スイッチの行（.ichk）と同じ並べ方。文字は左、スイッチは右 */
 .dcheck{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:16px;color:var(--text);margin-top:12px;cursor:pointer}
 .dsub{background:var(--ios-fill);color:var(--text)}
@@ -1526,7 +1528,7 @@ details.acc.acc-moving:not(.acc-closing) > :not(summary){animation:optIn .36s va
 details.dmore > summary,.ig details.dabout > summary{background:none;box-shadow:none;border-radius:0;color:var(--blue);font-size:16px}
 details.dmore > summary{padding:14px 0}
 /* 文字だけの行なので、縮めずに薄くする */
-details.dmore > summary:active{transform:none;opacity:.5}
+details.dmore > summary:active,.ig details.dabout > summary:active{transform:none;opacity:.5}
 .ig details.dabout > summary{padding:0}
 details.dmore > summary:hover,.ig details.dabout > summary:hover{color:var(--blue)}
 .wabout > .dabout > summary{font-size:14px}

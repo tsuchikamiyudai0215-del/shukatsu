@@ -96,6 +96,10 @@ export function busy(on) {
   const el = document.getElementById('busy');
   if (el) el.style.display = on ? 'flex' : 'none';
 }
+export function isBusy() {
+  const el = document.getElementById('busy');
+  return !!el && el.style.display === 'flex';
+}
 
 export function clearNoticeTimers() {
   clearTimeout(toastTimer);

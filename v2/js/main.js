@@ -11,9 +11,10 @@ import * as store from './store.js';
 import { hasConfig, clearConfig, note, netlogRaw, abortStale } from './api.js';
 import { resetLogos, hydrate, logoLoaded, logoFailed, onLogoChange, importLegacyManual, collectLogos, markReadyLogos, lockExternalImages } from './logo.js';
 import { initPrefs, isLocal, externalOn, setMode, welcomed, welcomeUnset, setWelcomed } from './prefs.js';
+import * as storage from './storage.js';
 import * as sync from './sync/engine.js';
 import * as localDb from './local/db.js';
-import { toast, staleShow, staleHide, busy, clearNoticeTimers } from './ui/notice.js';
+import { toast, staleShow, staleHide, busy, isBusy, clearNoticeTimers } from './ui/notice.js';
 import { initSheet, closeSheet, closeThen, dropSheet, isSheetOpen } from './ui/sheet.js';
 import { attachLiquid } from './ui/liquid.js';
 import { attachPressGlow } from './ui/glow.js';
@@ -105,9 +106,9 @@ async function showWelcome() {
 }
 
 /* 置き場所を変えた・読み込んだ・同期でつないだあとに、データを読み直して一覧から描き直す。
-   fresh はデータを消してログアウトしたとき。最初の画面に戻す */
+   fresh はデータを消してログアウトしたとき。最初の画面に戻す。synced は、今同期したばかりのとき（もう1回は送らない） */
 async function restartData(opts) {
-  const fresh = !!(opts && opts.fresh);
+  const { fresh, synced } = opts || {};
   setWelcomed(!fresh);
   store.clearData();
   resetLogos();
@@ -127,21 +128,30 @@ async function restartData(opts) {
     return;
   }
   renderAll(true);
-  sync.syncNow('切り替え');
+  if (!synced) sync.syncNow('切り替え');
+  /* 最初の画面から来たときは、詳細などの部品をまだ読んでいない */
+  warmViewsAfterPaint();
 }
 
 /* 「アカウント」を閉じる */
 function closeData() {
+  const app = document.getElementById('app');
+  const back = app.contains(document.activeElement);
   resetShellRefs();
-  setHtml(document.getElementById('app'), html``);
+  setHtml(app, html``);
   renderAll(true);
+  /* 「戻る」ごと消えるので、開くときに押したアイコンへ戻す（キーボードと読み上げのため） */
+  const acct = back && document.getElementById('acct');
+  if (acct) acct.focus({ preventScroll: true });
 }
 
-function warmViewsAfterPaint() {
+/* glassOnly は最初の画面のとき。ログインするかどうかを選ぶまで、詳細などの部品は使わない */
+function warmViewsAfterPaint(glassOnly) {
   return new Promise((resolve) => {
     /* 初回描画の直後に画面部品とガラスを並列で読み込み始める（ガラスの並列シェーダーリンクも同時に進め、完了は app.ready で待たない） */
     const go = () => {
       import('./ui/glass.js').then((m) => m.startGlass()).catch(() => {});
+      if (glassOnly) { resolve(); return; }
       Promise.all([loadDetail(), loadAdd(), loadSearch(), loadSetup()]).then(() => resolve(), () => resolve());
     };
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => setTimeout(go, 0));
@@ -280,7 +290,7 @@ function ensureShell() {
   if (document.getElementById('view')) return;
   const cur = activePaneKey();
   const keys = ['list:インターン', 'list:本選考', 'pass'];
-  setHtml(document.getElementById('app'), html`<div id="segHost"><div class="seg" id="seg"><span class="pill"></span>${TERMS.map((t, i) => html`<button id="sg${i}" data-act="term" data-v="${i}"><span>${t}</span><span class="sgn"></span></button>`)}</div><button id="acct" class="acct" data-act="data-open" aria-label="アカウント"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="8.5" r="3.6"/><path d="M5 19.5c.8-3.6 3.5-5.3 7-5.3s6.2 1.7 7 5.3"/></svg></button></div>${keys.map((k) => html`<div class="view${k === cur ? '' : ' view-stash'}" data-pane="${k}"${k === cur ? html` id="view"` : html` aria-hidden="true"`}></div>`)}`);
+  setHtml(document.getElementById('app'), html`<div id="segHost"><div class="seg" id="seg"><span class="pill"></span>${TERMS.map((t, i) => html`<button id="sg${i}" data-act="term" data-v="${i}"><span>${t}</span><span class="sgn"></span></button>`)}</div><button type="button" id="acct" class="acct" data-act="data-open" aria-label="アカウント"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="8.5" r="3.6"/><path d="M5 19.5c.8-3.6 3.5-5.3 7-5.3s6.2 1.7 7 5.3"/></svg></button></div>${keys.map((k) => html`<div class="view${k === cur ? '' : ' view-stash'}" data-pane="${k}"${k === cur ? html` id="view"` : html` aria-hidden="true"`}></div>`)}`);
   paneMap = Object.create(null);
   activeEl = null;
   document.querySelectorAll('.view[data-pane]').forEach((el) => {
@@ -578,7 +588,8 @@ async function boot() {
     note('起動', 'はじめて');
     await showWelcome();
     hideSplash();
-    await warmViewsAfterPaint();
+    /* 待たない。連携リンクで開いたときの確かめを、すぐ出せるように */
+    warmViewsAfterPaint(true);
     return;
   }
   if (!hasConfig()) {
@@ -588,6 +599,7 @@ async function boot() {
     m.renderSetup();
     return;
   }
+  if (isLocal()) { await bootLocal(); return; }
   /* 端末に残っている分を先に出し、裏で最新を取る */
   const cached = store.loadCache();
   note('起動', cached ? '控え ' + store.companies().length + '社' : '控えなし');
@@ -619,6 +631,24 @@ async function boot() {
   } finally {
     clearTimeout(slow);
   }
+}
+
+/* 端末内モードの起動。手元のデータがそのまま最新なので、それを出してから、裏でほかの端末と合わせる */
+async function bootLocal() {
+  /* 前に GAS で使っていたときなどの控え。もう読まないので、場所を空ける */
+  storage.remove('cache');
+  try {
+    await store.refresh();
+  } catch (e) { showLoadError(e); return; }
+  lastFetch = Date.now();
+  note('起動', '端末内 ' + store.companies().length + '社');
+  hideSplash();
+  renderAll(true);
+  /* 送れなかった操作の送り直しは、ほかの端末の変更を取り込んだあとで（refresh の中）。先に送ると、古い画面での操作が勝ってしまう */
+  if (sync.enabled()) { await Promise.all([refresh(false), warmViewsAfterPaint()]); return; }
+  const n = store.replayOutbox();
+  if (n) note('送り直し', n + '件');
+  await warmViewsAfterPaint();
 }
 
 /* 読み込みの画面に「再読み込み」を出すまでの間 */
@@ -737,6 +767,8 @@ function onClick(e) {
   if (!el) return;
   const name = el.dataset.act;
   if (!Object.prototype.hasOwnProperty.call(actions, name)) return;
+  /* 待っている間の幕は指やマウスを止めるが、キーボードは素通りする。同じ操作が2つ走らないよう、ここでも止める */
+  if (isBusy()) { e.preventDefault(); return; }
   if (name !== 'open') e.stopPropagation();
   e.preventDefault();
   if (melts(el)) {

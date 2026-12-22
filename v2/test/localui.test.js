@@ -1034,6 +1034,64 @@ test('読み込み：パスワードは1社に1つだけ取り込む', async () 
   assert.deepEqual(p.passwords.map((x) => x.pw), ['p0']);
 });
 
+test('読み込み：知らない結果の印は落とす', async () => {
+  const { parseImport } = await imp('../js/local/transfer.js');
+  const p = parseImport({ companies: [{ id: '1', name: 'A社', history: [{ stage: 'ES', outcome: 'pass' }, { stage: '面接', outcome: 'x" onx' }] }] });
+  assert.deepEqual(p.companies[0].history, [{ stage: 'ES', outcome: 'pass' }, { stage: '面接' }]);
+});
+
+test('intent: のリンクは、Chrome で開くために自分で組んだ形だけ通す', async () => {
+  const { safeUrl } = await imp('../js/html.js');
+  const ok = 'intent://a.example/my?x=1#Intent;scheme=https;package=com.android.chrome;end';
+  assert.equal(safeUrl(ok), ok);
+  for (const u of ['intent://a#Intent;scheme=https;package=com.evil;end', 'intent://a#Intent;package=com.evil;end#Intent;scheme=https;package=com.android.chrome;end', 'intent:#Intent;end']) assert.equal(safeUrl(u), '#', u);
+});
+
+test('端末内の起動：同じデータを読み直さず、一覧の控えも書かない。ほかのタブが書いたら読み直す', async () => {
+  const db = await imp('../js/local/db.js');
+  const parse = JSON.parse;
+  let n = 0;
+  JSON.parse = (s, f) => { if (/^\{"v":1,"recs"/.test(s)) n++; return parse(s, f); };
+  try {
+    const R = await boot({ seed: [{ name: 'A社', stage: 'ES' }], ls: { sk2_cache: '{"companies":[],"events":[]}' } });
+    assert.deepEqual(R.rows(), ['A社']);
+    /* seedLocal が書いたときの分が手元に残っているので、読むのは多くて1回 */
+    assert.ok(n <= 1, String(n));
+    assert.equal(R.w.localStorage.getItem('sk2_cache'), null);
+    const id = R.db()[0].id;
+    const other = R.w.localStorage.getItem('sk2_db').replace('A社', 'B社');
+    R.w.localStorage.setItem('sk2_db', other);
+    assert.equal(db.outbox().find((r) => r.id === id).data.name, 'B社');
+    R.stop();
+  } finally { JSON.parse = parse; }
+});
+
+test('最初の画面：詳細などの部品を待たずに起動を終える。登録・同期の開始でも、同じ問い合わせを2回送らない', async () => {
+  const env = { DB: D1.makeD1(), OPEN_REGISTRATION: '1' };
+  const R = await boot({ env, fresh: true, signup: true });
+  R.click('[data-act="w-signup"]');
+  R.$('#dEp').value = SYNC_EP;
+  R.$('#dNewId').value = 'taro';
+  R.$('#dNewPw').value = 'correct horse battery';
+  submit(R, 'd-signup');
+  await until(() => R.$('#view'));
+  await sleep(50);
+  assert.deepEqual(R.sent.map((x) => x.url.replace(SYNC_EP, '')), ['/v1/sync', '/v1/login']);
+  R.stop();
+  const S = await boot({ env, seed: [{ name: 'A社', stage: 'ES' }] });
+  await openData(S);
+  S.$('#dEp').value = SYNC_EP;
+  S.click('[data-act="d-sync-new"]');
+  await until(() => S.$('form[data-submit="d-login-set"]'));
+  await sleep(30);
+  assert.deepEqual(S.sent.map((x) => x.url.replace(SYNC_EP, '')), ['/v1/sync']);
+  /* 戻ると、押したアイコンに位置が戻る */
+  S.$('[data-act="d-close"]').focus();
+  S.click('[data-act="d-close"]');
+  assert.equal(S.d.activeElement.id, 'acct');
+  S.stop();
+});
+
 test('マイページ：URL の中に intent の指示があれば、Android でも Chrome 用のリンクに組み替えない', async () => {
   const UA = 'Mozilla/5.0 (Linux; Android 15; Pixel 9; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/140.0 Mobile Safari/537.36';
   for (const [url, want] of [['https://a.example/my', /^intent:\/\/a\.example\/my#Intent;/], ['https://a.example/#Intent;package=evil;end', /^https:\/\/a\.example/]]) {

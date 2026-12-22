@@ -20,7 +20,7 @@ import { isLocal, setMode, externalOn, setExternal } from '../prefs.js';
 import { isEditing } from '../ui/editing.js';
 import { hasGasConfig, callGas } from '../api.js';
 import * as sync from '../sync/engine.js';
-import { newSyncKey, newLoginPassword, LOGIN_PW_MIN } from '../e2ee.js';
+import { newLoginPassword, LOGIN_PW_MIN } from '../e2ee.js';
 import { copyFileLogosById, lockExternalImages } from '../logo.js';
 import { makeQr, qrPath } from '../qr.js';
 
@@ -93,12 +93,15 @@ const epValue = () => (val('dEp') || sync.defaultEndpoint()).replace(/\/+$/, '')
 const loginForm = (act, o) => html`<form class="ig-body dform" data-submit="${act}"><input class="f" id="d${o.k || 'Login'}Id" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" aria-label="ID" placeholder="${o.fresh ? 'ID（3文字以上）' : 'ID'}" value="${o.id || ''}"><input class="f" id="d${o.k || 'Login'}Pw" name="password" type="password" autocomplete="${o.fresh ? 'new-password' : 'current-password'}" aria-label="パスワード" placeholder="${o.fresh ? 'パスワード（' + LOGIN_PW_MIN + '文字以上）' : 'パスワード'}"><label class="dcheck"><span>パスワードを表示する</span><input type="checkbox" class="sw" name="show" data-change="d-pwshow"></label>${o.fresh && html`<button type="button" class="dgen" data-act="d-login-gen">強いパスワードを作る</button>`}<button type="submit" class="big ${o.main ? '' : 'dsub'}"${o.main ? html` style="background:var(--blue);color:#fff"` : ''}>${o.ok}</button></form>`;
 
 const iosNote = () => iosTab() && note('ホーム画面のアプリで使うなら、ここではなく、アプリの中で進めてください。');
-const pwNotes = () => html`${note('パスワードを知っている人は、データを全部読めます。ほかで使っているものは使わないでください。')}${note('運営者もパスワードを知りません。忘れたときに決め直せるのは、ログインしている端末だけです。')}`;
+const pwNotes = () => html`${note('パスワードを知っている人は、データを全部読めます。「強いパスワードを作る」で作るのがいちばん安全です。ほかで使っているものは使わないでください。')}${note('運営者もパスワードを知りません。忘れたときに決め直せるのは、ログインしている端末だけです。')}`;
 
 const signupForm = (main) => html`<div class="ig-body">${pwNotes()}</div>${loginForm('d-signup', { k: 'New', fresh: true, main, ok: '登録する' })}`;
 
 /* ふだんは要らないものを、たたんでおく */
 const more = (title, body, open) => html`<details class="dmore acc"${open ? html` open` : ''}><summary>${title}</summary>${body}</details>`;
+
+/* ID とパスワードを決めてあるか（この端末が知っている限りで） */
+const hasLogin = () => !!sync.loginId() || sync.loginSet() === '1';
 
 const account = (body) => section('person', 'var(--go)', 'ログインと同期', body);
 
@@ -117,11 +120,11 @@ function signedOut(error) {
 function signedIn(st) {
   const id = sync.loginId();
   const set = sync.loginSet();
-  const who = id ? 'ログイン中：' + id : set === '1' ? 'ログインの ID は決めてあります。この端末はつながっています。' : 'この端末はつながっています。';
+  const who = id ? 'ログイン中：' + id : hasLogin() ? 'ログインの ID は決めてあります。この端末はつながっています。' : 'この端末はつながっています。';
   const form = (ok) => loginForm('d-login-set', { fresh: true, id, ok });
   /* まだ聞いていない（set が空の）間は、決めてあるのに「決める」と出さないよう、何も出さない */
   const first = !id && set === '0' && more('ID とパスワードを決める', html`<div class="ig-body">${note('決めると、ほかの端末ではログインするだけで同じデータが出ます。')}${pwNotes()}</div>${form('決める')}`);
-  const change = (id || set === '1') && html`<div class="ig-body">${note('ID やパスワードを変えると、前のものでは入れなくなります。つないである端末はそのまま使えます。パスワードを忘れたときも、ここで決め直せます。')}</div>${form('この内容に変える')}${rowBtn('d-login-remove', 'ID とパスワードを消す', 'red')}`;
+  const change = hasLogin() && html`<div class="ig-body">${note('ID やパスワードを変えると、前のものでは入れなくなります。つないである端末はそのまま使えます。パスワードを忘れたときも、ここで決め直せます。')}</div>${form('この内容に変える')}${rowBtn('d-login-remove', 'ID とパスワードを消す', 'red')}`;
   const c = sync.syncConfig();
   return account(html`<div class="ig-body">${note(who)}${note('未送信：' + st.pending + '件　最後の同期：' + fmtTime(st.last))}${st.error && html`<div class="dnote derr" role="alert">${st.error}</div>`}</div>${rowBtn('d-sync-now', '今すぐ同期する', 'blue')}${first}${more('くわしい設定', html`${change}${rowBtn('d-sync-qr', qrOpen ? 'QR をしまう' : 'ほかの端末をつなぐ QR を出す', 'blue')}${qrOpen && qrBlock()}${rowBtn('d-sync-link', 'ほかの端末をつなぐリンクをコピー', 'blue')}<div class="ig-body">${note('同期先：' + c.ep)}${note('同期サーバーを自分で置いたときは、サーバーの ALLOWED_USER_IDS にこの端末の user_id を入れると使えるようになります（中身も鍵も分からない値です）。')}</div>${rowBtn('d-uid', 'user_id をコピー', 'blue')}${rowBtn('d-cloud-delete', 'クラウド上のデータを完全に消す', 'red')}`, qrOpen)}${rowBtn('d-sync-stop', 'ログアウト', 'red')}`);
 }
@@ -164,8 +167,8 @@ function showBox(cls, body) {
 export function renderWelcome(signup) {
   const open = sync.signupOpen();
   showBox('welcome', signup
-    ? html`${mark('就活')}<div class="setupLead">ID とパスワードを決めるだけで始められます。</div>${iosNote()}${epField()}${signupForm(true)}<button class="gh setupLocal" data-act="w-login">ログインに戻る</button><div class="wabout">${aboutDetails('説明と免責')}</div>`
-    : html`${mark('就活')}<div class="setupLead">選考の予定と締切を、まとめて管理します。</div>${iosNote()}${epField()}${loginForm('d-login', { main: true, ok: 'ログイン' })}<div class="wor">または</div>${open && html`<button class="big dclose" data-act="w-signup">新しく登録</button>`}<button class="big dclose" data-act="w-skip">${open ? '登録せずに使う' : 'この端末だけで使う'}</button><div class="setupLead">データはこの端末の中にだけ置きます。<br>あとからログインもできます。</div>`);
+    ? html`${mark('就活')}<div class="setupLead">ID とパスワードを決めるだけで始められます。</div>${iosNote()}${epField()}${signupForm(true)}<button type="button" class="gh setupLocal" data-act="w-login">ログインに戻る</button><div class="wabout">${aboutDetails('説明と免責')}</div>`
+    : html`${mark('就活')}<div class="setupLead">選考の予定と締切を、まとめて管理します。</div>${iosNote()}${epField()}${loginForm('d-login', { main: true, ok: 'ログイン' })}<div class="wor">または</div>${open && html`<button type="button" class="big dclose" data-act="w-signup">新しく登録</button>`}<button type="button" class="big dclose" data-act="w-skip">${open ? '登録せずに使う' : 'この端末だけで使う'}</button><div class="setupLead">データはこの端末の中にだけ置きます。<br>あとからログインもできます。</div>`);
 }
 
 function extSection() {
@@ -174,7 +177,7 @@ function extSection() {
 }
 
 function backupSection() {
-  return section('list', '#5E5CE6', 'バックアップ', html`<div class="ig-body">${note('全部のデータを JSON のファイルに書き出します。ファイルは暗号化されないので、置き場所に気をつけてください。')}<label class="dcheck"><span>パスワードも含める</span><input type="checkbox" class="sw" id="dPwExport"></label></div>${rowBtn('d-export', 'JSON で書き出す', 'blue')}${rowBtn('d-import', 'JSON を読み込む', 'blue')}<input type="file" id="dFile" accept="application/json,.json" data-change="d-file" hidden>`);
+  return section('list', 'var(--indigo)', 'バックアップ', html`<div class="ig-body">${note('全部のデータを JSON のファイルに書き出します。ファイルは暗号化されないので、置き場所に気をつけてください。')}<label class="dcheck"><span>パスワードも含める</span><input type="checkbox" class="sw" id="dPwExport"></label></div>${rowBtn('d-export', 'JSON で書き出す', 'blue')}${rowBtn('d-import', 'JSON を読み込む', 'blue')}<input type="file" id="dFile" accept="application/json,.json" data-change="d-file" hidden>`);
 }
 
 /* 説明と免責。最初の画面（登録する前）でも読めるようにする */
@@ -185,7 +188,7 @@ function aboutSection() {
 }
 
 export function renderData(msg) {
-  showBox('dataView', html`${mark('アカウント')}${msg && html`<div class="setupErr" role="alert">${msg}</div>`}${syncSection()}${placeSection()}${extSection()}${backupSection()}${aboutSection()}<button class="big dclose" data-act="d-close">戻る</button>`);
+  showBox('dataView', html`${mark('アカウント')}${msg && html`<div class="setupErr" role="alert">${msg}</div>`}${syncSection()}${placeSection()}${extSection()}${backupSection()}${aboutSection()}<button type="button" class="big dclose" data-act="d-close">戻る</button>`);
 }
 
 function val(id) {
@@ -235,7 +238,7 @@ async function logout() {
     if (wipe && !(await ask({ title: 'この端末のデータを消しますか？', message: 'この端末から会社・予定・パスワードを消します。クラウドには残っているので、ID とパスワードでログインすれば戻ります。' + logos, slide: '引いて消してログアウト', tone: 'red' }))) return;
   } else {
     const left = db.outbox().length;
-    const back = sync.loginId() || sync.loginSet() === '1' ? '' : 'ID とパスワードを決めていないので、連携リンクを控えていなければ、もうつなぎ直せません。';
+    const back = hasLogin() ? '' : 'ID とパスワードを決めていないので、連携リンクを控えていなければ、もうつなぎ直せません。';
     /* 消す方を出さない理由が分からないと、壊れたように見える */
     const why = !safe && db.hasData() && !left && !back ? '今はクラウドに全部あるかを確かめられないので、端末のデータを消す方は選べません。' : '';
     const ok = await ask({ title: 'ログアウトしますか？', message: 'この端末のデータは残ります。クラウドのデータとほかの端末はそのままです。' + (left ? 'まだ送れていない変更が ' + left + ' 件あり、ほかの端末には出ません。' : '') + why + back, ok: 'ログアウト', tone: 'red' });
@@ -257,6 +260,12 @@ async function logout() {
   await hooks.restart({ fresh: true });
 }
 let leaving = false;
+
+/* 貼られた文字から連携リンクを読む。URL ごとでも、# の後ろだけでもよい */
+function readLink(text) {
+  const i = text.indexOf('#');
+  return sync.parseLink(i >= 0 ? text.slice(i) : text);
+}
 function checked(id) {
   const el = document.getElementById(id);
   return !!(el && el.checked);
@@ -397,12 +406,10 @@ const acts = {
     if (!sync.validSyncEndpoint(ep)) { toast('同期先の URL は https://〜.workers.dev の形です。'); return; }
     const ok = await ask({ title: '同期を始めますか？', message: '新しい同期キーを作り、この端末のデータを暗号化して送ります。同期キーをなくすと、クラウドから元に戻す方法はありません。始めたら、ID とパスワードを決めてください。', ok: '始める' });
     if (!ok) return;
-    db.reset();
-    db.markAllDirty();
-    sync.setSync(ep, newSyncKey());
+    const done = sync.startNew(ep);
     renderData();
-    await sync.syncNow('始める');
-    openAccount(sync.status().error);
+    await done;
+    renderData(sync.status().error);
   },
 
   'w-signup': () => renderWelcome(true),
@@ -426,7 +433,7 @@ const acts = {
     showPw(form, false);
     busy(true);
     try { await sync.signUp(epValue(), f.id, f.pw); } finally { busy(false); }
-    await hooks.restart();
+    await hooks.restart({ synced: true });
     toast('登録しました。ほかの端末でもログインできます。', true);
   },
 
@@ -457,9 +464,7 @@ const acts = {
   },
 
   'd-sync-join': async () => {
-    const raw = val('dLink');
-    const i = raw.indexOf('#');
-    const link = sync.parseLink(i >= 0 ? raw.slice(i) : raw);
+    const link = readLink(val('dLink'));
     if (!link) { toast('連携リンクを貼ってください。'); return; }
     const done = await joinSync(link);
     if (done) openAccount(sync.status().error);
@@ -468,8 +473,7 @@ const acts = {
   'd-sync-paste': async () => {
     let raw = '';
     try { raw = String(await window.navigator.clipboard.readText() || '').trim(); } catch (e) { /* 読めなければ欄に貼ってもらう */ }
-    const i = raw.indexOf('#');
-    const link = sync.parseLink(i >= 0 ? raw.slice(i) : raw);
+    const link = readLink(raw);
     if (!link) { toast('コピーした連携リンクが見つかりません。下の欄に貼ってください。'); return; }
     const done = await joinSync(link);
     if (done) openAccount(sync.status().error);

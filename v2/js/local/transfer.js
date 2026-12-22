@@ -21,11 +21,14 @@ const MAX_LEN = 2000;
 const str = (v) => (v == null ? '' : String(v)).slice(0, MAX_LEN);
 const strList = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' || typeof x === 'number').map(str).slice(0, 50) : []);
 
+const OUTCOMES = new Set(['pass', 'fail', 'offer', 'joined']);
 function cleanHistory(v) {
   if (!Array.isArray(v)) return [];
   return v.filter((x) => x && typeof x === 'object' && !Array.isArray(x)).slice(0, 100).map((x) => {
     const o = {};
     ['stage', 'dueAt', 'submittedAt', 'resultAt', 'outcome'].forEach((k) => { if (x[k] != null) o[k] = str(x[k]); });
+    /* Domain が付ける結果の印だけ。知らない印は表示にも日数の計算にも使えない */
+    if (!OUTCOMES.has(o.outcome)) delete o.outcome;
     return o;
   });
 }

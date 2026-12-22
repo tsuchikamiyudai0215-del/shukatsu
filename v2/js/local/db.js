@@ -12,21 +12,32 @@
  *
  * 同じ端末でタブを2つ開いても消し合わないよう、同期から使う関数は、毎回保存領域から読み直してから書く
  * （同期は通信を待つ間に、別のタブが書いていることがある）。
+ * 読み直すのは、保存領域の文字列が前に読んだ・書いたときと違うときだけ。同じなら解釈し直しても同じ物になる。
  */
 import * as storage from '../storage.js';
 import * as merge from '../sync/merge.js';
 
 const KEY = 'db';
 let map = null;
+/* map と同じ中身の、保存領域の文字列。手元だけを書き換えて、まだ書いていない間は null（比べずに読み直す） */
+let raw = null;
+/* 次に使う前に、保存領域と同じかを確かめる */
+let check = false;
 let listeners = [];
 /* サーバーとの時計のずれ（ミリ秒）。同期の返事で直す。端末の時計が狂っていても、LWW の順が大きく狂わないように */
 let offset = 0;
 
 function load() {
-  if (map) return map;
-  map = new Map();
-  const j = storage.getJson(KEY, null);
-  if (j && Array.isArray(j.recs)) for (const r of j.recs) if (r && r.id) map.set(r.id, r);
+  if (map && !check) return map;
+  check = false;
+  const now = storage.get(KEY, '');
+  if (!map || raw === null || raw !== now) {
+    map = new Map();
+    raw = now;
+    let j = null;
+    try { j = now ? JSON.parse(now) : null; } catch (e) { j = null; }
+    if (j && Array.isArray(j.recs)) for (const r of j.recs) if (r && r.id) map.set(r.id, r);
+  }
   offset = Number(storage.getJson('sync_meta', {}).offset) || 0;
   return map;
 }
@@ -34,10 +45,11 @@ function load() {
 /* 書けなかったら投げる。ここがデータの本体なので、黙って進めると「保存した」と出たのに、次に開いたら消えている。
    一覧の控え（cache）は作り直せるので、容量が足りないときは先にそれを捨ててもう1回試す */
 function save() {
-  const body = { v: 1, recs: Array.from(map.values()) };
-  if (storage.setJson(KEY, body)) return;
+  const body = JSON.stringify({ v: 1, recs: Array.from(map.values()) });
+  raw = body;
+  if (storage.set(KEY, body)) return;
   storage.remove('cache');
-  if (storage.setJson(KEY, body)) return;
+  if (storage.set(KEY, body)) return;
   map = null;   // 書けていない中身を手元に残さない
   throw new Error('この端末の保存領域の容量が足りず、書き込めませんでした。');
 }
@@ -47,9 +59,9 @@ export function onWrite(fn) { listeners.push(fn); return () => { listeners = lis
 function emit() { listeners.forEach((fn) => { try { fn(); } catch (e) { /* 何もしない */ } }); }
 
 /* テストや「置き換え」のあと、別のタブが書いたあとで、読み直させる */
-export function reset() { map = null; }
+export function reset() { check = true; }
 /* 保存領域の今の中身から始める */
-function fresh() { map = null; return load(); }
+function fresh() { check = true; return load(); }
 
 export function now() { return Date.now() + offset; }
 export function setOffset(ms) {
@@ -80,7 +92,7 @@ export function liveCount() {
 }
 
 /* この端末で一度でも使ったか（会社を全部消したあとでも true） */
-export function used() { return !!storage.getJson(KEY, null); }
+export function used() { return !!storage.get(KEY, ''); }
 
 export function hasData() {
   for (const r of load().values()) if (!r.deleted_at && r.kind === 'c') return true;
@@ -94,6 +106,7 @@ export function put(kind, id, data, opts = {}) {
   const m = load();
   const prev = m.get(id);
   const t = opts.at || merge.nextStamp(prev, now());
+  raw = null;
   m.set(id, { id, kind, data, updated_at: t, deleted_at: null, sut: prev ? prev.sut || 0 : 0, dirty: true });
   if (!opts.quiet) { save(); emit(); }
   return t;
@@ -105,6 +118,7 @@ export function remove(id, opts = {}) {
   const prev = m.get(id);
   if (!prev || prev.deleted_at) return false;
   const t = merge.nextStamp(prev, now());
+  raw = null;
   m.set(id, { id, kind: prev.kind, data: null, updated_at: t, deleted_at: t, sut: prev.sut || 0, dirty: true });
   if (!opts.quiet) { save(); emit(); }
   return true;
@@ -133,6 +147,7 @@ export function restampFuture(slackMs) {
     /* 会社の updatedAt（画面と食い違いの印）も一緒に直す。外側だけ直すと、画面の方が「未来の版」を持ち続け、
        そのあとの変更を古いとみなして出さなくなる */
     if (r.kind === 'c' && r.data && !r.deleted_at) next.data = Object.assign({}, r.data, { updatedAt: new Date(t).toISOString() });
+    raw = null;
     map.set(id, next);
     n++;
   }
@@ -143,6 +158,7 @@ export function restampFuture(slackMs) {
 export function accepted(list) {
   if (!list || !list.length) return;
   map = merge.markAccepted(fresh(), list);
+  raw = null;
   save();
 }
 
@@ -150,6 +166,7 @@ export function accepted(list) {
 export function mergeRemote(recs) {
   const r = merge.mergeAll(fresh(), recs);
   map = r.map;
+  raw = null;
   if (r.changed.length) save();
   return r.changed;
 }
@@ -157,14 +174,14 @@ export function mergeRemote(recs) {
 export function dropMissing(seen) {
   const r = merge.dropMissing(fresh(), seen);
   map = r.map;
-  if (r.dropped.length) save();
+  if (r.dropped.length) { raw = null; save(); }
   return r.dropped;
 }
 
 export function prune() {
   const before = fresh().size;
   map = merge.pruneTombstones(map, now());
-  if (map.size !== before) save();
+  if (map.size !== before) { raw = null; save(); }
 }
 
 /*
@@ -182,6 +199,7 @@ export function sweepOrphans() {
     const parent = r.data && m.get(String(r.data.companyId));
     if (!parent || !parent.deleted_at) continue;
     const t = merge.nextStamp(r, Math.max(now(), Number(parent.deleted_at)));
+    raw = null;
     m.set(id, { id, kind: r.kind, data: null, updated_at: t, deleted_at: t, sut: r.sut || 0, dirty: true });
     n++;
   }
@@ -208,6 +226,7 @@ function dropDuplicates(m) {
   }
   for (const r of extra) {
     const t = merge.nextStamp(r, now());
+    raw = null;
     m.set(r.id, { id: r.id, kind: r.kind, data: null, updated_at: t, deleted_at: t, sut: r.sut || 0, dirty: true });
   }
   return extra.length;
@@ -215,7 +234,9 @@ function dropDuplicates(m) {
 
 /* 全部を未送信にする（別の端末の同期キーに「統合」でつなぐとき。手元の分も向こうへ送るため） */
 export function markAllDirty() {
-  for (const [id, r] of fresh()) map.set(id, Object.assign({}, r, { dirty: true, sut: 0 }));
+  fresh();
+  raw = null;
+  for (const [id, r] of map) map.set(id, Object.assign({}, r, { dirty: true, sut: 0 }));
   save();
 }
 
@@ -223,6 +244,8 @@ export function markAllDirty() {
    同じ同期先のまま中身を入れ替えるときは、remove で削除の印を残す（残さないと、ほかの端末に古い分が残る） */
 export function wipe() {
   map = new Map();
+  raw = null;
+  check = false;
   save();
 }
 

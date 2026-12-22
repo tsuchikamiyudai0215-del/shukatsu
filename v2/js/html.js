@@ -62,7 +62,9 @@ export function replaceHtml(el, h) {
 /* href や src に入れてよい URL だけを通す。javascript: などは # にする */
 export function safeUrl(u) {
   const s = String(u == null ? '' : u).trim();
-  if (/^(https?:|googlechromes?:|intent:)/i.test(s)) return s;
+  if (/^(https?:|googlechromes?:)/i.test(s)) return s;
+  /* intent: は、Chrome で開くために detail.js が組む形だけ。ほかのアプリを開く指示が混ざったものは通さない */
+  if (/^intent:\/\/(?:(?!#Intent;).)+#Intent;scheme=https?;package=com\.android\.chrome;end$/i.test(s)) return s;
   if (/^data:image\/(png|jpe?g|gif|webp);/i.test(s)) return s;
   return '#';
 }

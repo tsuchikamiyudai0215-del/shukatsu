@@ -123,6 +123,15 @@ export function setSync(ep, key) {
   S.lastError = '';
 }
 
+/* 新しい同期キーを作り、この端末のデータを送って始める。
+   作ったばかりの鍵なのでログインはまだ無いと分かっている。サーバーには聞かない */
+export async function startNew(ep) {
+  db.markAllDirty();
+  setSync(ep, newSyncKey());
+  await syncNow('始める');
+  if (enabled() && meta().last) storage.set('login_set', '0');
+}
+
 /* 前の続きの目印を捨てて、次の同期で全部を取り直させる（「置き換え」でつなぎ直したときなど） */
 export function restartCursor() { nextEpoch(); setMeta({ cursor: 0 }); }
 

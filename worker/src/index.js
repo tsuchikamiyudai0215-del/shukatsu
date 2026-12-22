@@ -149,13 +149,18 @@ export function ipBlock(ip) {
   return all.slice(0, 4).map((x) => (parseInt(x, 16) || 0).toString(16)).join(':') + '::/64';
 }
 
-/* 1分ごとの窓で数える。Free プランの D1 だけで動く（有料の機能は使わない）。
+/* 数えるための文を作る（送るのは呼んだ側。D1 との往復を減らすため、ほかの文と一緒に batch で送る）。1分ごとの窓で数える。Free プランの D1 だけで動く（有料の機能は使わない）。
    daily なら1日ごと。毎日の片付けは古い窓を消すので、途中で数えが消えないよう、窓の値はその日の終わりの時刻にする */
-async function hit(env, key, limit, nowMs, daily) {
+function hit(env, key, nowMs, daily) {
   const win = daily ? (Math.floor(nowMs / 86400000) + 1) * 1440 : Math.floor(nowMs / 60000);
-  const row = await env.DB.prepare(
+  return env.DB.prepare(
     'INSERT INTO hits (k, win, n) VALUES (?1, ?2, 1) ON CONFLICT (k, win) DO UPDATE SET n = n + 1 RETURNING n'
-  ).bind(key, win).first();
+  ).bind(key, win);
+}
+/* batch の1文ぶんの結果から、最初の行 */
+const firstRow = (res) => (res && res.results && res.results[0]) || null;
+function checkHit(res, limit, daily) {
+  const row = firstRow(res);
   if (row && Number(row.n) > limit) throw new HttpError(429, 'rate_limited', daily ? 'ログインを試した回数が多すぎます。明日また試してください。' : '少し時間をおいてから試してください。');
 }
 
@@ -255,12 +260,25 @@ const UPSERT =
   'server_updated_at = excluded.server_updated_at, iv = excluded.iv, ct = excluded.ct ' +
   'WHERE excluded.updated_at > records.updated_at RETURNING server_updated_at';
 
-async function sync(env, userId, body, nowMs) {
+/* 初めての人を覚える。誰でも使える設定のときは、1日に増やせる人数を絞る。
+   数えるのと足すのを1つの文でやる（分けると、同時に来たときに上限を超える）。
+   今日消した人も数える。始めてすぐ消すのを繰り返して、人数の上限をすり抜けられないように */
+async function addUser(env, userId, nowMs) {
+  const open = openRegistration(env) && !String(env.ALLOWED_USER_IDS || '').trim();
+  const day = Math.floor(nowMs / 86400000) * 86400000;
+  const row = await env.DB.prepare(
+    'INSERT INTO users (user_id, created_at, last_seen, pruned_sut) SELECT ?1, ?2, ?2, 0 ' +
+    'WHERE ?3 = 0 OR EXISTS (SELECT 1 FROM users WHERE user_id = ?1) OR ' +
+    '(SELECT COUNT(*) FROM users WHERE created_at >= ?4) + (SELECT COUNT(*) FROM revoked WHERE at >= ?4) < ?5 ' +
+    'ON CONFLICT (user_id) DO UPDATE SET last_seen = ?2 RETURNING user_id'
+  ).bind(userId, nowMs, open ? 1 : 0, day, num(env, 'NEW_USERS_PER_DAY')).first();
+  if (!row) throw new HttpError(429, 'busy', '今日はこれ以上、新しく同期を始められません。明日また試してください。');
+}
+
+async function sync(env, userId, body, nowMs, known) {
   const { since: asked, push, full } = checkSyncBody(body, env);
+  if (!known) await addUser(env, userId, nowMs);
   if (push.length) await makeRoom(env, userId, nowMs);
-  /* 片付けたあとで読む（先に読むと、今の片付けを知らずに目印を進めさせてしまう） */
-  const user = await env.DB.prepare('SELECT pruned_sut FROM users WHERE user_id = ?1').bind(userId).first();
-  const floor = user ? Number(user.pruned_sut) : 0;
 
   const accepted = [];
   const rejected = [];
@@ -276,18 +294,27 @@ async function sync(env, userId, body, nowMs) {
   /* 何件あっても batch で1回にまとめる。Free プランの D1 は1回の呼び出しで 50 回までしか問い合わせられず、
      1件ずつ書くと、件数の多い同期（最初の同期など）が途中で落ちる。batch は1回と数えられ、全体が1つのトランザクションになる */
   const lost = [];
-  if (good.length) {
-    /* 生きているレコードを新しく増やすときだけ、上限を見る（消す・書き換えるのは上限に関係なく受ける。判定は UPSERT の中） */
-    const up = env.DB.prepare(UPSERT);
-    const wrote = await env.DB.batch(good.map((r) =>
-      up.bind(userId, r.id, r.updated_at, r.deleted_at == null ? null : r.deleted_at, r.iv, r.ct, nowMs, max)));
-    good.forEach((r, i) => {
-      const row = wrote[i].results && wrote[i].results[0];
-      if (!row) { lost.push(r); return; }
-      accepted.push({ id: r.id, updated_at: r.updated_at, server_updated_at: Number(row.server_updated_at) });
-      mine.add(r.id);
-    });
-  }
+  const limit = num(env, 'PULL_LIMIT');
+  const pull = (from) => env.DB.prepare(
+    'SELECT ' + ROW_COLS + ' FROM records WHERE user_id = ?1 AND server_updated_at > ?2 ORDER BY server_updated_at LIMIT ?3'
+  ).bind(userId, from, limit + 1);
+  /* 生きているレコードを新しく増やすときだけ、上限を見る（消す・書き換えるのは上限に関係なく受ける。判定は UPSERT の中） */
+  const up = env.DB.prepare(UPSERT);
+  /* 書いたあとの分をそのまま取れるよう、取る文も同じ batch の後ろに並べる（D1 との往復が1回で済む）。
+     片付けた所（pruned_sut）も同じトランザクションの中で読む。別に読むと、間に入った片付けを知らずに目印を進めさせてしまう */
+  const done = await env.DB.batch([
+    env.DB.prepare('UPDATE users SET last_seen = ?2 WHERE user_id = ?1 RETURNING pruned_sut').bind(userId, nowMs),
+    ...good.map((r) => up.bind(userId, r.id, r.updated_at, r.deleted_at == null ? null : r.deleted_at, r.iv, r.ct, nowMs, max)),
+    pull(asked)
+  ]);
+  const user = firstRow(done[0]);
+  const floor = user ? Number(user.pruned_sut) : 0;
+  good.forEach((r, i) => {
+    const row = firstRow(done[i + 1]);
+    if (!row) { lost.push(r); return; }
+    accepted.push({ id: r.id, updated_at: r.updated_at, server_updated_at: Number(row.server_updated_at) });
+    mine.add(r.id);
+  });
   /* 書けなかった分だけ、サーバーにある方を読む。そちらが新しいか同じなら返し、そうでなければ上限で断った */
   if (lost.length) {
     const sel = env.DB.prepare('SELECT ' + ROW_COLS + ' FROM records WHERE user_id = ?1 AND id = ?2');
@@ -306,10 +333,8 @@ async function sync(env, userId, body, nowMs) {
   if (full != null) {
     if (floor > full) { since = 0; reset = true; }
   } else if (since > 0 && since < floor) { since = 0; reset = true; }
-  const limit = num(env, 'PULL_LIMIT');
-  const rows = (await env.DB.prepare(
-    'SELECT ' + ROW_COLS + ' FROM records WHERE user_id = ?1 AND server_updated_at > ?2 ORDER BY server_updated_at LIMIT ?3'
-  ).bind(userId, since, limit + 1).all()).results || [];
+  /* 先に取った分は、頼まれた目印からのもの。始めからになったときだけ取り直す */
+  const rows = (since === asked ? done[done.length - 1] : await pull(since).all()).results || [];
   const more = rows.length > limit;
   const page = more ? rows.slice(0, limit) : rows;
   let cursor = page.length ? Number(page[page.length - 1].server_updated_at) : since;
@@ -364,10 +389,7 @@ async function setLogin(env, userId, b, nowMs) {
 }
 
 /* 決めてあるか。リンクでつないだ端末や、ほかの端末で決め直したあとに、画面の出し分けに使う。返す name は ID のハッシュ */
-async function loginOf(env, userId) {
-  const row = await env.DB.prepare('SELECT name FROM logins WHERE user_id = ?1').bind(userId).first();
-  return { ok: true, name: row ? row.name : null };
-}
+const loginOf = (env, userId) => env.DB.prepare('SELECT name FROM logins WHERE user_id = ?1').bind(userId);
 
 async function removeLogin(env, userId) {
   await env.DB.prepare('DELETE FROM logins WHERE user_id = ?1').bind(userId).run();
@@ -376,11 +398,14 @@ async function removeLogin(env, userId) {
 
 /* ログインする。ID が無いのかパスワードが違うのかは答えない（ID を探し当てる手がかりにさせない）。
    回数は、合っているかを見る前に数える（同時にたくさん送って、数える前に試されるのを防ぐ） */
-async function login(env, b, ipKey, nowMs) {
-  if (ipKey) await hit(env, 'li:' + ipKey, num(env, 'LOGIN_IP_PER_MIN'), nowMs);
+async function login(env, b, nowMs) {
   if (!b || !isStr(b.name, TOKEN_RE) || !isStr(b.auth, TOKEN_RE)) throw new HttpError(400, 'bad_request', '送る形が違います。');
-  await hit(env, 'ln:' + b.name, num(env, 'LOGIN_PER_DAY'), nowMs, true);
-  const row = await env.DB.prepare('SELECT user_id, verifier, iv, ct FROM logins WHERE name = ?1').bind(b.name).first();
+  const r = await env.DB.batch([
+    hit(env, 'ln:' + b.name, nowMs, true),
+    env.DB.prepare('SELECT user_id, verifier, iv, ct FROM logins WHERE name = ?1').bind(b.name)
+  ]);
+  checkHit(r[0], num(env, 'LOGIN_PER_DAY'), true);
+  const row = firstRow(r[1]);
   const same = timingSafeEqual(row ? row.verifier : '0'.repeat(64), await sha256Hex(b.auth));
   if (!row || !same) throw new HttpError(401, 'login_failed', 'ID かパスワードが違います。');
   if (!userAllowed(env, row.user_id)) throw new HttpError(403, 'forbidden', 'この同期先は使えません。');
@@ -426,37 +451,53 @@ export async function handle(request, env, nowMs) {
     /* IP はそのまま残さず、ハッシュにして数えるだけに使う */
     const ip = ipBlock(request.headers.get('CF-Connecting-IP'));
     const ipKey = ip ? (await sha256Hex('ip:' + ip)).slice(0, 32) : '';
-    if (ipKey) await hit(env, 'ip:' + ipKey, num(env, 'IP_RATE_PER_MIN'), now);
+    const isTry = isLogin && request.method === 'POST';
+    /* ログインはこのアプリの画面からしか試さない。ブラウザは必ず Origin を付けるので、無いもの（簡単な道具での総当たり）は数える前に断る */
+    if (isTry && !origin) throw new HttpError(403, 'origin', 'このページからは使えません。');
+    const gate = ipKey ? [hit(env, 'ip:' + ipKey, now)] : [];
     const readJson = async (max) => {
       const text = await readCapped(request, max);
       try { return JSON.parse(text || '{}'); } catch (e) { throw new HttpError(400, 'bad_request', '送る形が違います。'); }
     };
-    if (isLogin && request.method === 'POST') return json(await login(env, await readJson(MAX_LOGIN_BODY), ipKey, now), 200, cors);
-    const userId = await authenticate(request, env);
-    await hit(env, 'u:' + userId, num(env, 'RATE_PER_MIN'), now);
+    const checkIp = (res) => { if (ipKey) checkHit(res[0], num(env, 'IP_RATE_PER_MIN')); };
+    if (isTry) {
+      if (ipKey) {
+        const res = await env.DB.batch(gate.concat(hit(env, 'li:' + ipKey, now)));
+        checkIp(res);
+        checkHit(res[1], num(env, 'LOGIN_IP_PER_MIN'));
+      }
+      return json(await login(env, await readJson(MAX_LOGIN_BODY), now), 200, cors);
+    }
+    let userId;
+    try {
+      userId = await authenticate(request, env);
+    } catch (e) {
+      /* 使えない鍵を試し続けるのも、IP ごとに数える */
+      if (ipKey) checkIp(await env.DB.batch(gate));
+      throw e;
+    }
+    /* どの操作でも要る問い合わせを、D1 との往復1回で済ませる */
+    const isAsk = isLogin && request.method === 'GET';
+    const res = await env.DB.batch(gate.concat(
+      hit(env, 'u:' + userId, now),
+      env.DB.prepare('SELECT 1 AS x FROM revoked WHERE user_id = ?1').bind(userId),
+      env.DB.prepare('SELECT 1 AS x FROM users WHERE user_id = ?1').bind(userId),
+      isAsk ? loginOf(env, userId) : []
+    ));
+    checkIp(res);
+    const [counted, revoked, known, named] = res.slice(gate.length);
+    checkHit(counted, num(env, 'RATE_PER_MIN'));
 
     if (isDelete) return json(await deleteAll(env, userId, now), 200, cors);
     if (isLogin && request.method === 'DELETE') return json(await removeLogin(env, userId), 200, cors);
 
-    if (await env.DB.prepare('SELECT 1 AS x FROM revoked WHERE user_id = ?1').bind(userId).first()) {
+    if (firstRow(revoked)) {
       throw new HttpError(410, 'revoked', 'この同期キーのデータは消されています。');
     }
-    if (isLogin && request.method === 'GET') return json(await loginOf(env, userId), 200, cors);
+    if (isAsk) return json({ ok: true, name: firstRow(named) ? firstRow(named).name : null }, 200, cors);
     if (isLogin) return json(await setLogin(env, userId, await readJson(MAX_LOGIN_BODY), now), 200, cors);
     const body = await readJson(num(env, 'MAX_BODY'));
-    const known = await env.DB.prepare('SELECT 1 AS x FROM users WHERE user_id = ?1').bind(userId).first();
-    if (!known && openRegistration(env) && !String(env.ALLOWED_USER_IDS || '').trim()) {
-      const day = Math.floor(now / 86400000) * 86400000;
-      /* 今日消した人も数える。始めてすぐ消すのを繰り返して、人数の上限をすり抜けられないように */
-      const c = await env.DB.prepare(
-        'SELECT (SELECT COUNT(*) FROM users WHERE created_at >= ?1) + (SELECT COUNT(*) FROM revoked WHERE at >= ?1) AS n'
-      ).bind(day).first();
-      if (Number(c.n) >= num(env, 'NEW_USERS_PER_DAY')) throw new HttpError(429, 'busy', '今日はこれ以上、新しく同期を始められません。明日また試してください。');
-    }
-    await env.DB.prepare(
-      'INSERT INTO users (user_id, created_at, last_seen, pruned_sut) VALUES (?1, ?2, ?2, 0) ON CONFLICT (user_id) DO UPDATE SET last_seen = ?2'
-    ).bind(userId, now).run();
-    return json(await sync(env, userId, body, now), 200, cors);
+    return json(await sync(env, userId, body, now, !!firstRow(known)), 200, cors);
   } catch (e) {
     if (e instanceof HttpError) return json({ ok: false, error: e.code, message: e.message }, e.status, cors);
     /* 中身（SQL の値など）が混ざりうるので、メッセージは出さない */
