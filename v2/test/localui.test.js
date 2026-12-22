@@ -99,6 +99,8 @@ async function boot(opts = {}) {
     return { ok: true, status: 200, json: async () => ({}), text: async () => '{}' };
   };
   const sync = await imp('../js/sync/engine.js');
+  /* 実際に決めてある同期先は外し、作り物の同期先を使う */
+  sync.SYNC_ENDPOINTS.length = 0;
   sync.setFetch(null);
   if (!main) main = await imp('../js/main.js');
   (await imp('../js/views/detail.js')).setUndoWait(0);

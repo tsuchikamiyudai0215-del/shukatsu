@@ -59,13 +59,15 @@ export function onRemoteChange(fn) { S.listeners.push(fn); }
 // ============================================================
 
 /*
- * 使ってよい同期先。Worker を置いたら、その URL をここに入れ、index.html の CSP の connect-src も同じ URL だけにする
- * （worker/README.md の手順）。空の間は https://〜.workers.dev ならどれでも通す。
+ * 使ってよい同期先。人から送られた連携リンクで、よその Worker につながせないため、自分で置いた1つだけにする。
+ * 変えるときは、index.html の CSP の connect-src も同じ URL にする（worker/README.md の手順）。
+ * 空にすると https://〜.workers.dev ならどれでも通す。
  */
-export const SYNC_ENDPOINTS = [];
+export const SYNC_ENDPOINTS = ['https://shukatsu-sync.yuinaty.workers.dev'];
 
-/* 決まった同期先。1つだけ決めてあれば、URL を入れなくても始められ、連携リンクにも載せない（QR が小さくなる） */
-export function defaultEndpoint() { return SYNC_ENDPOINTS.length === 1 ? SYNC_ENDPOINTS[0] : ''; }
+/* 決まった同期先。1つだけ決めてあれば、URL を入れなくても始められ、連携リンクにも載せない（QR が小さくなる）。
+   手元で開いているときは決めない。手元の試しで本番の同期先へ送らず、wrangler dev の URL を入れられるように */
+export function defaultEndpoint() { return SYNC_ENDPOINTS.length === 1 && !isDevPage() ? SYNC_ENDPOINTS[0] : ''; }
 
 const isDevPage = () => typeof window !== 'undefined' && window.location && /^(localhost|127\.0\.0\.1)$/.test(window.location.hostname);
 

@@ -6,3 +6,6 @@ v2/gas/*.local.js
 
 # wrangler dev だけが読む手元の設定（worker/.dev.vars.example を写して使う）
 worker/.dev.vars
+
+# wrangler の控え。アカウントの名前（メールアドレス）が入るので、公開リポジトリには置かない
+worker/.wrangler/

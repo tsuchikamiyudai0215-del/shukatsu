@@ -11,7 +11,7 @@ crons = ["17 18 * * *"]
 [[d1_databases]]
 binding = "DB"
 database_name = "shukatsu-sync"
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+database_id = "8db9a28e-c69f-4a4b-b5d1-2d7c92b87ced"
 
 [vars]
 # 使ってよいページのオリジン。手元で試すときの localhost は .dev.vars で足す（.dev.vars.example を写す）

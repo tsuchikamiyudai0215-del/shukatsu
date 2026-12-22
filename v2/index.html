@@ -6,9 +6,9 @@
      ページの中に直接書いたスクリプトも止めるので、スクリプトは必ずファイルにする。
      style の 'unsafe-inline' は、部品が style="…" で大きさや色を決めているため。
      画像はロゴを会社のサイトや Wikimedia から出すので https: を広く通す。外部サービスを OFF にしている間は、js/logo.js が img-src を 'self' data: blob: に絞る制限を足す。
-     送り先（connect-src）は GAS・Wikidata・Wikipedia と、同期先の Cloudflare Workers（*.workers.dev）・手元で試す localhost だけ。
-     同期先の URL が決まったら、*.workers.dev をその URL だけに絞る。 -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; connect-src 'self' https://script.google.com https://script.googleusercontent.com https://www.wikidata.org https://ja.wikipedia.org https://*.workers.dev http://localhost:* http://127.0.0.1:*; worker-src 'self'; manifest-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
+     送り先（connect-src）は GAS・Wikidata・Wikipedia と、自分で置いた同期先（js/sync/engine.js の SYNC_ENDPOINTS と同じ URL）だけ。
+     手元で試すときの localhost は、scripts/dev-server.js が配るときに足す（公開する方には入れない）。 -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; connect-src 'self' https://script.google.com https://script.googleusercontent.com https://www.wikidata.org https://ja.wikipedia.org https://shukatsu-sync.yuinaty.workers.dev; worker-src 'self'; manifest-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
 <title>就活</title>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
 <meta name="apple-mobile-web-app-capable" content="yes">

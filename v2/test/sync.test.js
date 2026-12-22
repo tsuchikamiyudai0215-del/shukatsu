@@ -11,6 +11,8 @@ global.Domain = require('../shared/domain.js');
 
 const imp = (p) => import(pathToFileURL(path.join(__dirname, p)).href);
 let db, backend, merge, sync, transfer, e2ee, W, D1;
+/* 実際に決めてある同期先。テストの間は空にして、作り物の同期先を使う */
+let REAL_ENDPOINTS;
 
 class LS {
   constructor() { this.m = new Map(); }
@@ -42,6 +44,7 @@ test.before(async () => {
   backend = await imp('../js/local/backend.js');
   merge = await imp('../js/sync/merge.js');
   sync = await imp('../js/sync/engine.js');
+  REAL_ENDPOINTS = sync.SYNC_ENDPOINTS.splice(0);
   transfer = await imp('../js/local/transfer.js');
   e2ee = await imp('../js/e2ee.js');
   W = await imp('../../worker/src/index.js');
@@ -709,18 +712,25 @@ test('監査（低）：読み込む URL は http(s) だけ。javascript: や in
   assert.deepEqual([p.companies[1].url, p.companies[1].folderUrl, p.companies[1].logo], ['https://ok.example', 'http://drive.example', 'none']);
 });
 
-test('監査 H2：同期先を置いたあとに絞ったら、index.html の CSP もその URL だけになっている', () => {
+test('監査 H2：使える同期先は自分で置いた1つだけで、index.html の CSP もその URL だけになっている', () => {
   const fs = require('node:fs');
   const page = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
   const connect = /<meta http-equiv="Content-Security-Policy" content="[^"]*connect-src([^;"]*)/.exec(page)[1].trim().split(/\s+/);
-  if (!sync.SYNC_ENDPOINTS.length) {
-    /* 置く前は workers.dev を広く通している。置いたら README の手順で絞る */
-    assert.ok(connect.includes('https://*.workers.dev'));
-    return;
+  assert.equal(REAL_ENDPOINTS.length, 1);
+  assert.match(REAL_ENDPOINTS[0], /^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/);
+  assert.deepEqual(connect.filter((x) => /workers\.dev|^http:/.test(x)), REAL_ENDPOINTS, '同期先は1つだけ。平文の http も入れない');
+  sync.SYNC_ENDPOINTS.push(...REAL_ENDPOINTS);
+  try {
+    use('A');
+    /* 手元で開いているときは、本番の同期先を既定にしない（手元の試しで本番へ送らないため） */
+    assert.equal(sync.defaultEndpoint(), '');
+    window.location.hostname = 'example.github.io';
+    assert.equal(sync.defaultEndpoint(), REAL_ENDPOINTS[0]);
+    assert.ok(sync.validSyncEndpoint(REAL_ENDPOINTS[0]));
+    assert.ok(!sync.validSyncEndpoint('https://evil.workers.dev'));
+  } finally {
+    sync.SYNC_ENDPOINTS.length = 0;
   }
-  for (const ep of sync.SYNC_ENDPOINTS) assert.ok(connect.includes(ep), ep);
-  assert.ok(!connect.includes('https://*.workers.dev'));
-  assert.ok(!connect.some((x) => x.startsWith('http://')));
 });
 
 // ============================================================

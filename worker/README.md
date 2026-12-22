@@ -70,7 +70,7 @@
    ```powershell
    npx wrangler login
    ```
-2. D1 のデータベースを作る。出てきた `database_id` を `wrangler.toml` の `REPLACE_WITH_YOUR_D1_DATABASE_ID` と差し替える（秘密ではない）
+2. D1 のデータベースを作る。出てきた `database_id` を `wrangler.toml` の `database_id` と差し替える（秘密ではない）
    ```powershell
    npx wrangler d1 create shukatsu-sync
    ```
@@ -86,7 +86,7 @@
    `https://shukatsu-sync.<アカウント名>.workers.dev` のような URL が出る
 6. アプリの同期先を、この URL だけに絞る。人から送られた連携リンクで、よその Worker につながせないため
    - `v2/js/sync/engine.js` の `SYNC_ENDPOINTS` に URL を入れる（例：`['https://shukatsu-sync.<アカウント名>.workers.dev']`）。1つだけなら、アプリは URL を聞かずに同期を始め、連携リンクと QR にも URL を載せない
-   - `v2/index.html` の CSP の `connect-src` で、`https://*.workers.dev http://localhost:* http://127.0.0.1:*` をこの URL だけに替える
+   - `v2/index.html` の CSP の `connect-src` で、同期先（`https://….workers.dev`）をこの URL だけにする
    - `v2/sw.js` の `VERSION` を上げる。`v2/` の `npm test` が、この2か所がそろっているかを確かめる
 7. 使える人を決める（下）
 
@@ -113,7 +113,7 @@ npm test
 
 D1 の代わりに Node の `node:sqlite` で本物の SQL を回す（`test/d1.js`）。`v2/` の `npm test` からも一緒に回る。
 
-手元で動かすなら、`.dev.vars.example` を `.dev.vars` に写してから `npx wrangler dev`（`http://localhost:8787`）。`.dev.vars` は localhost からの利用と、誰でも使える設定を足す（commit しない）。アプリも手元（`http://localhost:…`）で開き、「データと同期」で同期先にこの URL を入れる。平文の http の同期先は、アプリを手元で開いているときだけ使える。
+手元で動かすなら、`.dev.vars.example` を `.dev.vars` に写してから `npx wrangler dev`（`http://localhost:8787`）。`.dev.vars` は localhost からの利用と、誰でも使える設定を足す（commit しない）。アプリも手元で開き（`v2/scripts/dev-server.js`。8787 番がぶつかるので、環境変数 `PORT` で 8788 などにする）、「データと同期」で同期先にこの URL を入れる。手元で開いているときは、本番の同期先を既定にしない。公開する `v2/index.html` の CSP は localhost へ送るのを止めているので、手元のサーバーが配るときにだけ足す。平文の http の同期先は、アプリを手元で開いているときだけ使える。
 
 ## 鍵をなくしたら
 

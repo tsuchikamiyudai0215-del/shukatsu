@@ -62,6 +62,12 @@ function servable(file) {
   return !/\.local\.js$/i.test(base) && base.toLowerCase() !== 'legacy-logos.json';
 }
 
+/* 手元の同期サーバー（wrangler dev）へ送れるよう、画面の CSP に localhost を足して配る。公開するファイルには入れない */
+function forLocal(file, data) {
+  if (path.relative(ROOT, file) !== path.join('v2', 'index.html')) return data;
+  return data.toString('utf8').replace("connect-src 'self'", "connect-src 'self' http://localhost:* http://127.0.0.1:*");
+}
+
 http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
   if (req.method === 'POST' && url.pathname === '/api') {
@@ -85,7 +91,7 @@ http.createServer((req, res) => {
   fs.readFile(file, (err, data) => {
     if (err) { res.writeHead(404); res.end('not found'); return; }
     res.writeHead(200, { 'Content-Type': TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
-    res.end(data);
+    res.end(forLocal(file, data));
   });
   /* このパソコンからだけ受ける。ホストを書かないと、同じ Wi-Fi の人からもつながってしまう */
 }).listen(PORT, '127.0.0.1', () => console.log('http://localhost:' + PORT + '/v2/'));
