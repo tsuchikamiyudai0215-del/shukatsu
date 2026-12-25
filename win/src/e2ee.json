@@ -1,0 +1,42 @@
+{
+ "key": "mxzZgP7UpjsaGESG4N_XPPfp7a6GZCU5pSo3pRwL1_s",
+ "id": "Ｔｅｓｔ-User１",
+ "pw": "ﾃｽﾄ用の長い合言葉１２３",
+ "token": "YX9c1wuM3B0Wde37Nu_jqJAYlINE_zz3GZb6xxTrXbQ",
+ "name": "4ri1rp4bO1mx5JqG309OLv1SkxYwlc6-TVUFCnbaMWo",
+ "auth": "mTXcY91LPB8PgmhZnu3uqcJQ3ED-kkzk36Y6xxezBko",
+ "box": {
+  "iv": "PeogfQifI0juahuD",
+  "ct": "_DlKlgOFTFRnLU0yTTPmQzcViThchUEp2bCWsLE300VXl7V8u4KlvN8SVVgglrrh"
+ },
+ "rec": {
+  "id": "3b241101-e2bb-4255-8caf-4136c566a962",
+  "updated_at": 1766700000000,
+  "deleted_at": null,
+  "data": {
+   "t": "c",
+   "name": "株式会社ガギグ𠮷野家👨‍👩‍👧",
+   "memo": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  }
+ },
+ "wire": {
+  "id": "3b241101-e2bb-4255-8caf-4136c566a962",
+  "updated_at": 1766700000000,
+  "deleted_at": null,
+  "iv": "kbu6NgaFvhPrAxaA",
+  "ct": "36l_ezMukAoUAOeyGi3q5mpx1O-NGm81IN6xrR-tXm9DllGQq5fy7T5Hrhtyy10axeDxLoYDGaH13Jg_RuBVhNsP6SL2vrru9A7OfPaOGRBWObLS4wMxzzmwvgvfn0aGR8LeAUR8d9AkWcLSIRnuWCb9fvCa21SAC6W_mrA6HuIhVedoN-ornsjJ8ry8rfijVxvhzHCw3zFNCep1g6fah3wjvg9L8oyohp1D_XAzQ5U4pyHTAnuLcxbs-MR2k7-YdeeTdG6oJZLSsQO4lCQmEycae9QUPUXCERwA_cJg0Z6zTh4QhojAWsJwRbONwi_mNiRkVy4sc5aVfHR9HgJmnkW_1xDnTAogDVK2aBmVmqdvSJUb3TXGaJbo0Cyh15Kxcyjh_AEDRgVHl3b3njPxk1mf-xd6pa8EUIxwnXfgBoQVWtAe72z39lIx2-MJgdbLQJ23c93aUYDV6K76YAq5Pvd3hdOFeeFHLWH864AZllDc2Z-TiKARi3e3Rt633xAhIp56DqA2FD2L85gqkqVyp4psFDb44Jpv-S0LM0QVNQJSnxLDsCx2SusKxOBH7Iu7XgCUhgZDuDZbV_fs-lvRAZxcs9iJChj5SEXUgDArOFdVrecycOy7fB1muYSfFOXJpRTGJS98iTB2SqK0QPudm1eoHp3F97CIP58UXECq4hvjpCz5vcTgJRUgI1tNLBahqGziNz15Ax3_HzCy6ED9P_lIRbZrfan1ZwfgOASU8QPrVF-YFFN2EMAP_9ROV7uFTT_6yZV6K6do1z1E0MPp-w939ORuGRG35pDZ9j4Y2QfrLRWYMTELwEixMr6_VBccJ_yhc2ui8Q3Uou4ely2ELm3kogFnxJqk3DfIGcmiMO8m0BQhmGWc-HAYsHiKepdDgG-Eg4JxIi3MFgUSbWpNeSLhWGmzK98-I0fEi7q7ndsf8Q0qJhwzX4O0tYa-_mUxHKGr_TldTVjWfTcy7G_UEeLuHm7eBUgHq01VV2RcgjRrD8vrhBvX4UV8ARoBbgXCo0KiTLtNadKu7GenHatS1WSztS_iu_JdQl0QohEJkbgovWplcMIsPRnIvsQboFxPA80qW-l3fXF86Ehv_DPGX3yqSY41rYxvLh-xCWtf3q3vb67E_tMGB-AkUeqd6gy0FbQd_svn2kq3okn6txGBUOekCBwsRivkG3zH8iWzW7h-jvymgrDsmj8F8NSuTHxBqbTcSwaHLsvth0cF5yR3ARglrNsaFoaDlphMAFxjELCgJwSULSfUUHjzLgOgEMaZEJwlxWfTi37d6Was5-yb833KINHUHh8Gq5Jp4rZaib-DzcQDvm6diOi_jzCEWQ_qISxg1mawKRYBdqIKl4foH-AW06NdfZKK_s2Xfshiwak"
+ },
+ "gone": {
+  "id": "3b241101-e2bb-4255-8caf-4136c566a962",
+  "updated_at": 1766700000005,
+  "deleted_at": 1766700000005,
+  "data": null
+ },
+ "goneWire": {
+  "id": "3b241101-e2bb-4255-8caf-4136c566a962",
+  "updated_at": 1766700000005,
+  "deleted_at": 1766700000005,
+  "iv": "lm0YvVXMT-n7JZTU",
+  "ct": "pToYFjO0qLFitxZyMHFqVg"
+ }
+}

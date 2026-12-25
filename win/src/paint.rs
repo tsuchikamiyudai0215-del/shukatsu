@@ -1,6 +1,6 @@
 //! 画面（page.rs）を、GPU が描ける四角・文字・ガラスの列に直す係。
 use crate::css::{Align, Paint, Rgba, Style, White, over};
-use crate::gfx::{Glass, Scene, Shape, Step};
+use crate::gfx::{Glass, Pic, Scene, Shape, Step};
 use crate::glass;
 use crate::layout::What;
 use crate::page::{Look, Op, Page, clip_of};
@@ -34,14 +34,14 @@ fn blank() -> Shape { bytemuck::Zeroable::zeroed() }
 struct Pen<'a> {
     out: &'a mut Scene,
     s: f32,
-    /// いま積んでいる段の始まり（四角・文字）
-    from: (usize, usize),
+    /// いま積んでいる段の始まり（四角・文字・画像）
+    from: (usize, usize, usize),
 }
 impl Pen<'_> {
     fn cut(&mut self) {
-        let (a, b) = (self.out.shapes.len(), self.out.texts.len());
-        if (a, b) != self.from { self.out.steps.push(Step::Draw { shapes: self.from.0 as u32..a as u32, texts: self.from.1..b }); }
-        self.from = (a, b);
+        let to = (self.out.shapes.len(), self.out.texts.len(), self.out.pics.len());
+        if to != self.from { self.out.steps.push(Step::Draw { shapes: self.from.0 as u32..to.0 as u32, pics: self.from.2 as u32..to.2 as u32, texts: self.from.1..to.1 }); }
+        self.from = to;
     }
     fn shape(&mut self, s: Shape) {
         // 1つの段は四角が先、文字があと。先に置いた文字の上に重なる四角は、次の段に回す
@@ -49,7 +49,8 @@ impl Pen<'_> {
         let (x0, y0, x1, y1) = (r[0].max(s.clip[0]), r[1].max(s.clip[1]), (r[0] + r[2]).min(s.clip[2]), (r[1] + r[3]).min(s.clip[3]));
         if x1 <= x0 || y1 <= y0 { return; }
         let labels = &self.out.boxes;
-        if self.out.texts[self.from.1..].iter().zip(&labels[self.from.1..]).any(|(t, b)| b[0].max(t.clip[0]) < x1 && b[2].min(t.clip[2]) > x0 && b[1].max(t.clip[1]) < y1 && b[3].min(t.clip[3]) > y0) { self.cut(); }
+        if self.out.texts[self.from.1..].iter().zip(&labels[self.from.1..]).any(|(t, b)| b[0].max(t.clip[0]) < x1 && b[2].min(t.clip[2]) > x0 && b[1].max(t.clip[1]) < y1 && b[3].min(t.clip[3]) > y0)
+            || self.out.pics[self.from.2..].iter().any(|(_, p)| p.rect[0] < x1 && p.rect[0] + p.rect[2] > x0 && p.rect[1] < y1 && p.rect[1] + p.rect[3] > y0) { self.cut(); }
         self.out.shapes.push(s);
     }
     fn text(&mut self, t: Placed, w: f32, h: f32) {
@@ -94,7 +95,7 @@ impl Page {
     pub fn paint(&mut self, scene: &mut Scene) {
         self.ready();
         scene.clear();
-        let mut pen = Pen { out: scene, s: self.s, from: (0, 0) };
+        let mut pen = Pen { out: scene, s: self.s, from: (0, 0, 0) };
         let mut tracks: Vec<Track> = Vec::new();
         let order = std::mem::take(&mut self.order);
         let edge = self.size;
@@ -121,6 +122,21 @@ impl Page {
             let look = if pseudo == 9 { self.look(node, 0).cloned() } else { self.look(node, pseudo).cloned() }.unwrap_or_else(|| Look::of(&style));
             match self.l.cells[i].what.clone() {
                 What::Text(_) => self.words(&mut pen, i, &style, &look),
+                What::Img => {
+                    let Some(id) = self.tree.get(node).and_then(|n| n.attr("src")).and_then(|u| self.pic_ids.get(u)).copied() else { continue };
+                    let (hole, round) = self.hole(i);
+                    let gray = self.tree.up(node, |n| n.is("row") && n.is("is-muted")).is_some();
+                    let (w, h) = self.art.pics[id as usize].dimensions();
+                    let k = (r[2] / w as f32).min(r[3] / h as f32);
+                    let (w, h) = (w as f32 * k, h as f32 * k);
+                    let s = self.s;
+                    pen.out.pics.push((id, Pic { rect: [r[0] + (r[2] - w) * 0.5, r[1] + (r[3] - h) * 0.5, w, h].map(|v| v * s), clip: g.clip.map(|v| v * s), hole: hole.map(|v| v * s), more: [g.alpha, if gray { 1.0 } else { 0.0 }, round * s, 0.0] }));
+                }
+                What::Svg if self.tree.get(node).and_then(|n| n.attr("shape-rendering")) == Some("crispEdges") => {
+                    // QR。1色の印ではなく白と黒の絵なので、画面の点にそろえた画像にして置く
+                    let q = pen.snap(r, true);
+                    if let Some(id) = self.code(node, q[2] as u32, q[3] as u32) { let round = self.hole(i).1; pen.out.pics.push((id, Pic { rect: q, clip: g.clip.map(|v| v * self.s), hole: q, more: [g.alpha, 0.0, round * self.s, 0.0] })); }
+                }
                 What::Svg => {
                     let (id, tinted) = self.icon(node, g.rot);
                     let q = [r[0] * self.s, r[1] * self.s, r[2] * self.s, r[3] * self.s];
@@ -340,6 +356,12 @@ impl Page {
         self.outline(pen, st, whole, radius * s, n, g.clip.map(|v| v * s), g.alpha);
         true
     }
+    /// 画像を切り抜く形。外の箱（ロゴの丸い下地・QR の白い板）と、その角の丸み
+    fn hole(&self, i: usize) -> ([f32; 4], f32) {
+        let up = self.l.cells[i].parent;
+        let (c, g) = (&self.l.cells[up], &self.geo[up]);
+        (g.r, (c.style.radius.of(c.r[2].min(c.r[3])) * g.k[0]).min(g.r[2].min(g.r[3]) * 0.5))
+    }
     /// つまみが止まっているときの平らな板。文字より下に描く
     fn under_lens(&mut self, pen: &mut Pen, i: usize) {
         let g = self.geo[i];
@@ -386,7 +408,7 @@ impl Page {
         let n = pen.out.glasses.len();
         pen.out.glasses.push(gl);
         pen.out.steps.push(Step::Lens { shapes: a0 as u32..a1 as u32, texts: b0..b1, glass: n });
-        pen.from = (a1, b1);
+        pen.from = (a1, b1, pen.out.pics.len());
         let (w, h) = (gl.size[0] * gl.at[2], gl.size[1] * gl.at[2]);
         let clip = [gl.at[0] - w, gl.at[1] - h, gl.at[0] + w, gl.at[1] + h];
         for (p, b, _) in copy.iter().filter(|c| c.2 == l.sel) { pen.text(Placed { color: fade(p.color, frost), clip: clip_of(p.clip, clip), ..*p }, b[2] - b[0], b[3] - b[1]); }

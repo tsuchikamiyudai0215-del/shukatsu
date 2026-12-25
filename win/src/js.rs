@@ -1,11 +1,12 @@
 //! 画面のコード（v2/js）を動かすエンジン。
 //! ファイルは v2 のものをそのまま読む。書き写すと、計算や操作の決まりが2か所になってしまうため。
 //! 差し替えるのは、ガラスのように Rust が自分で描くものだけ（win/js/ui）。
+use crate::net::{self, Net, Reply, Site};
 use crate::store::Store;
 use rquickjs::loader::{ImportAttributes, Loader, Resolver};
 use rquickjs::module::Declared;
 use rquickjs::prelude::Opt;
-use rquickjs::{CatchResultExt, Context, Ctx, Function, Module, Object, Runtime};
+use rquickjs::{CatchResultExt, Context, Ctx, Function, Module, Object, Runtime, TypedArray};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Instant;
@@ -56,7 +57,22 @@ pub trait Host {
     /// 幅, 高さ（CSS の px）, 倍率
     fn size(&self) -> [f64; 3];
     fn select(&mut self, id: u32, from: usize, to: usize);
+    /// 読めた画像を受け取る
+    fn picture(&mut self, url: String, i: image::RgbaImage);
 }
+
+type Bytes<'js> = TypedArray<'js, u8>;
+/// 画面のコードから来たバイト列を写し取る
+fn raw(b: &Bytes) -> Vec<u8> {
+    // SAFETY: 写し終わるまで JS は動かないので、元の場所が書き換わったり消えたりしない
+    unsafe { b.as_bytes() }.unwrap_or_default().to_vec()
+}
+fn give<'js>(c: Ctx<'js>, v: Option<Vec<u8>>) -> rquickjs::Result<Option<Bytes<'js>>> { v.map(|v| TypedArray::new(c, v)).transpose() }
+fn digest<'js>(c: Ctx<'js>, b: Bytes<'js>) -> rquickjs::Result<Option<Bytes<'js>>> { give(c, Some(crate::crypt::sha256(&raw(&b)).to_vec())) }
+fn hkdf<'js>(c: Ctx<'js>, key: Bytes<'js>, salt: Bytes<'js>, info: Bytes<'js>, len: usize) -> rquickjs::Result<Option<Bytes<'js>>> { give(c, crate::crypt::hkdf(&raw(&key), &raw(&salt), &raw(&info), len)) }
+fn seal<'js>(c: Ctx<'js>, key: Bytes<'js>, iv: Bytes<'js>, aad: Bytes<'js>, data: Bytes<'js>) -> rquickjs::Result<Option<Bytes<'js>>> { give(c, crate::crypt::encrypt(&raw(&key), &raw(&iv), &raw(&aad), &raw(&data))) }
+fn unseal<'js>(c: Ctx<'js>, key: Bytes<'js>, iv: Bytes<'js>, aad: Bytes<'js>, data: Bytes<'js>) -> rquickjs::Result<Option<Bytes<'js>>> { give(c, crate::crypt::decrypt(&raw(&key), &raw(&iv), &raw(&aad), &raw(&data))) }
+fn encode<'js>(c: Ctx<'js>, s: String) -> rquickjs::Result<Bytes<'js>> { TypedArray::new(c, s.into_bytes()) }
 
 /// 窓の側でやってもらうこと
 #[derive(Debug, PartialEq)]
@@ -64,6 +80,7 @@ pub enum Ask { Open(String), Copy(String), Reload }
 
 pub struct Js {
     cx: Context,
+    host: Rc<RefCell<dyn Host>>,
     pub asks: Rc<RefCell<Vec<Ask>>>,
     /// 画面のコードで起きた失敗。試験ではこれが空かを見る
     pub errors: Rc<RefCell<Vec<String>>>,
@@ -73,14 +90,14 @@ pub struct Js {
 pub struct Mouse { pub x: f32, pub y: f32, pub dx: f32, pub dy: f32, pub button: i32, pub buttons: u32, pub ctrl: bool, pub shift: bool, pub alt: bool, pub n: u32 }
 
 impl Js {
-    pub fn new(host: Rc<RefCell<dyn Host>>, store: Rc<RefCell<Store>>) -> Self {
+    pub fn new(host: Rc<RefCell<dyn Host>>, store: Rc<RefCell<Store>>, net: Rc<Net>, site: &Site) -> Self {
         let rt = Runtime::new().expect("JS を動かせません");
         rt.set_loader(Files, Files);
         // 60社ぶんの HTML を組むときに、深い入れ子でも足りるだけ取る
         rt.set_max_stack_size(4 << 20);
         rt.set_gc_threshold(16 << 20);
         let cx = Context::full(&rt).expect("JS を動かせません");
-        let me = Self { cx, asks: Default::default(), errors: Default::default() };
+        let me = Self { cx, host: host.clone(), asks: Default::default(), errors: Default::default() };
         let began = Instant::now();
         me.cx.with(|c| -> rquickjs::Result<()> {
             let n = Object::new(c.clone())?;
@@ -94,6 +111,18 @@ impl Js {
             let h = host.clone(); f!("select", move |id: u32, a: usize, b: usize| h.borrow_mut().select(id, a, b));
             f!("now", move || began.elapsed().as_secs_f64() * 1000.0);
             f!("random", |n: usize| { let mut b = vec![0u8; n]; getrandom::fill(&mut b).expect("乱数を作れません"); b });
+            // 時間のかかる計算と通信は、裏の係に頼む。返事は reply で届く
+            f!("digest", digest); f!("hkdf", hkdf); f!("seal", seal); f!("unseal", unseal); f!("encode", encode);
+            f!("decode", |b: Bytes| String::from_utf8_lossy(&raw(&b)).into_owned());
+            let w = net.clone(); f!("pbkdf2", move |id: u32, pw: Bytes, salt: Bytes, turns: u32, len: usize| { let (pw, salt) = (raw(&pw), raw(&salt)); w.work(id, move || crate::crypt::pbkdf2(&pw, &salt, turns, len)) });
+            let w = net.clone(); f!("fetch", move |id: u32, url: String, method: String, headers: Vec<Vec<String>>, body: String| {
+                let headers = headers.into_iter().filter_map(|h| <[String; 2]>::try_from(h).ok()).map(|[k, v]| (k, v)).collect();
+                w.fetch(id, net::Ask { url, method, headers, body: body.into_bytes() })
+            });
+            let w = net.clone(); f!("stop", move |id: u32| w.stop(id));
+            let w = net.clone(); f!("picture", move |url: String| w.picture(url));
+            f!("paste", || arboard::Clipboard::new().and_then(|mut b| b.get_text()).ok());
+            n.set("site", site.url.as_str())?;
             let s = store.clone(); f!("get", move |k: String| s.borrow().get(&k).cloned());
             let s = store.clone(); f!("set", move |k: String, v: String| s.borrow_mut().set(k, v));
             let s = store.clone(); f!("del", move |k: String| s.borrow_mut().del(&k));
@@ -164,6 +193,19 @@ impl Js {
         o.set("ctrl", m.ctrl)?; o.set("shift", m.shift)?; o.set("alt", m.alt)?; o.set("n", m.n)?;
         Ok(o)
     }
+    /// 裏の係からの返事を、待っている処理に渡す
+    pub fn reply(&self, r: Reply) {
+        match r {
+            Reply::Bytes(id, v) => self.page::<()>("reply", |_, f| { let b = give(f.ctx().clone(), v)?; f.call((id, b)) }),
+            Reply::Http(id, r) => { let (status, body) = r.map_or((0, String::new()), |r| (r.status, String::from_utf8_lossy(&r.body).into_owned())); self.page::<()>("answer", |_, f| f.call((id, status, body))) }
+            Reply::Picture(url, i) => {
+                let (w, h) = i.as_ref().map_or((0, 0), |i| i.dimensions());
+                if let Some(i) = i { self.host.borrow_mut().picture(url.clone(), i); }
+                self.page::<()>("picture", |_, f| f.call((url, w, h)));
+            }
+            Reply::Online(on) => self.page::<()>("online", |_, f| f.call((on,))),
+        }
+    }
     pub fn flush(&self) { self.page::<()>("flush", |_, f| f.call(())); }
     /// 止められたら true
     pub fn pointer(&self, kind: &str, id: u32, m: Mouse) -> bool { self.page("pointer", |_, f| { let o = Self::mouse(f.ctx(), m)?; f.call((kind, id, o)) }) }
@@ -198,17 +240,69 @@ mod tests {
         fn hit(&mut self, _: f64, _: f64) -> u32 { 0 }
         fn size(&self) -> [f64; 3] { [1440.0, 900.0, 2.0] }
         fn select(&mut self, _: u32, _: usize, _: usize) {}
+        fn picture(&mut self, _: String, _: image::RgbaImage) {}
     }
     fn wait(js: &Js, ms: u64) {
         let t = Instant::now();
         while t.elapsed().as_millis() < ms as u128 { js.frame(0.0); js.tick(); std::thread::sleep(std::time::Duration::from_millis(5)); }
     }
 
+    fn blind(store: Rc<RefCell<Store>>) -> (Js, Rc<Net>) {
+        let net = Rc::new(Net::new(Default::default(), true, None));
+        (Js::new(Rc::new(RefCell::new(Blind)), store, net.clone(), &Site::dev("http://localhost:8788/v2/").unwrap()), net)
+    }
+    /// 約束の答えが globalThis.out に入るまで待つ
+    fn answer(js: &Js, net: &Net, src: &str) -> String {
+        js.eval("globalThis.out = undefined", "待つ");
+        js.module(&format!("import * as e from './js/e2ee.js'; const v = globalThis.v; (async () => {{ {src} }})().then((r) => {{ globalThis.out = String(r); }}, (r) => {{ globalThis.out = '失敗：' + r.message; }});"));
+        let t = Instant::now();
+        while js.ask("out") == "undefined" {
+            assert!(t.elapsed().as_secs() < 60, "返事が来ない");
+            while let Some(r) = net.take() { js.reply(r); }
+            js.tick();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        js.ask("out")
+    }
+
+    /// e2ee.json は、今のアプリと同じ e2ee.js を本物の Web Crypto（Node）で動かして作った、作り物のデータ
+    #[test]
+    fn 今のアプリで暗号化したものを開ける() {
+        let (js, net) = blind(Rc::new(RefCell::new(Store::memory())));
+        js.eval(concat!("globalThis.v = ", include_str!("e2ee.json")), "見本");
+        assert_eq!(answer(&js, &net, "return (await e.deriveKeys(v.key)).token === v.token"), "true");
+        // ID とパスワードの全角・半角をそろえる所と、60万回の計算まで同じになる
+        assert_eq!(answer(&js, &net, "const l = await e.deriveLogin(v.id, v.pw); return [l.name === v.name, l.auth === v.auth, await e.unwrapSyncKey(l, v.box) === v.key].join()"), "true,true,true");
+        assert_eq!(answer(&js, &net, "const { encKey } = await e.deriveKeys(v.key); return JSON.stringify([await e.open(encKey, v.wire), await e.open(encKey, v.goneWire)]) === JSON.stringify([v.rec, v.gone])"), "true");
+        // 自分で閉じて自分で開く。時刻を書き換えられたら開けない
+        assert_eq!(answer(&js, &net, "const { encKey } = await e.deriveKeys(v.key); const w = await e.seal(encKey, v.rec); return w.ct !== v.wire.ct && JSON.stringify(await e.open(encKey, w)) === JSON.stringify(v.rec)"), "true");
+        assert!(answer(&js, &net, "const { encKey } = await e.deriveKeys(v.key); await e.open(encKey, Object.assign({}, v.wire, { updated_at: v.wire.updated_at + 1 })); return '開けた'").starts_with("失敗："));
+        assert!(answer(&js, &net, "const l = await e.deriveLogin(v.id, v.pw + 'x'); return e.unwrapSyncKey(l, v.box)").starts_with("失敗："));
+        // 本番の同期先へは、試しの間は送れない
+        assert_eq!(answer(&js, &net, "return fetch('https://shukatsu-sync.yuinaty.workers.dev/v1/health').then(() => '届いた')"), "失敗：つながりませんでした。");
+        assert_eq!(*js.errors.borrow(), Vec::<String>::new());
+    }
+
+    /// 本物の Wikidata などに聞くので、ふだんは回さない。cargo test -- --ignored で回す
+    #[test]
+    #[ignore]
+    fn 会社名の候補とロゴを本物の相手から取る() {
+        let net = Rc::new(Net::new(Default::default(), false, None));
+        let js = Js::new(Rc::new(RefCell::new(Blind)), Rc::new(RefCell::new(Store::memory())), net.clone(), &Site::real());
+        // 外部サービスが OFF の間は、どこにも聞かない
+        assert_eq!(answer(&js, &net, "return (await import('./js/logo.js')).wdSuggest('トヨタ自動車').then((l) => l.length)"), "0");
+        js.eval("localStorage.setItem('sk2_ext', '1')", "外部サービスを ON");
+        let got = answer(&js, &net, "const l = await import('./js/logo.js'); return (await l.wdSuggest('トヨタ自動車')).map((x) => JSON.stringify(x)).join()");
+        assert!(got.contains("トヨタ"), "{got}");
+        let got = answer(&js, &net, "return Promise.all(['https://www.google.com/s2/favicons?domain=wikipedia.org&sz=256', 'https://icons.duckduckgo.com/ip3/wikipedia.org.ico', 'https://ja.wikipedia.org/nai.png'].map((u) => new Promise((r) => { const i = new window.Image(); i.onload = () => r(i.naturalWidth > 0); i.onerror = () => r('なし'); i.src = u; })))");
+        assert_eq!(got, "true,true,なし");
+    }
+
     #[test]
     fn 今のアプリのコードがそのまま動き端末に残る() {
         let store = Rc::new(RefCell::new(Store::memory()));
         store.borrow_mut().set("sk2_welcomed".into(), "1".into());
-        let js = Js::new(Rc::new(RefCell::new(Blind)), store.clone());
+        let (js, _) = blind(store.clone());
         let t = Instant::now();
         js.start(Some(0));
         eprintln!("始まるまで {:?}", t.elapsed());

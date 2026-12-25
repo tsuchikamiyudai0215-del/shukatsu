@@ -149,6 +149,8 @@ npm test
 
 D1 の代わりに Node の `node:sqlite` で本物の SQL を回す（`test/d1.js`）。`v2/` の `npm test` からも一緒に回る。
 
+手元で画面とつないで試すときは `node test/server.mjs`（`http://localhost:8790`）。同じ処理をテスト用の D1 で動かすだけなので、Cloudflare のアカウントは要らない。止めるとデータは消える。
+
 手元で動かすなら、`.dev.vars.example` を `.dev.vars` に写してから `npx wrangler dev`（`http://localhost:8787`）。`.dev.vars` は localhost からの利用と、誰でも使える設定を足す（commit しない）。アプリも手元で開き（`v2/scripts/dev-server.js`。8787 番がぶつかるので、環境変数 `PORT` で 8788 などにする）、最初の画面か「アカウント」で同期先にこの URL を入れる。手元で開いているときは、本番の同期先を既定にしない。公開する `v2/index.html` の CSP は localhost へ送るのを止めているので、手元のサーバーが配るときにだけ足す。平文の http の同期先は、アプリを手元で開いているときだけ使える。
 
 ## 鍵をなくしたら

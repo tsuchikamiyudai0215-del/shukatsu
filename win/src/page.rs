@@ -2,6 +2,7 @@
 //! 描く中身を作るのは paint.rs。
 use crate::css::{Cursor, Css, Display, Flow, Motion, Paint, Pos, Rgba, Style, Xf};
 use crate::field::Field;
+use crate::gfx::Art;
 use crate::glass::{Lens, Plate, Pointer, Spring};
 use crate::js::Host;
 use crate::layout::{Layout, NONE, What};
@@ -9,6 +10,8 @@ use crate::text::{Fit, Texts};
 use crate::tree::{Kind, Map, Node, Tree, atom, kind};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// 箱が今どこに見えているか（窓の左上からの CSS の px）
 #[derive(Clone, Copy, Debug)]
@@ -110,11 +113,15 @@ pub struct Page {
     pub shift: f32,
     /// つぎのコマで、選ばれなかったつまみを戻す
     pub settle_later: bool,
-    /// アイコンの SVG。番号で引く
-    pub icons: Vec<String>,
+    pub art: Art,
+    /// 画像の URL から番号を引く
+    pub pic_ids: HashMap<String, u16>,
     icon_ids: HashMap<String, u16>,
     pub icon_of: Map<u32, (u16, bool)>,
 }
+
+/// 画面を作り直した回数
+static ERA: AtomicUsize = AtomicUsize::new(1);
 
 pub fn hit(r: [f32; 4], p: (f32, f32)) -> bool { p.0 >= r[0] && p.1 >= r[1] && p.0 < r[0] + r[2] && p.1 < r[1] + r[3] }
 fn cross(a: [f32; 4], b: [f32; 4]) -> [f32; 4] { [a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])] }
@@ -139,7 +146,7 @@ impl Page {
         Page {
             tree: Tree::default(), css, l: Layout::new(), texts: Texts::new(), size, s, dirty: true, changed: Vec::new(), walk: Vec::new(), order: Vec::new(), geo: Vec::new(),
             rolls: Map::default(), rolled: Vec::new(), seen: Map::default(), anims: Map::default(), ended: Vec::new(), plates: Map::default(), knobs: Map::default(), lenses: Map::default(), press: Vec::new(),
-            mouse: (-1e4, -1e4), inside: false, mix: 0.0, field: Field::default(), field_of: 0, blink: 0.0, shift: 0.0, settle_later: false, icons: Vec::new(), icon_ids: HashMap::new(), icon_of: Map::default(),
+            mouse: (-1e4, -1e4), inside: false, mix: 0.0, field: Field::default(), field_of: 0, blink: 0.0, shift: 0.0, settle_later: false, art: Art { era: ERA.fetch_add(1, Ordering::Relaxed), icons: Vec::new(), pics: Vec::new() }, pic_ids: HashMap::new(), icon_ids: HashMap::new(), icon_of: Map::default(),
         }
     }
     pub fn resize(&mut self, size: (f32, f32), s: f32) {
@@ -689,9 +696,9 @@ impl Page {
         self.svg(id, true, turn, &mut s);
         let tinted = s.contains("currentColor");
         let s = s.replace("currentColor", "#fff");
-        let n = self.icons.len() as u16;
+        let n = self.art.icons.len() as u16;
         let i = *self.icon_ids.entry(s.clone()).or_insert(n);
-        if i == n { self.icons.push(s); }
+        if i == n { self.art.icons.push(s); }
         if turn == 0.0 { self.icon_of.insert(id, (i, tinted)); }
         (i, tinted)
     }
@@ -699,10 +706,27 @@ impl Page {
     pub fn chevron(&mut self, turn: f32) -> u16 {
         let turn = (turn / 5.0).round() * 5.0;
         let s = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 18 18\"><g transform=\"rotate({turn} 9 9)\"><path d=\"M12.5 4.5v8h-8\" fill=\"none\" stroke=\"#fff\" stroke-width=\"2\"/></g></svg>");
-        let n = self.icons.len() as u16;
+        let n = self.art.icons.len() as u16;
         let i = *self.icon_ids.entry(s.clone()).or_insert(n);
-        if i == n { self.icons.push(s); }
+        if i == n { self.art.icons.push(s); }
         i
+    }
+    /// 読めた画像を、番号で引けるようにする
+    pub fn picture(&mut self, url: String, i: image::RgbaImage) {
+        let n = self.art.pics.len() as u16;
+        if let std::collections::hash_map::Entry::Vacant(e) = self.pic_ids.entry(url) { e.insert(n); self.art.pics.push(Arc::new(i)); }
+    }
+    /// QR の絵を、描く大きさちょうどの画像にする
+    pub fn code(&mut self, id: u32, w: u32, h: u32) -> Option<u16> {
+        let mut s = String::new();
+        self.svg(id, true, 0.0, &mut s);
+        let key = format!("{w}x{h} {s}");
+        if !self.pic_ids.contains_key(&key) {
+            let t = resvg::usvg::Tree::from_str(&s, &Default::default(), &Default::default()).ok()?;
+            let i = crate::picture::raster(&t, w, h)?;
+            self.picture(key.clone(), i);
+        }
+        self.pic_ids.get(&key).copied()
     }
     fn svg(&mut self, id: u32, top: bool, turn: f32, out: &mut String) {
         let Some(n) = self.tree.get(id) else { return };
@@ -749,6 +773,7 @@ impl Page {
 }
 
 impl Host for Page {
+    fn picture(&mut self, url: String, i: image::RgbaImage) { Page::picture(self, url, i) }
     fn commit(&mut self, json: &str) {
         let c = self.tree.apply(json);
         self.dirty |= c.shape || c.focus;

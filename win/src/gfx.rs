@@ -3,6 +3,7 @@ use crate::text::{Placed, Texts, color};
 use bytemuck::{Pod, Zeroable};
 use glyphon::{Buffer as Words, Cache, ContentType, CustomGlyph, RasterizedCustomGlyph, ColorMode, Resolution, SwashCache, TextArea, TextAtlas, TextBounds, TextRenderer, Viewport};
 use std::ops::Range;
+use std::sync::Arc;
 use resvg::{tiny_skia, usvg};
 use wgpu::*;
 
@@ -55,10 +56,24 @@ impl Glass {
     }
 }
 
+/// 画像1枚の置き場所
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub struct Pic {
+    pub rect: [f32; 4],
+    pub clip: [f32; 4],
+    /// 切り抜く形（左, 上, 幅, 高さ）
+    pub hole: [f32; 4],
+    /// 濃さ, 色を抜く割合, 切り抜く形の角の丸み, 予備
+    pub more: [f32; 4],
+}
+/// 番号で引く絵。画面のコードを読み直すと番号が振り直されるので、いつのものかの印を付けておく
+pub struct Art { pub era: usize, pub icons: Vec<String>, pub pics: Vec<Arc<image::RgbaImage>> }
+
 /// 重なりの1段
 pub enum Step {
-    /// 四角を先に、文字をその上に描く
-    Draw { shapes: Range<u32>, texts: Range<usize> },
+    /// 四角・画像・文字の順に、その上へ描く
+    Draw { shapes: Range<u32>, pics: Range<u32>, texts: Range<usize> },
     /// ここまでの絵を写して、それを曲げて見せる
     Glass(Range<usize>),
     /// すべるつまみ。画面ではなく、ここで渡す四角と文字（選んだ色の文字）を曲げて見せる
@@ -71,10 +86,12 @@ pub struct Scene {
     /// 文字が占める四角（左, 上, 右, 下）
     pub boxes: Vec<[f32; 4]>,
     pub glasses: Vec<Glass>,
+    /// 画像の番号と置き場所
+    pub pics: Vec<(u16, Pic)>,
     pub steps: Vec<Step>,
 }
 impl Scene {
-    pub fn clear(&mut self) { self.shapes.clear(); self.texts.clear(); self.boxes.clear(); self.glasses.clear(); self.steps.clear(); }
+    pub fn clear(&mut self) { self.shapes.clear(); self.texts.clear(); self.boxes.clear(); self.glasses.clear(); self.pics.clear(); self.steps.clear(); }
 }
 
 /// 描いた絵と、そのだんだん小さい写し。binds[i] は i 段目だけ、all は全部の段を読む
@@ -98,10 +115,16 @@ pub struct Gfx {
     tex_layout: BindGroupLayout,
     sampler: Sampler,
     inst: Buffer,
+    picture: RenderPipeline,
+    pic_buf: Buffer,
+    /// 画像の番号で引く
+    pics: Vec<BindGroup>,
+    era: usize,
     target: Option<Target>,
     swash: SwashCache,
     viewport: Viewport,
     atlas: TextAtlas,
+    cache: Cache,
     layers: Vec<TextRenderer>,
     /// アイコンの SVG を読んだもの（番号で引く）
     icons: Vec<Option<usvg::Tree>>,
@@ -138,6 +161,7 @@ impl Gfx {
         let glass_buf = buf(GLASSES * size_of::<Glass>() as u64, BufferUsages::UNIFORM);
         let glass_bind = glass_bind(&device, &glass_layout, &glass_buf);
         let inst = buf(4096 * size_of::<Shape>() as u64, BufferUsages::VERTEX);
+        let pic_buf = buf(256 * size_of::<Pic>() as u64, BufferUsages::VERTEX);
         let globals_bind = device.create_bind_group(&BindGroupDescriptor { label: None, layout: &g_layout,
             entries: &[BindGroupEntry { binding: 0, resource: globals.as_entire_binding() }] });
         let sampler = device.create_sampler(&SamplerDescriptor {
@@ -145,12 +169,15 @@ impl Gfx {
 
         let m_shape = device.create_shader_module(ShaderModuleDescriptor { label: Some("shape"), source: ShaderSource::Wgsl(include_str!("shape.wgsl").into()) });
         let m_glass = device.create_shader_module(ShaderModuleDescriptor { label: Some("glass"), source: ShaderSource::Wgsl(include_str!("glass/glass.wgsl").into()) });
+        let m_pic = device.create_shader_module(ShaderModuleDescriptor { label: Some("picture"), source: ShaderSource::Wgsl(include_str!("picture.wgsl").into()) });
+        let l_pic = device.create_pipeline_layout(&PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&g_layout), Some(&tex_layout)], immediate_size: 0 });
         let l_shape = device.create_pipeline_layout(&PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&g_layout)], immediate_size: 0 });
         let l_glass = device.create_pipeline_layout(&PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&g_layout), Some(&tex_layout), Some(&glass_layout)], immediate_size: 0 });
         let attrs = vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4];
         let make = |module: &ShaderModule, layout: &PipelineLayout, vs: &str, fs: &str, blend: Option<BlendState>| {
             let inst = vs == "vs";
-            let vb = [Some(VertexBufferLayout { array_stride: size_of::<Shape>() as u64, step_mode: VertexStepMode::Instance, attributes: &attrs })];
+            let few = std::ptr::eq(module, &m_pic);
+            let vb = [Some(VertexBufferLayout { array_stride: if few { size_of::<Pic>() } else { size_of::<Shape>() } as u64, step_mode: VertexStepMode::Instance, attributes: if few { &attrs[..4] } else { &attrs } })];
             device.create_render_pipeline(&RenderPipelineDescriptor {
                 label: Some(fs), layout: Some(layout),
                 vertex: VertexState { module, entry_point: Some(vs), compilation_options: Default::default(), buffers: if inst { &vb } else { &[] } },
@@ -166,13 +193,14 @@ impl Gfx {
         let atlas = TextAtlas::with_color_mode(&device, &queue, &cache, FORMAT, ColorMode::Web);
         Self {
             shape: make(&m_shape, &l_shape, "vs", "fs", pre),
+            picture: make(&m_pic, &l_pic, "vs", "fs", pre), pic_buf, pics: Vec::new(), era: 0,
             down: make(&m_glass, &l_glass, "full", "down", None),
             blit: make(&m_glass, &l_glass, "full", "blit", None),
             glass: make(&m_glass, &l_glass, "quad", "glass", pre),
             viewport: Viewport::new(&device, &cache),
             adapter: format!("{} ({:?})", info.name, info.backend),
             swash: SwashCache::new(), target: None,
-            device, queue, globals, globals_bind, glass_buf, glass_bind, glass_layout, tex_layout, sampler, inst, atlas, layers: Vec::new(), icons: Vec::new(), empty: None,
+            device, queue, globals, globals_bind, glass_buf, glass_bind, glass_layout, tex_layout, sampler, inst, atlas, cache, layers: Vec::new(), icons: Vec::new(), empty: None,
         }
     }
 
@@ -232,7 +260,40 @@ impl Gfx {
         }
     }
 
-    pub fn render(&mut self, out: &TextureView, size: (u32, u32), scale: f32, scene: &Scene, texts: &mut Texts, icons: &[String]) {
+    /// 画像を GPU に渡す。小さく描いてもぎざぎざしないように、半分ずつ縮めた写しも付ける
+    fn upload(&self, i: &image::RgbaImage) -> BindGroup {
+        let (w, h) = i.dimensions();
+        let levels = w.max(h).ilog2() + 1;
+        let tex = self.device.create_texture(&TextureDescriptor { label: Some("picture"), size: Extent3d { width: w, height: h, depth_or_array_layers: 1 }, mip_level_count: levels, sample_count: 1,
+            dimension: TextureDimension::D2, format: TextureFormat::Rgba8Unorm, usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST, view_formats: &[] });
+        // 透けた所の色が縁ににじまないように、先に濃さをかけておく
+        let mut now = i.clone();
+        for p in now.pixels_mut() { let a = p.0[3] as u32; for c in &mut p.0[..3] { *c = ((*c as u32 * a + 127) / 255) as u8; } }
+        for level in 0..levels {
+            let (w, h) = ((w >> level).max(1), (h >> level).max(1));
+            if level > 0 { now = image::imageops::resize(&now, w, h, image::imageops::FilterType::Triangle); }
+            self.queue.write_texture(TexelCopyTextureInfo { texture: &tex, mip_level: level, origin: Origin3d::ZERO, aspect: TextureAspect::All }, &now,
+                TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: None }, Extent3d { width: w, height: h, depth_or_array_layers: 1 });
+        }
+        let view = tex.create_view(&Default::default());
+        self.device.create_bind_group(&BindGroupDescriptor { label: None, layout: &self.tex_layout, entries: &[
+            BindGroupEntry { binding: 0, resource: BindingResource::TextureView(&view) },
+            BindGroupEntry { binding: 1, resource: BindingResource::TextureView(&view) },
+            BindGroupEntry { binding: 2, resource: BindingResource::Sampler(&self.sampler) },
+        ] })
+    }
+
+    pub fn render(&mut self, out: &TextureView, size: (u32, u32), scale: f32, scene: &Scene, texts: &mut Texts, art: &Art) {
+        if self.era != art.era {
+            // 番号が振り直された。前の絵を覚えたままだと、違う絵が出る
+            self.era = art.era;
+            self.icons.clear();
+            self.pics.clear();
+            self.layers.clear();
+            self.atlas = TextAtlas::with_color_mode(&self.device, &self.queue, &self.cache, FORMAT, ColorMode::Web);
+        }
+        while self.pics.len() < art.pics.len() { let b = self.upload(&art.pics[self.pics.len()]); self.pics.push(b); }
+        let icons = &art.icons;
         self.fit(size);
         self.queue.write_buffer(&self.globals, 0, bytemuck::cast_slice(&[size.0 as f32, size.1 as f32, 0.0, scale]));
         let need = std::mem::size_of_val(&scene.glasses[..]) as u64;
@@ -246,6 +307,12 @@ impl Gfx {
             self.inst = self.device.create_buffer(&BufferDescriptor { label: None, size: need * 2, usage: BufferUsages::VERTEX | BufferUsages::COPY_DST, mapped_at_creation: false });
         }
         self.queue.write_buffer(&self.inst, 0, bytemuck::cast_slice(&scene.shapes));
+
+        let need = (scene.pics.len() * size_of::<Pic>()) as u64;
+        if need > self.pic_buf.size() {
+            self.pic_buf = self.device.create_buffer(&BufferDescriptor { label: None, size: need * 2, usage: BufferUsages::VERTEX | BufferUsages::COPY_DST, mapped_at_creation: false });
+        }
+        self.queue.write_buffer(&self.pic_buf, 0, bytemuck::cast_slice(&scene.pics.iter().map(|p| p.1).collect::<Vec<_>>()));
 
         // 文字は段ごとに分けて用意する。間にガラスが入るので、まとめて1回では描けない
         self.viewport.update(&self.queue, Resolution { width: size.0, height: size.1 });
@@ -284,6 +351,14 @@ impl Gfx {
             p.set_vertex_buffer(0, self.inst.slice(..));
             p.draw(0..4, r.clone());
         };
+        let pics = |p: &mut RenderPass, r: &Range<u32>| for i in r.clone() {
+            let Some(b) = self.pics.get(scene.pics[i as usize].0 as usize) else { continue };
+            p.set_pipeline(&self.picture);
+            p.set_bind_group(0, &self.globals_bind, &[]);
+            p.set_bind_group(1, b, &[]);
+            p.set_vertex_buffer(0, self.pic_buf.slice(..));
+            p.draw(0..4, i..i + 1);
+        };
         let glass = |p: &mut RenderPass, pic: &BindGroup, r: Range<usize>| for i in r {
             p.set_pipeline(&self.glass);
             p.set_bind_group(0, &self.globals_bind, &[]);
@@ -313,7 +388,7 @@ impl Gfx {
             let mut p = pass(&mut enc, &t.scene.mips[0], if first { LoadOp::Clear(ground) } else { LoadOp::Load });
             first = false;
             if let Some((r, pic)) = glasses { glass(&mut p, pic, r); at += 1; }
-            while let Some(Step::Draw { shapes: a, texts: b }) = scene.steps.get(at) { shapes(&mut p, a); text(&mut p, b); at += 1; }
+            while let Some(Step::Draw { shapes: a, pics: c, texts: b }) = scene.steps.get(at) { shapes(&mut p, a); pics(&mut p, c); text(&mut p, b); at += 1; }
         }
         {
             let mut p = pass(&mut enc, out, LoadOp::Clear(Color::BLACK));

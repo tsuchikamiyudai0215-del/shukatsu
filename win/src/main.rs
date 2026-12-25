@@ -2,25 +2,31 @@
 //!
 //!   cargo run --release                     窓を開く（データは %LOCALAPPDATA%\shukatsu-win。環境変数 SHUKATSU_DATA で変えられる）
 //!   cargo run --release -- --demo           作り物の会社で開く（何も保存しない）
-//!   cargo run --release -- --run 手順…      窓を開かずに、作り物の画面を操作して書き出す（手順は fn script にある）
+//!   cargo run --release -- --run 手順…      窓を開かずに、作り物の画面を操作して書き出す（手順は fn act にある。- と書くと、1行ずつ受け取りながら動く）
 //!   cargo run --release -- --bench          窓を開かずに、1コマを描く時間を測る
 //!   cargo run --release -- --live           いちばん細かい画面いっぱいに開いて、出たコマの間隔を測って閉じる
 //! 使う GPU は、環境変数 WIN_GPU=high / low で選べる。
+//! 環境変数 SHUKATSU_DEV=http://localhost:8788/v2/ を付けると、手元（localhost）のサーバーとだけ通信する。
+//! --demo と --run などの試しは、付けなくても手元としか通信しない。
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod core;
+mod crypt;
 mod css;
 mod field;
 mod gfx;
 mod glass;
 mod js;
 mod layout;
+mod net;
 mod page;
 mod paint;
+mod picture;
 mod store;
 mod text;
 mod tree;
 
-use crate::core::Core;
+use crate::core::{Core, Out};
+use net::{Site, Wake};
 use css::Cursor;
 use gfx::{FORMAT, Gfx, Scene};
 use std::sync::Arc;
@@ -61,10 +67,29 @@ struct App {
     ime: bool,
     live: Option<Live>,
     began: Instant,
+    wake: Wake,
+    /// 最小化されている。描かないが、通信の返事と時間の来た処理は受け取る
+    hidden: bool,
+    /// ほかの窓へ移った時刻
+    away: Option<Instant>,
 }
 struct Live { until: Option<Instant>, gaps: Vec<f32>, work: Vec<f32> }
 
 impl App {
+    /// 時間が来たか、裏の係から返事が来た
+    fn woken(&mut self, el: &ActiveEventLoop) {
+        if !self.hidden { return self.redraw(); }
+        self.core.step(0.0, 0.0);
+        let next = self.core.sleep().map_or(3600.0, |t| t.clamp(0.02, 3600.0));
+        el.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_secs_f32(next)));
+    }
+    /// 最小化した・戻した。今のアプリでタブを隠したときと同じ知らせを出す（隠すときに送り、戻ったら取りに行く）
+    fn hide(&mut self, on: bool, el: &ActiveEventLoop) {
+        if self.hidden == on { return; }
+        self.hidden = on;
+        self.core.visible(!on);
+        if on { self.woken(el); }
+    }
     fn redraw(&self) { if let Some(w) = &self.win { w.window.request_redraw(); } }
 
     fn draw(&mut self, el: &ActiveEventLoop) {
@@ -91,7 +116,7 @@ impl App {
         {
             let p = &mut *self.core.page.borrow_mut();
             p.paint(&mut self.scene);
-            win.gfx.render(&frame.texture.create_view(&Default::default()), size, win.s, &self.scene, &mut p.texts, &p.icons);
+            win.gfx.render(&frame.texture.create_view(&Default::default()), size, win.s, &self.scene, &mut p.texts, &p.art);
         }
         win.window.pre_present_notify();
         win.gfx.queue.present(frame);
@@ -152,6 +177,7 @@ impl ApplicationHandler for App {
             attrs = attrs.with_fullscreen(Some(Fullscreen::Borderless(m)));
         }
         let window = Arc::new(el.create_window(attrs).expect("窓を開けません"));
+
         let inst = instance();
         let surface = inst.create_surface(window.clone()).expect("窓に描けません");
         let ad = adapter(&inst, Some(&surface));
@@ -175,10 +201,16 @@ impl ApplicationHandler for App {
         if let Some(w) = &self.win { w.window.set_visible(true); w.window.request_redraw(); }
     }
 
-    fn new_events(&mut self, _: &ActiveEventLoop, cause: winit::event::StartCause) {
-        if matches!(cause, winit::event::StartCause::ResumeTimeReached { .. }) { self.redraw(); }
+    fn new_events(&mut self, el: &ActiveEventLoop, cause: winit::event::StartCause) {
+        if matches!(cause, winit::event::StartCause::ResumeTimeReached { .. }) { self.woken(el); }
     }
-    fn exiting(&mut self, _: &ActiveEventLoop) { self.core.close(); }
+    fn user_event(&mut self, el: &ActiveEventLoop, _: ()) { self.woken(el); }
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        // 送り終わるのを待つあいだ、止まった窓を見せない
+        if let Some(w) = &self.win { w.window.set_visible(false); }
+        self.core.close();
+        *self.wake.lock().unwrap() = None;
+    }
 
     fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, ev: WindowEvent) {
         let s = self.win.as_ref().map_or(1.0, |w| w.s);
@@ -187,16 +219,19 @@ impl ApplicationHandler for App {
             WindowEvent::RedrawRequested => return self.draw(el),
             WindowEvent::Resized(size) => {
                 let Some(win) = &mut self.win else { return };
-                if size.width == 0 || size.height == 0 { return; }
+                if size.width == 0 || size.height == 0 { return self.hide(true, el); }
                 (win.config.width, win.config.height) = (size.width, size.height);
                 win.surface.configure(&win.gfx.device, &win.config);
+                self.hide(false, el);
                 return self.resized();
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 if let Some(w) = &mut self.win { w.s = scale_factor as f32; }
                 return self.resized();
             }
-            WindowEvent::Occluded(hidden) => self.core.visible(!hidden),
+            WindowEvent::Focused(false) => { self.away.get_or_insert_with(Instant::now); return; }
+            // しばらくほかの窓を使ってから戻ったら、ほかの端末の変更を取りに行く
+            WindowEvent::Focused(true) => if self.away.take().is_some_and(|t| t.elapsed() > Duration::from_secs(30)) && !self.hidden { self.core.visible(false); self.core.visible(true); },
             WindowEvent::ModifiersChanged(m) => { let m = m.state(); self.core.keys(m.control_key(), m.shift_key(), m.alt_key()); }
             WindowEvent::KeyboardInput { event, .. } => match key_name(&event.logical_key) {
                 Some(k) => self.core.key(event.state == ElementState::Pressed, &k, event.text.as_deref(), event.repeat),
@@ -252,8 +287,9 @@ impl Bench {
         let tex = gfx.offscreen(size);
         // SHUKATSU_DATA を決めてあるときは、そこに保存しながら動かす（閉じて開き直しても残るかを確かめるため）
         let store = if std::env::var("SHUKATSU_DATA").is_ok_and(|p| !p.is_empty()) { Store::open(&folder()).expect("データを開けません") } else { Store::memory() };
-        let demo = store.get("sk2_db").is_none().then_some(more);
-        Self { core: Core::new((size.0 as f32 / s, size.1 as f32 / s), s, store, demo), scene: Scene::default(), gfx, tex, size, s }
+        // 手元のサーバーとの同期を試すときは、作り物の会社を入れず、はじめて開いた所から始める
+        let demo = (store.get("sk2_db").is_none() && std::env::var_os("SHUKATSU_DEV").is_none()).then_some(more);
+        Self { core: Core::new((size.0 as f32 / s, size.1 as f32 / s), s, store, demo, out(&Wake::default(), true)), scene: Scene::default(), gfx, tex, size, s }
     }
     fn run(&mut self, ms: u64) {
         let t = Instant::now();
@@ -273,7 +309,7 @@ impl Bench {
     fn draw(&mut self) {
         let p = &mut *self.core.page.borrow_mut();
         p.paint(&mut self.scene);
-        self.gfx.render(&self.tex.create_view(&Default::default()), self.size, self.s, &self.scene, &mut p.texts, &p.icons);
+        self.gfx.render(&self.tex.create_view(&Default::default()), self.size, self.s, &self.scene, &mut p.texts, &p.art);
     }
     fn find(&self, sel: &str) -> (f32, f32) {
         use js::Host;
@@ -293,73 +329,116 @@ impl Bench {
         let r = p.rect(id);
         ((r[0] + r[2] * 0.5) as f32, (r[1] + r[3] * 0.5) as f32)
     }
-    /// 手順：click=選び方 / hover=選び方 / down=選び方 / up= / wheel=送る量 / type=文字 / key=キーの名前 / js=コード / wait=ミリ秒 / tap=選び方 / tick=ミリ秒 / trace=出力:ミリ秒 / shot=出力.png / dump=出力.txt:選び方 / ask=式
+    /// 手順：click=選び方 / hover=選び方 / down=選び方 / up= / wheel=送る量 / type=文字 / key=キーの名前 / js=コード / wait=ミリ秒 / tap=選び方 / tick=ミリ秒 / trace=出力:ミリ秒 / shot=出力.png / until=式（本当になるまで待つ） / drag=選び方:引く量 / seen=0か1（最小化・戻す） / dump=出力.txt:選び方 / ask=式
     fn script(&mut self, steps: &[String]) {
         self.run(700);
-        for st in steps {
-            let (k, v) = st.split_once('=').unwrap_or((st, ""));
-            match k {
-                "click" | "hover" | "down" => {
-                    let (x, y) = self.find(v);
-                    self.core.moved(x, y);
-                    if k != "hover" { self.core.press(1); }
-                    if k == "click" { self.run(40); self.core.release(); }
-                    self.run(if k == "down" { 160 } else { 700 });
-                }
-                // 押して、待たずに離す。すべる途中のコマを撮るときに使う
-                "tap" => {
-                    let (x, y) = self.find(v);
-                    self.core.moved(x, y);
-                    self.tick(30);
-                    self.core.press(1);
-                    self.tick(30);
-                    self.core.release();
-                }
-                "tick" => self.tick(v.parse().unwrap_or(0)),
-                "trace" => {
-                    // 1コマごとの文字の置き場所を書き出す。文字が揺れていないかを数字で調べるため
-                    let (file, ms) = v.rsplit_once(':').expect("trace=出力:ミリ秒");
-                    let mut out = String::new();
-                    for n in 0..ms.parse::<u32>().unwrap_or(500) * 120 / 1000 {
-                        self.tick(9);
-                        let p = &mut *self.core.page.borrow_mut();
-                        p.paint(&mut self.scene);
-                        for t in self.scene.texts.iter().filter(|t| t.icon.is_none()) {
-                            let words: String = p.texts.labels[t.id].buf.lines.iter().map(|l| l.text()).collect();
-                            out += &format!("{n}\t{words}\t{:.3}\t{:.3}\t{:.4}\t{:.3}\n", t.x, t.y, t.scale, t.color[3]);
-                        }
-                    }
-                    std::fs::write(file, out).expect("書き出せません");
-                }
-                "move" => { let p: Vec<f32> = v.split(',').filter_map(|x| x.parse().ok()).collect(); self.core.moved(p[0], p[1]); self.run(60); }
-                "up" => { self.core.release(); self.run(500); }
-                "wheel" => { self.core.wheel(0.0, v.parse().unwrap_or(0.0), false); self.run(700); }
-                "type" => { self.core.insert(v); self.run(300); }
-                "ime" => { self.core.compose(v.into(), Some((0, v.len()))); self.run(60); }
-                "key" => { self.core.key(true, v, None, false); self.core.key(false, v, None, false); self.run(500); }
-                "js" => { self.core.js.eval(v, "手順"); self.run(600); }
-                "wait" => self.run(v.parse().unwrap_or(0)),
-                "ask" => println!("{}", self.core.js.ask(v)),
-                "shot" => { self.draw(); self.gfx.save(&self.tex, v); }
-                "steps" => { self.draw(); for s in &self.scene.steps { println!("{}", match s { gfx::Step::Draw { shapes, texts } => format!("四角 {} 文字 {}", shapes.len(), texts.len()), gfx::Step::Glass(r) => format!("ガラス {}", r.len()), gfx::Step::Lens { .. } => "つまみ".into() }); } }
-                "dump" => {
-                    let (file, sels) = v.rsplit_once(':').unwrap_or((v, "#app"));
-                    let mut out = String::new();
-                    let p = self.core.page.borrow();
-                    for s in sels.split(',') {
-                        let id: u32 = self.core.js.ask(&format!("(()=>{{const e=document.querySelector({s:?});return e?e._id:0}})()")).parse().unwrap_or(0);
-                        p.dump(id, "", &mut out);
-                    }
-                    std::fs::write(file, out).expect("書き出せません");
-                }
-                _ => eprintln!("知らない手順：{st}"),
+        for st in steps { self.act(st); }
+    }
+    /// ほかのプログラムから1行ずつ手順を受け取る。待っているあいだも、窓を開いているときと同じように動き続ける
+    fn listen(&mut self) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || for l in std::io::stdin().lines().map_while(Result::ok) { if tx.send(l).is_err() { return; } });
+        loop {
+            match rx.try_recv() {
+                Ok(l) => self.act(&l),
+                Err(std::sync::mpsc::TryRecvError::Empty) => self.run(8),
+                Err(_) => return,
             }
         }
-        for e in self.core.js.errors.borrow().iter() { eprintln!("画面のコードの失敗：{e}"); }
-        self.core.close();
+    }
+    fn act(&mut self, st: &str) {
+        let (k, v) = st.split_once('=').unwrap_or((st, ""));
+        let v = v.replace("\\n", "\n");
+        let v = v.as_str();
+        match k {
+            "click" | "hover" | "down" => {
+                let (x, y) = self.find(v);
+                self.core.moved(x, y);
+                if k != "hover" { self.core.press(1); }
+                if k == "click" { self.run(40); self.core.release(); }
+                self.run(if k == "down" { 160 } else { 700 });
+            }
+            // 押して、待たずに離す。すべる途中のコマを撮るときに使う
+            "tap" => {
+                let (x, y) = self.find(v);
+                self.core.moved(x, y);
+                self.tick(30);
+                self.core.press(1);
+                self.tick(30);
+                self.core.release();
+            }
+            "tick" => self.tick(v.parse().unwrap_or(0)),
+            "trace" => {
+                // 1コマごとの文字の置き場所を書き出す。文字が揺れていないかを数字で調べるため
+                let (file, ms) = v.rsplit_once(':').expect("trace=出力:ミリ秒");
+                let mut out = String::new();
+                for n in 0..ms.parse::<u32>().unwrap_or(500) * 120 / 1000 {
+                    self.tick(9);
+                    let p = &mut *self.core.page.borrow_mut();
+                    p.paint(&mut self.scene);
+                    for t in self.scene.texts.iter().filter(|t| t.icon.is_none()) {
+                        let words: String = p.texts.labels[t.id].buf.lines.iter().map(|l| l.text()).collect();
+                        out += &format!("{n}\t{words}\t{:.3}\t{:.3}\t{:.4}\t{:.3}\n", t.x, t.y, t.scale, t.color[3]);
+                    }
+                }
+                std::fs::write(file, out).expect("書き出せません");
+            }
+            "move" => { let p: Vec<f32> = v.split(',').filter_map(|x| x.parse().ok()).collect(); self.core.moved(p[0], p[1]); self.run(60); }
+            "up" => { self.core.release(); self.run(500); }
+            "wheel" => { self.core.wheel(0.0, v.parse().unwrap_or(0.0), false); self.run(700); }
+            "type" => { self.core.insert(v); self.run(300); }
+            "ime" => { self.core.compose(v.into(), Some((0, v.len()))); self.run(60); }
+            "key" => { self.core.key(true, v, None, false); self.core.key(false, v, None, false); self.run(500); }
+            "js" => { self.core.js.eval(v, "手順"); self.run(600); }
+            // 式が本当になるまで待つ。30秒たってもならなければ、そう書き出して先へ進む
+            "until" => {
+                let t = Instant::now();
+                while self.core.js.ask(&format!("String(!!({v}))")) != "true" {
+                    if t.elapsed().as_secs() >= 30 { println!("来ない：{v}"); break; }
+                    self.run(10);
+                }
+            }
+            // つまんで右へ引く
+            "drag" => {
+                let (sel, by) = v.rsplit_once(':').expect("drag=選び方:引く量");
+                let ((x, y), by) = (self.find(sel), by.parse::<f32>().unwrap_or(0.0));
+                self.core.moved(x, y);
+                self.core.press(1);
+                for i in 1..=20 { self.core.moved(x + by * i as f32 / 20.0, y); self.run(16); }
+                self.core.release();
+                self.run(700);
+            }
+            // 最小化した（0）・戻した（1）
+            "seen" => { self.core.visible(v == "1"); self.run(300); }
+            "wait" => self.run(v.parse().unwrap_or(0)),
+            "ask" => println!("{}", self.core.js.ask(v)),
+            "shot" => { self.draw(); self.gfx.save(&self.tex, v); }
+            "steps" => { self.draw(); for s in &self.scene.steps { println!("{}", match s { gfx::Step::Draw { shapes, pics, texts } => format!("四角 {} 画像 {} 文字 {}", shapes.len(), pics.len(), texts.len()), gfx::Step::Glass(r) => format!("ガラス {}", r.len()), gfx::Step::Lens { .. } => "つまみ".into() }); } }
+            "dump" => {
+                let (file, sels) = v.rsplit_once(':').unwrap_or((v, "#app"));
+                let mut out = String::new();
+                let p = self.core.page.borrow();
+                for s in sels.split(',') {
+                    let id: u32 = self.core.js.ask(&format!("(()=>{{const e=document.querySelector({s:?});return e?e._id:0}})()")).parse().unwrap_or(0);
+                    p.dump(id, "", &mut out);
+                }
+                std::fs::write(file, out).expect("書き出せません");
+            }
+            _ => eprintln!("知らない手順：{st}"),
+        }
+        for e in self.core.js.errors.borrow_mut().drain(..) { eprintln!("画面のコードの失敗：{e}"); }
     }
 }
 
+/// 外とのつながり方。trial は、作り物のデータを動かす試し
+fn out(wake: &Wake, trial: bool) -> Out {
+    let dev = std::env::var("SHUKATSU_DEV").ok().filter(|u| !u.is_empty());
+    let own = std::env::var("SHUKATSU_DATA").is_ok_and(|p| !p.is_empty());
+    // 手元のサーバーの試しで、本物のデータを開いたり送ったりしない
+    assert!(dev.is_none() || own || trial, "SHUKATSU_DEV を使うときは、SHUKATSU_DATA で試し用の置き場所も決めてください");
+    let site = match dev { Some(u) => Site::dev(&u).expect("SHUKATSU_DEV は http://localhost:〜 の形です"), None if trial => Site::dev("http://localhost:8788/v2/").unwrap(), None => Site::real() };
+    Out { site, wake: wake.clone(), cache: (own || !trial).then(|| folder().join("pictures")) }
+}
 /// 本物のデータの置き場所
 fn folder() -> std::path::PathBuf {
     if let Ok(p) = std::env::var("SHUKATSU_DATA") && !p.is_empty() { return p.into(); }
@@ -382,7 +461,9 @@ fn main() {
                 Some(f) => std::fs::read_to_string(f).expect("手順を読めません").lines().map(str::to_owned).collect(),
                 None => vec![a.clone()],
             }).collect();
-            Bench::new(z, s, 0).script(&steps);
+            let mut b = Bench::new(z, s, 0);
+            if args.get(2).map(String::as_str) == Some("-") { b.run(700); b.listen(); } else { b.script(&steps); }
+            b.core.close();
         }
         Some("--bench") => {
             let (z, s) = size((2880, 1800), 2.0);
@@ -415,9 +496,14 @@ fn main() {
                     Err(OpenError::Io(e)) => panic!("データを開けません：{e}"),
                 }
             };
-            let core = Core::new((1280.0, 820.0), 1.0, store, demo);
-            let mut app = App { win: None, core, scene: Scene::default(), last: None, idle: true, click: (began, 0, (0.0, 0.0)), ime: false, live, began };
-            EventLoop::new().unwrap().run_app(&mut app).unwrap();
+            let wake = Wake::default();
+            let core = Core::new((1280.0, 820.0), 1.0, store, demo, out(&wake, demo.is_some()));
+            let ev = EventLoop::new().unwrap();
+            // 休んでいるあいだに通信の返事が来たら、起きて受け取る
+            let proxy = ev.create_proxy();
+            *wake.lock().unwrap() = Some(Box::new(move || { let _ = proxy.send_event(()); }));
+            let mut app = App { wake, hidden: false, away: None, win: None, core, scene: Scene::default(), last: None, idle: true, click: (began, 0, (0.0, 0.0)), ime: false, live, began };
+            ev.run_app(&mut app).unwrap();
         }
     }
 }

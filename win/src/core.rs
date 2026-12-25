@@ -1,15 +1,29 @@
 //! 画面（page.rs）と画面のコード（js.rs）をつなぎ、マウス・キー・時間を両方へ渡す係。窓のことは知らない。
 use crate::js::{Ask, Js, Mouse};
+use crate::net::{Net, Site, Wake};
 use crate::page::{Page, utf16};
 use crate::store::Store;
 use std::cell::RefCell;
+use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// 外とのつながり方
+pub struct Out {
+    pub site: Site,
+    /// 返事が来たときに、休んでいる窓を起こす
+    pub wake: Wake,
+    /// 読んだ画像を取っておくフォルダ
+    pub cache: Option<PathBuf>,
+}
+impl Out { fn net(&self) -> Rc<Net> { Rc::new(Net::new(self.wake.clone(), self.site.dev, self.cache.clone())) } }
 
 pub struct Core {
     pub page: Rc<RefCell<Page>>,
     pub js: Js,
     store: Rc<RefCell<Store>>,
+    out: Out,
+    net: Rc<Net>,
     demo: Option<u32>,
     mouse: Mouse,
     /// 押し始めた要素
@@ -22,13 +36,12 @@ pub struct Core {
 }
 
 impl Core {
-    pub fn new(size: (f32, f32), s: f32, store: Store, demo: Option<u32>) -> Self {
+    pub fn new(size: (f32, f32), s: f32, store: Store, demo: Option<u32>, out: Out) -> Self {
         let page = Rc::new(RefCell::new(Page::new(size, s)));
         let store = Rc::new(RefCell::new(store));
-        let js = Js::new(page.clone(), store.clone());
-        let me = Self { page, js, store, demo, mouse: Mouse::default(), down: None, sweeping: false, began: Instant::now(), next: 0.0 };
-        // この端末だけで使う形で始める。ログインと同期は3段目で作る
-        if me.store.borrow().get("sk2_welcomed").is_none() { me.store.borrow_mut().set("sk2_welcomed".into(), "1".into()); }
+        let net = out.net();
+        let js = Js::new(page.clone(), store.clone(), net.clone(), &out.site);
+        let me = Self { page, js, store, out, net, demo, mouse: Mouse::default(), down: None, sweeping: false, began: Instant::now(), next: 0.0 };
         me.js.start(demo);
         me.js.flush();
         me
@@ -38,15 +51,19 @@ impl Core {
         let (size, s) = { let p = self.page.borrow(); (p.size, p.s) };
         self.js.close();
         self.page = Rc::new(RefCell::new(Page::new(size, s)));
-        self.js = Js::new(self.page.clone(), self.store.clone());
+        // 前の画面が頼んだ返事が混ざらないように、裏の係ごと入れ替える
+        self.net = self.out.net();
+        self.js = Js::new(self.page.clone(), self.store.clone(), self.net.clone(), &self.out.site);
         self.js.start(self.demo.map(|_| 0).filter(|_| self.store.borrow().get("sk2_db").is_none()));
         self.js.flush();
     }
 
     /// 1コマ進める。まだ動いているものがあれば true
     pub fn step(&mut self, dt: f32, real: f32) -> bool {
+        let mut came = false;
+        while let Some(r) = self.net.take() { self.js.reply(r); came = true; }
         self.next = self.js.tick();
-        let mut busy = self.js.frame(self.began.elapsed().as_secs_f64() * 1000.0);
+        let mut busy = self.js.frame(self.began.elapsed().as_secs_f64() * 1000.0) | came;
         self.js.flush();
         busy |= self.page.borrow_mut().step(dt, real);
         let (rolled, ended) = { let mut p = self.page.borrow_mut(); (std::mem::take(&mut p.rolled), std::mem::take(&mut p.ended)) };
@@ -219,7 +236,18 @@ impl Core {
         Some(([x * s + p.texts.labels[label].x_at(at), (r[1] + 6.0) * s], [2.0, (r[3] - 12.0).max(16.0) * s]))
     }
     pub fn visible(&mut self, on: bool) { self.js.visible(on); self.js.flush(); }
-    pub fn close(&mut self) { self.js.close(); }
+    /// 閉じる。まだ送っていない変更があれば、少しだけ待って送り切る。
+    /// 待ちきれなくても変更は端末に残っていて、次に開いたときに送る
+    pub fn close(&mut self) {
+        self.js.close();
+        self.js.visible(false);
+        let t = Instant::now();
+        while self.net.busy() && t.elapsed() < Duration::from_secs(3) {
+            while let Some(r) = self.net.take() { self.js.reply(r); }
+            self.js.tick();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
 }
 
 /// 既定のブラウザやメールで開く。それ以外の種類の行き先は開かない

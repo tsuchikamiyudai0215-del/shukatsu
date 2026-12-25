@@ -8,7 +8,7 @@ use taffy::prelude as t;
 use taffy::{AvailableSpace, NodeId, TaffyTree};
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum What { Box, Text(String), Svg, Field }
+pub enum What { Box, Text(String), Svg, Img, Field }
 
 pub struct Cell {
     /// 元の要素（まとめ役として足した箱は、元の要素の番号に pseudo = 9）と、擬似要素の番号
@@ -229,7 +229,7 @@ impl Build<'_> {
     }
     fn place(&mut self, id: u32, pseudo: u8, st: Rc<Style>, parent: usize) -> Option<usize> {
         let n = self.tree.get(id)?;
-        let what = if pseudo > 0 { What::Box } else { match n.name.as_str() { "svg" => What::Svg, "input" if !matches!(n.attr("type"), Some("checkbox" | "radio")) => What::Field, _ => What::Box } };
+        let what = if pseudo > 0 { What::Box } else { match n.name.as_str() { "svg" => What::Svg, "img" => What::Img, "input" if !matches!(n.attr("type"), Some("checkbox" | "radio")) => What::Field, _ => What::Box } };
         let i = self.cell(id, pseudo, st.clone(), parent, what.clone());
         if pseudo == 0 { self.l.of.insert(id, i); }
         let mut ts = convert(&st, n.name == "button" && pseudo == 0);
@@ -239,9 +239,13 @@ impl Build<'_> {
                 let a = |k: &str| n.attr(k).and_then(|v| v.parse::<f32>().ok());
                 if st.w.auto { ts.size.width = a("width").map_or(t::Dimension::auto(), t::Dimension::length); }
                 if st.h.auto { ts.size.height = a("height").map_or(t::Dimension::auto(), t::Dimension::length); }
+                // 片方だけ決まっているときは、絵の縦横の比でもう片方が決まる
+                let view: Vec<f32> = n.attr("viewBox").map(|v| v.split_whitespace().filter_map(|x| x.parse().ok()).collect()).unwrap_or_default();
+                if let [_, _, w, h] = view[..] && h > 0.0 && ts.size.width.is_auto() != ts.size.height.is_auto() { ts.aspect_ratio = Some(w / h); }
                 ts.display = t::Display::Block;
                 self.l.taffy.new_leaf(ts).unwrap()
             }
+            What::Img => { ts.display = t::Display::Block; self.l.taffy.new_leaf(ts).unwrap() }
             What::Field => { ts.display = t::Display::Block; self.l.taffy.new_leaf_with_context(ts, i).unwrap() }
             _ => {
                 let mut list = Vec::new();

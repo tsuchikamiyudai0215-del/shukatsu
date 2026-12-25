@@ -17,7 +17,7 @@ struct Glass {
   line: vec4f,     // 縁の線の太さ, 濃さ, 横へ引く曲がり x, y（検索の板）
   aim: vec4f,      // 光の向き x, y, 光がマウスへ寄る割合, まわりの色を拾う割合
   mirror: vec4f,   // 縁に映る量, 帯に映る量, 帯の深さ, 見る遠さ
-  extra: vec4f,    // 映り込みの柔らかさ, いちばん外側の細い影の線の濃さ, 色付きのガラスの縁の薄れ
+  extra: vec4f,    // 映り込みの柔らかさ, いちばん外側の細い影の線の濃さ, 色付きのガラスの縁の薄れ, 押した光を紺の上の光として足す割合
   glow: vec4f,     // 押した光：x, y, 半径, 強さ
   press: vec4f,    // 押している間の白い光：x, y, 半径, 濃さ
   fade: vec4f,     // 全体の濃さ, しずくの位置 x, 半径, 橋の柔らかさ
@@ -260,11 +260,13 @@ fn frosted_radial(q: vec2f, dq: f32, sigma: f32) -> vec3f {
     glass += max(clamp(under + hue, vec3f(0.0), vec3f(1.0)) - glass, vec3f(0.0)) * m;
   }
 
-  // 押した光：色は足さず、そこにある色を明るくする
+  // 押した光：色は足さず、そこにある色を明るくする。
+  // 透けた板では、後ろの灰色がそのまま白く光ってしまう。紺を重ねた色を明るくして増えた分だけを足すと、透けたまま青紫に光る
   if (L.glow.w > 0.0) {
     let gd = (local - L.glow.xy) / max(L.glow.z, 1.0);
-    let lum = max(dot(glass, LUMA), 1e-4);
-    glass *= pow(lum, 1.0 / (1.0 + L.glow.w * exp(-dot(gd, gd)))) / lum;
+    let base = mix(glass, L.tint.rgb, L.extra.w);
+    let lum = max(dot(base, LUMA), 1e-4);
+    glass += base * (pow(lum, 1.0 / (1.0 + L.glow.w * exp(-dot(gd, gd)))) / lum - 1.0);
   }
   if (L.press.w > 0.0) {
     glass = mix(glass, vec3f(1.0), min(L.press.w * max(1.0 - length(local - L.press.xy) / max(L.press.z, 1e-3), 0.0), 1.0));

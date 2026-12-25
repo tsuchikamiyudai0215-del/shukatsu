@@ -389,9 +389,32 @@
   class Form extends Element {
     submit() { this.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); }
     requestSubmit() { this.submit(); }
-    get elements() { return this.querySelectorAll('input,select,textarea,button'); }
+    /* 順番でも名前でも引ける */
+    get elements() { const l = this.querySelectorAll('input,select,textarea,button'); l.forEach((e) => { const n = e.getAttribute('name') || e.id; if (n && !(n in l)) l[n] = e; }); return l; }
   }
-  const KIND = { input: Input, textarea: Input, select: Select, option: Option, button: Button, details: Details, form: Form };
+  /* 画像。読んで広げるのは Rust の仕事で、ここは「読めた・読めなかった」を知らせるだけ */
+  const pics = new Map();
+  class Img extends Element {
+    setAttribute(k, v) { super.setAttribute(k, v); if (k === 'src') this._load(); }
+    get complete() { const p = pics.get(this.src); return !this.src || !!(p && p.done); }
+    get naturalWidth() { const p = pics.get(this.src); return p ? p.w : 0; }
+    get naturalHeight() { const p = pics.get(this.src); return p ? p.h : 0; }
+    _load() {
+      const u = this.src;
+      if (!u) return;
+      let p = pics.get(u);
+      if (!p) {
+        pics.set(u, p = { w: 0, h: 0, done: false, wait: [] });
+        /* 外部サービスが OFF の間（cspNoExt の印がある間）は、端末の中の画像だけを読む */
+        if (/^data:image\//i.test(u) || (/^https?:\/\//i.test(u) && !doc.getElementById('cspNoExt'))) N.picture(u);
+        else { p.done = true; G.setTimeout(() => pics.delete(u), 0); }
+      }
+      if (p.done) G.setTimeout(() => this._tell(u, p), 0); else p.wait.push(this);
+    }
+    /* 待っている間に別の画像へ替わっていたら、何も知らせない */
+    _tell(u, p) { if (this.src === u) this.dispatchEvent(new Event(p.w ? 'load' : 'error')); }
+  }
+  const KIND = { img: Img, input: Input, textarea: Input, select: Select, option: Option, button: Button, details: Details, form: Form };
   const make = (tag) => new (KIND[tag] || Element)(tag);
 
   // ---------- HTML を読む・書く ----------
@@ -413,6 +436,7 @@
         const el = make(m[2].toLowerCase());
         if (m[3]) for (const a of m[3].matchAll(ATTR)) el._attrs[a[1]] = unesc(a[2] !== undefined ? a[2] : a[3] !== undefined ? a[3] : a[4] || '');
         at.childNodes.push(el); el.parentNode = at;
+        if (el._tag === 'img') el._load();
         if (!m[4] && !VOID.has(el._tag)) at = el;
       } else if (!m[0].startsWith('<!--')) {
         const t = new Text(unesc(m[0]));
@@ -596,14 +620,83 @@
   const past = [{ state: null }];
   const media = [];
   const askMedia = (q) => { const s = N.size(); let ok = true; q.replace(/\((min|max)-width:\s*([\d.]+)px\)/g, (_, k, v) => { ok = ok && (k === 'min' ? s[0] >= +v : s[0] <= +v); return ''; }); return ok && /width/.test(q); };
+  const u8 = (b) => (b instanceof ArrayBuffer ? new Uint8Array(b) : new Uint8Array(b.buffer, b.byteOffset, b.byteLength));
   const bytes = (n) => Uint8Array.from(N.random(n));
   const hex = (b) => b.toString(16).padStart(2, '0');
 
   class AbortSignal extends EventTarget { constructor() { super(); this.aborted = false; this.reason = undefined; } throwIfAborted() { if (this.aborted) throw this.reason; } }
   class AbortController { constructor() { this.signal = new AbortSignal(); } abort(r) { const s = this.signal; if (s.aborted) return; s.aborted = true; s.reason = r || Object.assign(new Error('中止しました。'), { name: 'AbortError' }); s.dispatchEvent(new Event('abort')); } }
-  class TextEncoder { encode(s) { return Uint8Array.from(unescape(encodeURIComponent(s)), (c) => c.charCodeAt(0)); } }
-  class TextDecoder { decode(b) { let s = ''; new Uint8Array(b.buffer || b, b.byteOffset || 0, b.byteLength).forEach((c) => { s += String.fromCharCode(c); }); return decodeURIComponent(escape(s)); } }
+  /* 片割れだけの字は UTF-8 にできない。ブラウザと同じく「�」に替える */
+  class TextEncoder { encode(s) { return N.encode(String(s === undefined ? '' : s).toWellFormed()); } }
+  class TextDecoder { decode(b) { return N.decode(u8(b)); } }
   const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+  // ---------- 暗号（Web Crypto の、画面のコードが使う分だけ） ----------
+  /* 裏の係に頼んだ仕事。番号で返事と結び付ける */
+  let job = 1;
+  const jobs = new Map();
+  /* 鍵の中身は外から見えない所に置く。取り出す口（exportKey）は用意しない */
+  const secret = new WeakMap();
+  const oops = (name, msg) => Object.assign(new Error(msg), { name });
+  class CryptoKey { constructor(alg, uses, raw) { this.type = 'secret'; this.algorithm = alg; this.extractable = false; this.usages = uses; Object.freeze(this); secret.set(this, raw); } }
+  const algName = (a) => String((a && a.name) || a).toUpperCase();
+  const rawOf = (key, name, use) => {
+    const r = secret.get(key);
+    if (!r || key.algorithm.name !== name || !key.usages.includes(use)) throw oops('InvalidAccessError', 'この鍵では使えません。');
+    return r;
+  };
+  const sha256 = (h) => { if (algName(h) !== 'SHA-256') throw oops('NotSupportedError', 'SHA-256 だけが使えます。'); };
+  const gcm = (a) => { if (algName(a) !== 'AES-GCM' || (a.tagLength !== undefined && a.tagLength !== 128)) throw oops('NotSupportedError', 'AES-256-GCM だけが使えます。'); return [u8(a.iv), a.additionalData ? u8(a.additionalData) : new Uint8Array(0)]; };
+  const done = (b) => { if (!b) throw oops('OperationError', '暗号の計算ができませんでした。'); return b.buffer; };
+  async function bitsOf(a, key, n, use) {
+    const name = algName(a);
+    if (n % 8) throw oops('OperationError', '長さが違います。');
+    sha256(a.hash);
+    const raw = rawOf(key, name, use);
+    if (name === 'HKDF') return done(N.hkdf(raw, u8(a.salt), u8(a.info), n / 8));
+    return done(await new Promise((ok) => { const id = job++; jobs.set(id, ok); N.pbkdf2(id, raw, u8(a.salt), a.iterations, n / 8); }));
+  }
+  const subtle = {
+    async digest(h, d) { sha256(h); return done(N.digest(u8(d))); },
+    async importKey(form, d, a, extractable, uses) {
+      const name = algName(a);
+      if (form !== 'raw' || extractable || !['HKDF', 'PBKDF2', 'AES-GCM'].includes(name)) throw oops('NotSupportedError', 'この形の鍵は使えません。');
+      const raw = u8(d).slice();
+      if (name === 'AES-GCM' && raw.length !== 32) throw oops('DataError', '鍵の長さが違います。');
+      return new CryptoKey({ name }, uses.slice(), raw);
+    },
+    deriveBits: (a, key, n) => bitsOf(a, key, n, 'deriveBits'),
+    async deriveKey(a, key, to, extractable, uses) {
+      if (algName(to) !== 'AES-GCM' || to.length !== 256 || extractable) throw oops('NotSupportedError', 'この形の鍵は作れません。');
+      return new CryptoKey({ name: 'AES-GCM', length: 256 }, uses.slice(), new Uint8Array(await bitsOf(a, key, 256, 'deriveKey')));
+    },
+    async encrypt(a, key, d) { const [iv, aad] = gcm(a); return done(N.seal(rawOf(key, 'AES-GCM', 'encrypt'), iv, aad, u8(d))); },
+    async decrypt(a, key, d) { const [iv, aad] = gcm(a); return done(N.unseal(rawOf(key, 'AES-GCM', 'decrypt'), iv, aad, u8(d))); }
+  };
+
+  // ---------- 通信 ----------
+  const page = /^((https?:)\/\/(([^/:]+)(?::\d+)?))(\/[^?#]*)/.exec(N.site);
+  /* 使っているのは文字を送って文字を受け取る形だけ。送ってよい相手かは Rust（src/net.rs）が決める */
+  function fetch(url, o) {
+    o = o || {};
+    return new Promise((ok, no) => {
+      const signal = o.signal, method = String(o.method || 'GET').toUpperCase();
+      if (signal && signal.aborted) return no(signal.reason);
+      /* 外部サービスが OFF の間は、ロゴ探しの相手につながない */
+      if (doc.getElementById('cspNoExt') && /^https:\/\/([a-z]+\.)?(wikidata|wikipedia)\.org\//i.test(url)) return no(new TypeError('外部サービスは OFF です。'));
+      const id = job++;
+      const stop = () => { jobs.delete(id); N.stop(id); no(signal.reason); };
+      jobs.set(id, (status, body) => {
+        if (signal) signal.removeEventListener('abort', stop);
+        if (!status) return no(new TypeError('つながりませんでした。'));
+        ok({ ok: status >= 200 && status < 300, status, text: () => Promise.resolve(body), json: () => Promise.resolve().then(() => JSON.parse(body)) });
+      });
+      if (signal) signal.addEventListener('abort', stop, { once: true });
+      const head = Object.entries(o.headers || {}).map(([k, v]) => [k, String(v)]);
+      /* ブラウザが付けるのと同じ「どのページから来たか」。同期サーバーはこれで、知らないページからのログインを断る */
+      N.fetch(id, String(url), method, head.concat([['Origin', page[1]]]), o.body == null ? '' : String(o.body));
+    });
+  }
 
   G._on = new Map();
   ['addEventListener', 'removeEventListener', 'dispatchEvent'].forEach((k) => { G[k] = EventTarget.prototype[k]; });
@@ -611,15 +704,18 @@
     window: G, self: G, document: doc, Event, CustomEvent: Event, EventTarget, Node, Text, Element, HTMLElement: Element, HTMLInputElement: Input, HTMLSelectElement: Select, DocumentFragment, Document,
     AbortController, AbortSignal, TextEncoder, TextDecoder,
     localStorage: store,
-    location: { href: 'https://shukatsu.app/', origin: 'https://shukatsu.app', protocol: 'https:', host: 'shukatsu.app', hostname: 'shukatsu.app', pathname: '/', search: '', hash: '', reload: () => N.reload() },
+    /* 今のアプリの置き場所を名乗る。連携リンクと QR はここから作るので、ほかの端末で開ける */
+    location: { href: page[0], origin: page[1], protocol: page[2], host: page[3], hostname: page[4], pathname: page[5], search: '', hash: '', reload: () => N.reload() },
     history: {
       get length() { return past.length; }, get state() { return past[past.length - 1].state; },
       pushState(s) { past.push({ state: s }); }, replaceState(s) { past[past.length - 1] = { state: s }; },
       back() { if (past.length > 1) after(() => { past.pop(); G.dispatchEvent(ev('popstate', {}, { state: past[past.length - 1].state })); }, 0); }
     },
-    navigator: { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) shukatsu-win', platform: 'Win32', maxTouchPoints: 0, onLine: true, language: 'ja', languages: ['ja'], clipboard: { writeText: (t) => { N.copy(String(t)); return Promise.resolve(); } } },
+    navigator: { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) shukatsu-win', platform: 'Win32', maxTouchPoints: 0, onLine: true, language: 'ja', languages: ['ja'], clipboard: { writeText: (t) => { N.copy(String(t)); return Promise.resolve(); }, readText: async () => { const t = N.paste(); if (t == null) throw oops('NotAllowedError', '読めませんでした。'); return t; } } },
     performance: { now: () => N.now(), mark() {}, measure() {}, getEntriesByType: () => [] },
+    CryptoKey, Image: function Image() { return make('img'); }, HTMLImageElement: Img,
     crypto: {
+      subtle,
       getRandomValues(a) { const b = bytes(a.byteLength); new Uint8Array(a.buffer, a.byteOffset, a.byteLength).set(b); return a; },
       randomUUID() { const b = bytes(16); b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128; const h = Array.from(b, hex).join(''); return [h.slice(0, 8), h.slice(8, 12), h.slice(12, 16), h.slice(16, 20), h.slice(20)].join('-'); }
     },
@@ -631,8 +727,7 @@
     matchMedia: (q) => { const m = new EventTarget(); m.media = q; m.matches = askMedia(q); media.push(m); return m; },
     getComputedStyle: () => ({ getPropertyValue: () => '', display: '', position: '' }),
     scrollTo: (a, b) => { const o = typeof a === 'object' ? a : { left: a, top: b }; flush(); N.scroll(0, -1, o.top || 0, o.behavior === 'smooth'); },
-    /* 外への通信は、同期の段で用意するまで「つながっていない」と答える */
-    fetch: () => Promise.reject(new TypeError('通信はまだ使えません。')),
+    fetch,
     btoa: (s) => { let o = ''; for (let i = 0; i < s.length; i += 3) { const a = s.charCodeAt(i), b = s.charCodeAt(i + 1), c = s.charCodeAt(i + 2); o += B64[a >> 2] + B64[((a & 3) << 4) | (b >> 4)] + (i + 1 < s.length ? B64[((b & 15) << 2) | (c >> 6)] : '=') + (i + 2 < s.length ? B64[c & 63] : '='); } return o; },
     atob: (s) => { let o = '', n = 0, b = 0; for (const c of s) { const k = B64.indexOf(c); if (k < 0) continue; n = (n << 6) | k; b += 6; if (b >= 8) { b -= 8; o += String.fromCharCode((n >> b) & 255); } } return o; },
     console: { log: (...a) => N.log('log', a.join(' ')), info: (...a) => N.log('log', a.join(' ')), debug() {}, warn: (...a) => N.log('warn', a.map(String).join(' ')), error: (...a) => N.log('error', a.map((x) => (x && x.stack ? x + '\n' + x.stack : String(x))).join(' ')) }
@@ -706,6 +801,19 @@
       G.dispatchEvent(new Event('resize'));
     },
     visible(on) { if (doc.hidden === !on) return; doc.hidden = !on; doc.dispatchEvent(new Event('visibilitychange', { bubbles: true })); if (on) G.dispatchEvent(new Event('focus')); },
+    /* 裏の係に頼んだ仕事の返事 */
+    reply(id, b) { const f = jobs.get(id); jobs.delete(id); if (f) f(b); },
+    answer(id, status, body) { const f = jobs.get(id); jobs.delete(id); if (f) f(status, body); },
+    picture(u, w, h) {
+      const p = pics.get(u);
+      if (!p) return;
+      p.w = w; p.h = h; p.done = true;
+      const l = p.wait; p.wait = [];
+      l.forEach((n) => { if (n.isConnected) mark(n); n._tell(u, p); });
+      /* 読めなかったことは覚えない。次に頼まれたら、また読みに行く */
+      if (!w) pics.delete(u);
+    },
+    online(on) { const nav = G.navigator; if (nav.onLine === on) return; nav.onLine = on; G.dispatchEvent(new Event(on ? 'online' : 'offline')); },
     close() { G.dispatchEvent(new Event('pagehide')); },
     frame(t) { const l = frames; frames = []; l.forEach((f) => { try { f.fn(t); } catch (e) { report(e); } }); return frames.length > 0; },
     /* 時間が来たものを動かし、次に起きるまでのミリ秒を返す（無ければ -1） */

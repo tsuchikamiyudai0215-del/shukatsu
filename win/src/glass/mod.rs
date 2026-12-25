@@ -99,24 +99,28 @@ impl Pointer {
     }
 }
 
-/// 板のガラスの、部品ごとの違い
+/// 板のガラスの、部品ごとの違い。glow は、押した光を暗い紺の上の光として足す割合（0 なら、後ろの色をそのまま明るくする）
 #[derive(Clone, Copy)]
-pub struct Look { pub color: [f32; 3], pub tint: f32, pub blur: f32, pub line: f32 }
+pub struct Look { pub color: [f32; 3], pub tint: f32, pub blur: f32, pub line: f32, pub glow: f32 }
+/// 押した光が青紫に見える、黒に近い紺
+const NIGHT: [f32; 3] = [1.0 / 255.0, 1.0 / 255.0, 4.0 / 255.0];
 
-/// 下のタブバー。一覧の上に浮くので、ふだんは色を重ねずに軽くぼかして見せる
-pub fn tabbar() -> Plate { Plate::new(Look { color: [1.0 / 255.0, 1.0 / 255.0, 4.0 / 255.0], tint: 0.0, blur: 4.0, line: 0.22 }, Some(0.94)) }
+/// 下のタブバー。一覧の上に浮くので、透かして見せる。ぼかしは、後ろの会社名とタブの文字が重なっても読める分だけかける。押しているあいだも後ろが見えるくらいにしか濃くしない
+pub fn tabbar() -> Plate { Plate::new(Look { color: NIGHT, tint: 0.12, blur: 2.4, line: 0.5, glow: 0.96 }, Some(0.35)) }
 /// 詳細のタブ。中身が下をくぐるので、文字が重なって読めなくならないようによくぼかす
-pub fn tabs() -> Plate { Plate::new(Look { color: [1.0 / 255.0, 1.0 / 255.0, 4.0 / 255.0], tint: 0.82, blur: 8.0, line: 0.22 }, None) }
+pub fn tabs() -> Plate { Plate::new(Look { color: NIGHT, tint: 0.45, blur: 4.0, line: 0.45, glow: 0.94 }, None) }
 /// 部品の種類ごとの板
 pub fn plate_for(k: crate::tree::Kind) -> Plate {
     use crate::tree::Kind;
     match k {
-        // 押しているあいだだけ、黒に近い紺を濃くする。押した光が青紫に見える
-        Kind::Bar => Plate::new(Look { color: [1.0 / 255.0, 1.0 / 255.0, 4.0 / 255.0], tint: 0.60, blur: 0.0, line: 0.22 }, Some(0.94)),
-        Kind::Knob => Plate::new(Look { color: [0.95; 3], tint: 0.86, blur: 6.0, line: 0.0 }, None),
-        _ => Plate::new(Look { color: [58.0 / 255.0; 3], tint: 0.82, blur: 8.0, line: 0.0 }, None),
+        Kind::Bar => Plate::new(Look { color: NIGHT, tint: 0.20, blur: 0.0, line: 0.45, glow: 0.94 }, Some(0.35)),
+        Kind::Knob => Plate::new(Look { color: [0.95; 3], tint: 0.86, blur: 6.0, line: 0.0, glow: 0.0 }, None),
+        _ => Plate::new(Look { color: [58.0 / 255.0; 3], tint: 0.40, blur: 3.0, line: 0.42, glow: 0.0 }, None),
     }
 }
+
+/// 離してから、元の濃さに戻るまでの秒数
+const RETURN: f32 = 0.7;
 
 /// ふくらむ板（タブバー・区分の切り替え・丸いボタン）
 pub struct Plate {
@@ -168,14 +172,14 @@ impl Plate {
         busy |= self.scale.step(to, PRESS, dt);
         busy |= self.flash.step(dt);
         busy |= self.light.step(dt);
-        if self.deep.is_some() && self.since >= 0.0 && self.since < 1.6 { self.since += dt; busy = true; }
+        if self.deep.is_some() && self.since >= 0.0 && self.since < RETURN { self.since += dt; busy = true; }
         busy
     }
-    /// 光が消えるまで濃いままにし、それからゆっくり戻す。速く戻すと、残った光で後ろが白っぽく見える
+    /// 離したら、ゆっくり元の濃さに戻す
     fn tint(&self) -> f32 {
         let Some(deep) = self.deep else { return self.look.tint };
         if self.since < 0.0 { return deep; }
-        let t = ((self.since - 0.9) / 0.7).clamp(0.0, 1.0);
+        let t = (self.since / RETURN).clamp(0.0, 1.0);
         let e = if t < 0.5 { 2.0 * t * t } else { 1.0 - (2.0 - 2.0 * t).powi(2) * 0.5 };
         lerp(deep, self.look.tint, e)
     }
@@ -218,18 +222,18 @@ impl Plate {
         Glass {
             at: [cx, cy, unit * s, u(1.0)],
             size: [u(hx), u(hy), u(hx.min(hy) - 0.5), 0.0],
-            bend: [lerp(44.0, 37.0, pc), 0.0, 0.12, 1.6],
+            bend: [lerp(72.0, 60.0, pc), 0.0, 0.26, 1.6],
             blur: [0.35, 2.2, u(self.look.blur), 1.0],
             tint: [self.look.color[0], self.look.color[1], self.look.color[2], tint],
             surface: [5.0 / 255.0, 5.0 / 255.0, 5.0 / 255.0, 1.0],
             depth: [lerp(120.0 * 0.42, 62.0, pc), 0.35, 1.0, 1.0],
-            rim: [0.55, 1.0, 0.02, 0.1],
+            rim: [0.95, 1.0, 0.04, 0.1],
             top: [0.3, 0.02, 0.08, 0.0],
             shadow: [0.12 * lerp(0.55, 1.0, pc), 34.0 * lerp(0.6, 1.0, pc), 22.0 * lerp(0.5, 1.0, pc), 0.0],
             line: [u(0.8), self.look.line, 0.0, 0.0],
             aim: ptr.aim(cx, cy, tint),
-            mirror: [clear, 0.7 * clear, 0.58 * u(hx.min(hy).min(reach)), u(reach)],
-            extra: [u(reach), 0.0, 0.0, 0.0],
+            mirror: [clear, clear, 0.58 * u(hx.min(hy).min(reach)), u(reach)],
+            extra: [u(reach), 0.0, 0.0, self.look.glow],
             glow: [u(g[0]), u(g[1]), u(g[2]), g[3]],
             press: [u(l[0]), u(l[1]), u(l[2]), l[3]],
             fade,
@@ -249,9 +253,9 @@ pub fn tinted(g: &mut Glass, c: [f32; 3]) {
 /// 曇ったガラスの板（元の Dialog）の、部品ごとの違い
 #[derive(Clone, Copy)]
 pub struct Haze { pub tint: f32, pub blur: f32, pub line: f32, pub width: f32, pub pull: f32 }
-pub const PANE: Haze = Haze { tint: 0.80, blur: 18.0, line: 0.79, width: 0.4, pull: 1.0 };
-pub const MENU: Haze = Haze { tint: 0.76, blur: 14.0, line: 0.24, width: 0.6, pull: 0.6 };
-pub const TOAST: Haze = Haze { tint: 0.56, blur: 10.0, line: 0.5, width: 0.5, pull: 0.8 };
+pub const PANE: Haze = Haze { tint: 0.50, blur: 10.0, line: 0.79, width: 0.4, pull: 1.0 };
+pub const MENU: Haze = Haze { tint: 0.50, blur: 9.0, line: 0.45, width: 0.6, pull: 0.6 };
+pub const TOAST: Haze = Haze { tint: 0.40, blur: 7.0, line: 0.5, width: 0.5, pull: 0.8 };
 /// 検索・シート・確認・開いた一覧の板。よく曇らせて暗くし、縁だけ強く曲げる
 pub fn pane(rect: [f32; 4], window: (f32, f32), radius: f32, squircle: bool, s: f32, k: Haze) -> Glass {
     let [x, y, w, h] = rect;

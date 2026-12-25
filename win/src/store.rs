@@ -9,6 +9,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
 
+/// 同期の鍵。これがあれば全部の中身が開くので、この Windows の、このアカウントでしか開けない形に包んで置く
+const SECRET: &[&str] = &["sk2_sync_key"];
+
 enum Job { Put(String, String), Del(String) }
 
 pub struct Store {
@@ -27,10 +30,11 @@ pub enum OpenError { Running, Io(std::io::Error) }
 fn file(dir: &Path, key: &str) -> PathBuf {
     // キーは画面のコードが決めるので、ファイル名に使えない字はそのまま使わない
     let name: String = key.bytes().map(|b| if b.is_ascii_alphanumeric() || b == b'_' || b == b'-' { (b as char).to_string() } else { format!("%{b:02x}") }).collect();
-    dir.join(name + ".txt")
+    dir.join(name + if SECRET.contains(&key) { ".key" } else { ".txt" })
 }
 fn key(path: &Path) -> Option<String> {
-    let name = path.file_name()?.to_str()?.strip_suffix(".txt")?;
+    let name = path.file_name()?.to_str()?;
+    let name = name.strip_suffix(".txt").or_else(|| name.strip_suffix(".key"))?;
     let (mut out, b) = (Vec::new(), name.as_bytes());
     let mut i = 0;
     while i < b.len() {
@@ -41,8 +45,9 @@ fn key(path: &Path) -> Option<String> {
 fn write(dir: &Path, k: &str, v: &str) -> std::io::Result<()> {
     let to = file(dir, k);
     let tmp = to.with_extension("tmp");
+    let body = if SECRET.contains(&k) { crate::crypt::wrap(v.as_bytes()).ok_or(std::io::ErrorKind::Other)? } else { v.as_bytes().to_vec() };
     let mut f = File::create(&tmp)?;
-    f.write_all(v.as_bytes())?;
+    f.write_all(&body)?;
     f.sync_all()?;
     drop(f);
     fs::rename(tmp, to)
@@ -64,6 +69,12 @@ impl Store {
         for e in fs::read_dir(dir).map_err(OpenError::Io)? {
             let path = e.map_err(OpenError::Io)?.path();
             let Some(k) = key(&path) else { continue };
+            if SECRET.contains(&k.as_str()) {
+                // 別のパソコンから写したときなどは開けない。鍵だけ無いものとして始め、ログインし直してもらう（ファイルは残す）
+                if path != file(dir, &k) { continue; }
+                if let Some(v) = crate::crypt::unwrap(&fs::read(&path).map_err(OpenError::Io)?).and_then(|b| String::from_utf8(b).ok()) { map.insert(k, v); }
+                continue;
+            }
             // 読めないときは始めない。空のまま進めると、次の保存で元の中身を消してしまう
             map.insert(k, fs::read_to_string(&path).map_err(OpenError::Io)?);
         }
@@ -109,6 +120,21 @@ impl Drop for Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn 同期の鍵は包んで置く() {
+        let d = std::env::temp_dir().join(format!("shukatsu-win-test-key-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        Store::open(&d).unwrap().set("sk2_sync_key".into(), "himitsu-himitsu".into());
+        assert_eq!(Store::open(&d).unwrap().get("sk2_sync_key").unwrap(), "himitsu-himitsu");
+        for e in fs::read_dir(&d).unwrap() { let b = fs::read(e.unwrap().path()).unwrap(); assert!(!b.windows(7).any(|w| w == b"himitsu")); }
+        // 開けない鍵は、無いものとして始める
+        fs::write(d.join("sk2_sync_key.key"), b"broken").unwrap();
+        assert!(Store::open(&d).unwrap().get("sk2_sync_key").is_none());
+        Store::open(&d).unwrap().set("sk2_sync_key".into(), "b".into());
+        Store::open(&d).unwrap().del("sk2_sync_key");
+        assert!(!d.join("sk2_sync_key.key").exists());
+        fs::remove_dir_all(d).unwrap();
+    }
     fn dir(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("shukatsu-win-test-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
