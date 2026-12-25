@@ -143,12 +143,12 @@ impl Plate {
             flash: Flash::default(), light: Light::default(), held: false, drop: None, rect: [0.0, 0.0, 10.0, 10.0] }
     }
     fn from_mid(&self, x: f32, y: f32) -> (f32, f32) { (x - self.rect[0] - self.rect[2] * 0.5, y - self.rect[1] - self.rect[3] * 0.5) }
-    /// flash は板を明るく光らせるか。項目を選んだときは、元と同じく、着いたつまみの方だけが光る。
-    /// light は白い光も灯すか。つまみの上を押したときは、つまみの方が灯る
-    pub fn down(&mut self, x: f32, y: f32, flash: bool, light: bool) {
+    /// 押した所から板を光らせる。light は白い光も灯すか。つまみの上を押したときは、つまみの方が灯る
+    pub fn down(&mut self, x: f32, y: f32, light: bool) {
         let (x, y) = self.from_mid(x, y);
         self.held = true;
-        if flash { self.flash.hit(x, y, (self.rect[2], self.rect[3]), false); self.flash.held = true; }
+        self.flash.hit(x, y, (self.rect[2], self.rect[3]), false);
+        self.flash.held = true;
         if light { (self.light.x, self.light.y, self.light.held) = (x, y, true); }
         self.since = -1.0;
     }

@@ -435,28 +435,39 @@ impl Page {
     pub fn wheel(&mut self, id: u32, d: [f32; 2], smooth: bool) {
         self.ready();
         for n in self.tree.chain(id) {
-            let Some(i) = self.cell(n) else { continue };
-            let st = self.l.cells[i].style.clone();
-            let locked = i == 0 && (st.over[1] == Flow::Hide || self.l.cells.get(1).is_some_and(|b| b.style.over[1] == Flow::Hide));
-            if locked || (i > 0 && !st.over.contains(&Flow::Scroll)) { continue; }
-            let most = self.most(i);
-            let at = self.rolls.get(&n).copied().unwrap_or_default().to;
-            let mut to = [None; 2];
-            for a in 0..2 {
-                // 横にしか送れない箱の上では、縦のホイールで横に動かさない（一覧の上下を止めないため）
-                if d[a] == 0.0 || most[a] == 0.0 { continue; }
-                let v = (at[a] + d[a]).clamp(0.0, most[a]);
-                if (v - at[a]).abs() > 0.01 { to[a] = Some(v); }
-            }
-            if st.snap {
-                // 輪は1項目ずつ止まる
-                let step = self.l.cells[i].kids.iter().find(|&&k| self.l.cells[k].pseudo == 0).map_or(36.0, |&k| self.l.cells[k].r[3]);
-                if let Some(v) = &mut to[1] { let n = ((*v - at[1]) / step).round(); *v = ((at[1] / step).round() + if n == 0.0 { d[1].signum() } else { n }) * step; }
-            }
-            if to != [None; 2] { self.roll_to(i, to, !smooth); return; }
-            // 板の中では、端まで来ても後ろの一覧は動かさない
-            if i > 0 && st.over[1] == Flow::Scroll && most[1] > 0.0 && self.tree.up(n, |x| x.is("sheet") || x.is("gmenu") || x.is("dlgwrap")).is_some() { return; }
+            if self.wheel_box(n, d, smooth) { return; }
+            // 詳細や追加などの板の上では、板の中だけを送る。端まで来ても、送る所の無い見出しの上でも、後ろの一覧は動かさない
+            let Some(x) = self.tree.get(n) else { continue };
+            let panel = (x.attr("id") == Some("side") && x.attr("data-id").is_some_and(|v| !v.is_empty())) || ["sheet", "gmenu", "dlgwrap"].iter().any(|c| x.is(c));
+            if !panel { continue; }
+            let inner = self.l.cells.iter().map(|c| c.node).find(|&k| k != n && self.cell(k).is_some_and(|i| self.l.cells[i].style.over[1] == Flow::Scroll && !self.l.cells[i].style.snap && self.most(i)[1] > 0.0) && self.tree.within(k, n));
+            if let Some(k) = inner { self.wheel_box(k, d, smooth); }
+            return;
         }
+    }
+    /// 1つの箱を送る。動かせたら true
+    fn wheel_box(&mut self, n: u32, d: [f32; 2], smooth: bool) -> bool {
+        let Some(i) = self.cell(n) else { return false };
+        let st = self.l.cells[i].style.clone();
+        let locked = i == 0 && (st.over[1] == Flow::Hide || self.l.cells.get(1).is_some_and(|b| b.style.over[1] == Flow::Hide));
+        if locked || (i > 0 && !st.over.contains(&Flow::Scroll)) { return false; }
+        let most = self.most(i);
+        let at = self.rolls.get(&n).copied().unwrap_or_default().to;
+        let mut to = [None; 2];
+        for a in 0..2 {
+            // 横にしか送れない箱の上では、縦のホイールで横に動かさない（一覧の上下を止めないため）
+            if d[a] == 0.0 || most[a] == 0.0 { continue; }
+            let v = (at[a] + d[a]).clamp(0.0, most[a]);
+            if (v - at[a]).abs() > 0.01 { to[a] = Some(v); }
+        }
+        if st.snap {
+            // 輪は1項目ずつ止まる
+            let step = self.l.cells[i].kids.iter().find(|&&k| self.l.cells[k].pseudo == 0).map_or(36.0, |&k| self.l.cells[k].r[3]);
+            if let Some(v) = &mut to[1] { let n = ((*v - at[1]) / step).round(); *v = ((at[1] / step).round() + if n == 0.0 { d[1].signum() } else { n }) * step; }
+        }
+        if to == [None; 2] { return false; }
+        self.roll_to(i, to, !smooth);
+        true
     }
 
     // ---------- 1コマ進める ----------
@@ -589,7 +600,7 @@ impl Page {
             let Some(node) = self.tree.get(n) else { continue };
             if ["row", "coRow", "stripitem"].iter().any(|c| node.is(c)) { self.press.push((n, x - r[0], y - r[1], 0.0)); }
             let on = self.lenses.contains_key(&n).then(|| self.choices(n).iter().position(|c| chain.contains(c))).flatten();
-            if let Some(p) = self.plates.get_mut(&n) { p.down(x, y, on.is_none(), on.is_none_or(|i| self.lenses[&n].sel != i)); }
+            if let Some(p) = self.plates.get_mut(&n) { p.down(x, y, on.is_none_or(|i| self.lenses[&n].sel != i)); }
             if let (Some(i), Some(l)) = (on, self.lenses.get_mut(&n)) { l.down(i, x - r[0], y - r[1]); }
         }
         self.chains(None, Some(chain));

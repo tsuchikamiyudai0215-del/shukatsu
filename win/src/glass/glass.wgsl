@@ -264,9 +264,7 @@ fn frosted_radial(q: vec2f, dq: f32, sigma: f32) -> vec3f {
   if (L.glow.w > 0.0) {
     let gd = (local - L.glow.xy) / max(L.glow.z, 1.0);
     let lum = max(dot(glass, LUMA), 1e-4);
-    let lit = pow(lum, 1.0 / (1.0 + L.glow.w * exp(-dot(gd, gd))));
-    // ほとんど黒い所の色は目に見えないほどの偏りなので、そのまま強めると青紫に光る。黒に近いほど、白い光にする
-    glass = mix(vec3f(lit), glass * lit / lum, smoothstep(0.03, 0.16, lum));
+    glass *= pow(lum, 1.0 / (1.0 + L.glow.w * exp(-dot(gd, gd)))) / lum;
   }
   if (L.press.w > 0.0) {
     glass = mix(glass, vec3f(1.0), min(L.press.w * max(1.0 - length(local - L.press.xy) / max(L.press.z, 1e-3), 0.0), 1.0));
