@@ -1,5 +1,5 @@
 /*
- * GAS の模擬環境。reference-tests/gas_mock.js を土台に、新しい GAS に合わせて組み直したもの。
+ * GAS の模擬環境。
  *
  * 本番を守れているかを確かめられるよう、わざと厳しくしてある。
  * ・CalendarApp.getDefaultCalendar() とユーザーのプロパティは、呼んだらエラーにする
