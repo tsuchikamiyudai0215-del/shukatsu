@@ -1,0 +1,30 @@
+[package]
+name = "shukatsu-win"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "就活ボードの Windows 版（試作）"
+
+[dependencies]
+wgpu = { version = "30", default-features = false, features = ["std", "dx12", "wgsl"] }
+glyphon = "0.12"
+winit = "0.30"
+pollster = "1"
+bytemuck = { version = "1", features = ["derive"] }
+unicode-segmentation = "1"
+arboard = { version = "3", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+# 部品（文字の組み立てなど）は重いので、開発中も速い形で組み立てる
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+
+# 見た目を直しながら試すとき用。速さは release とほとんど同じで、組み立て直しが早い
+[profile.fast]
+inherits = "release"
+lto = "off"
+incremental = true
+codegen-units = 256

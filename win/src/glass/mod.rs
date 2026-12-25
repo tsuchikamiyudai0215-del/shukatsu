@@ -1,0 +1,471 @@
+//! ガラスの動きと、シェーダーに渡す値。
+//! MIT License — Copyright (c) 2026 Bilal Abdullah Gürşen。全文は同じフォルダの LICENSE にある。
+//! Liquid Glass UI（https://github.com/bilalgursen/liquid-glass）の engine.ts・glass-layer.tsx・glass-tabs.tsx から、
+//! ばね・光・板（Plate）・すべるつまみ（Lens）を書き写したもの。数字は元のまま。変えると手ざわりが変わるので、勘で直さない。
+//! 長さは CSS の px で考え、シェーダーへ渡すときに画面の点へ直す。
+use crate::gfx::Glass;
+
+pub fn lerp(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+fn smooth(a: f32, b: f32, x: f32) -> f32 { let t = ((x - a) / (b - a)).clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) }
+
+#[derive(Clone, Copy, Default)]
+pub struct Spring { pub x: f32, pub v: f32 }
+impl Spring {
+    pub fn at(x: f32) -> Self { Self { x, v: 0.0 } }
+    /// 式で解くばね。コマの間隔が乱れても、同じ時刻には同じ所に来る。動いているあいだ true
+    pub fn step(&mut self, to: f32, (omega, zeta): (f32, f32), dt: f32) -> bool {
+        let d = self.x - to;
+        if zeta > 0.9995 {
+            let b = self.v + omega * d;
+            let e = (-omega * dt).exp();
+            self.x = to + (d + b * dt) * e;
+            self.v = (self.v - omega * b * dt) * e;
+        } else {
+            let wd = omega * (1.0 - zeta * zeta).sqrt();
+            let b = (self.v + zeta * omega * d) / wd;
+            let e = (-zeta * omega * dt).exp();
+            let (sin, cos) = (wd * dt).sin_cos();
+            let x = (d * cos + b * sin) * e;
+            self.x = to + x;
+            self.v = e * wd * (b * cos - d * sin) - zeta * omega * x;
+        }
+        let scale = to.abs().max(1.0);
+        let done = (self.x - to).abs() < 5e-4 * scale && self.v.abs() < 0.005 * scale;
+        if done { *self = Self::at(to); }
+        !done
+    }
+}
+const PRESS: (f32, f32) = (16.0, 0.6);
+const HOVER_X: (f32, f32) = (17.0, 0.42);
+const HOVER_Y: (f32, f32) = (12.0, 0.34);
+const SLIDE: (f32, f32) = (14.0, 0.75);
+const DRAG: (f32, f32) = (40.0, 0.999);
+
+/// 押した所から広がって消える光（元の GLOW）。色は足さず、そこにある色を明るくする
+#[derive(Default)]
+struct Flash { glow: Spring, spread: Spring, x: f32, y: f32, hold: f32, level: f32, small: f32, height: f32, brief: bool, held: bool }
+impl Flash {
+    fn hit(&mut self, x: f32, y: f32, (w, h): (f32, f32), brief: bool) {
+        // まだ明るい光は、いまの広がりから続ける
+        if self.glow.x < 0.08 { self.spread = Spring::default(); }
+        (self.x, self.y, self.height, self.brief) = (x, y, h, brief);
+        self.small = 1.0 - smooth(2.0, 2.4, w / h.max(1.0));
+        self.level = (self.glow.x.max(0.0) + 1.0).min(3.0);
+        self.hold = if brief { 0.05 } else { 0.2 };
+    }
+    fn step(&mut self, dt: f32) -> bool {
+        let lit = self.held || self.hold > 0.0;
+        let holding = self.hold > 0.0;
+        self.hold = (self.hold - dt).max(0.0);
+        let (rise, fade, wide) = if self.brief { (90.0, 11.0, 10.0) } else { (lerp(60.0, 24.0, self.small), 5.5, 5.0) };
+        let a = self.glow.step(if lit { self.level } else { 0.0 }, (if lit { rise } else { fade }, 1.0), dt);
+        let b = self.spread.step(if lit || self.glow.x > 0.004 { 1.0 } else { 0.0 }, (wide, 1.0), dt);
+        holding || a || (b && self.glow.x > 0.004)
+    }
+    fn lit(&self) -> bool { self.glow.x > 0.004 }
+    /// x, y, 半径（px）, 強さ
+    fn value(&self) -> [f32; 4] {
+        if !self.lit() { return [0.0, 0.0, 1.0, 0.0]; }
+        let r = lerp(1.65, 0.7, self.small) + lerp(3.0, 0.7, self.small) * self.spread.x.clamp(0.0, 1.0);
+        [self.x, self.y, self.height * r, self.glow.x * 3.55]
+    }
+}
+/// 押しているあいだ、その場所に灯る白い光（元の LIGHT）
+#[derive(Default)]
+struct Light { glow: Spring, x: f32, y: f32, held: bool }
+impl Light {
+    fn step(&mut self, dt: f32) -> bool {
+        let to = if self.held { 1.0 } else { 0.0 };
+        let turn = std::f32::consts::TAU;
+        self.glow.step(to, if self.held { (turn / 0.24, 0.8) } else { (turn / 0.42, 1.0) }, dt)
+    }
+    fn value(&self, side: f32) -> [f32; 4] {
+        [self.x, self.y, (1.8 * side).clamp(36.0, 180.0), self.glow.x.clamp(0.0, 1.0) * 0.16]
+    }
+}
+
+/// マウスの位置（画面の点）と、窓の中にいる割合
+#[derive(Clone, Copy)]
+pub struct Pointer { pub x: f32, pub y: f32, pub mix: f32 }
+impl Pointer {
+    fn aim(&self, cx: f32, cy: f32, tint: f32) -> [f32; 4] {
+        let (dx, dy) = (self.x - cx, self.y - cy);
+        let d = dx.hypot(dy);
+        let clear = ((1.0 - tint) / 0.4).clamp(0.0, 1.0);
+        if self.mix > 0.0 && d > 0.5 { [dx / d, dy / d, self.mix, clear] } else { [0.0, -1.0, self.mix, clear] }
+    }
+}
+
+/// 板のガラスの、部品ごとの違い
+#[derive(Clone, Copy)]
+pub struct Look { pub color: [f32; 3], pub tint: f32, pub blur: f32, pub line: f32 }
+
+/// ふくらむ板（タブバー・区分の切り替え・丸いボタン）
+pub struct Plate {
+    look: Look,
+    /// 押しているあいだだけ濃くする値。無ければ濃さは変えない
+    deep: Option<f32>,
+    /// 離してからの秒数。押しているあいだはマイナス
+    since: f32,
+    press: Spring,
+    grow_x: Spring,
+    grow_y: Spring,
+    scale: Spring,
+    flash: Flash,
+    light: Light,
+    held: bool,
+    /// 左, 上, 幅, 高さ（CSS の px）
+    pub rect: [f32; 4],
+}
+impl Plate {
+    pub fn new(look: Look, deep: Option<f32>) -> Self {
+        Self { look, deep, since: 99.0, press: Spring::default(), grow_x: Spring::default(), grow_y: Spring::default(), scale: Spring::at(1.0),
+            flash: Flash::default(), light: Light::default(), held: false, rect: [0.0, 0.0, 10.0, 10.0] }
+    }
+    fn from_mid(&self, x: f32, y: f32) -> (f32, f32) { (x - self.rect[0] - self.rect[2] * 0.5, y - self.rect[1] - self.rect[3] * 0.5) }
+    /// light は白い光も灯すか。つまみの上を押したときは、つまみの方が灯る
+    pub fn down(&mut self, x: f32, y: f32, light: bool) {
+        let (x, y) = self.from_mid(x, y);
+        self.held = true;
+        self.flash.hit(x, y, (self.rect[2], self.rect[3]), false);
+        self.flash.held = true;
+        if light { (self.light.x, self.light.y, self.light.held) = (x, y, true); }
+        self.since = -1.0;
+    }
+    pub fn up(&mut self) {
+        if self.held { self.since = 0.0; }
+        self.held = false;
+        self.flash.held = false;
+        self.light.held = false;
+    }
+    pub fn step(&mut self, hover: bool, dt: f32) -> bool {
+        let most = 1.0 + 12.0 / self.rect[2].max(1.0);
+        let h = if hover { 1.0 } else { 0.0 };
+        let to = if self.held { most.min(1.08) } else if hover { most.min(1.04) } else { 1.0 };
+        let mut busy = self.press.step(if self.held { 1.0 } else { 0.0 }, PRESS, dt);
+        busy |= self.grow_x.step(h, HOVER_X, dt);
+        busy |= self.grow_y.step(h, HOVER_Y, dt);
+        busy |= self.scale.step(to, PRESS, dt);
+        busy |= self.flash.step(dt);
+        busy |= self.light.step(dt);
+        if self.deep.is_some() && self.since >= 0.0 && self.since < 1.6 { self.since += dt; busy = true; }
+        busy
+    }
+    /// 光が消えるまで濃いままにし、それからゆっくり戻す。速く戻すと、残った光で後ろが白っぽく見える
+    fn tint(&self) -> f32 {
+        let Some(deep) = self.deep else { return self.look.tint };
+        if self.since < 0.0 { return deep; }
+        let t = ((self.since - 0.9) / 0.7).clamp(0.0, 1.0);
+        let e = if t < 0.5 { 2.0 * t * t } else { 1.0 - (2.0 - 2.0 * t).powi(2) * 0.5 };
+        lerp(deep, self.look.tint, e)
+    }
+    /// 上に乗っている文字やつまみも、板と一緒にこの割合でふくらむ
+    pub fn zoom(&self) -> f32 { self.scale.x.max(0.5) }
+    pub fn glass(&self, s: f32, ptr: Pointer) -> Glass {
+        let [x, y, w, h] = self.rect;
+        let k = lerp(1.0, (1.0 + 12.0 / w).min(1.08), self.press.x.clamp(-0.12, 1.15));
+        let grow = h * 0.08;
+        let (hx, hy) = (w * 0.5 * k + grow * self.grow_x.x, h * 0.5 * k + grow * self.grow_y.x);
+        let pc = self.press.x.clamp(0.0, 1.0);
+        let unit = h / 120.0 * self.zoom();
+        let u = |px: f32| px / unit;
+        let tint = self.tint();
+        let clear = ((1.0 - tint) / 0.4).clamp(0.0, 1.0);
+        let reach = (h * 0.55).clamp(24.0, 96.0);
+        let (cx, cy) = ((x + w * 0.5) * s, (y + h * 0.5) * s);
+        let g = self.flash.value();
+        let l = self.light.value(hx.max(hy));
+        Glass {
+            at: [cx, cy, unit * s, u(1.0)],
+            size: [u(hx), u(hy), u(hx.min(hy) - 0.5), 0.0],
+            bend: [lerp(44.0, 37.0, pc), 0.0, 0.12, 1.6],
+            blur: [0.35, 2.2, u(self.look.blur), 1.0],
+            tint: [self.look.color[0], self.look.color[1], self.look.color[2], tint],
+            surface: [5.0 / 255.0, 5.0 / 255.0, 5.0 / 255.0, 1.0],
+            depth: [lerp(120.0 * 0.42, 62.0, pc), 0.35, 1.0, 1.0],
+            rim: [0.55, 1.0, 0.02, 0.1],
+            top: [0.3, 0.02, 0.08, 0.0],
+            shadow: [0.12 * lerp(0.55, 1.0, pc), 34.0 * lerp(0.6, 1.0, pc), 22.0 * lerp(0.5, 1.0, pc), 0.0],
+            line: [u(0.8), self.look.line, 0.0, 0.0],
+            aim: ptr.aim(cx, cy, tint),
+            mirror: [clear, 0.7 * clear, 0.58 * u(hx.min(hy).min(reach)), u(reach)],
+            extra: [u(reach), 0.0, 0.0, 0.0],
+            glow: [u(g[0]), u(g[1]), u(g[2]), g[3]],
+            press: [u(l[0]), u(l[1]), u(l[2]), l[3]],
+        }
+    }
+}
+
+/// 検索の板（元の Dialog。よく曇らせて暗くし、縁だけ強く曲げる）。dim は後ろに掛かっている幕の分の暗さ
+pub fn panel(rect: [f32; 4], window: (f32, f32), radius: f32, s: f32, dim: f32) -> Glass {
+    let [x, y, w, h] = rect;
+    let unit = h / 120.0;
+    let u = |px: f32| px / unit;
+    Glass {
+        at: [(x + w * 0.5) * s, (y + h * 0.5) * s, unit * s, u(1.0)],
+        size: [u(w * 0.5), u(h * 0.5), u(radius), 1.0],
+        bend: [0.0, 0.0, 0.0, 12.0],
+        blur: [0.0, 0.0, u(18.0), 0.89],
+        tint: [0.0, 0.0, 0.0, 0.84],
+        surface: [5.0 / 255.0, 5.0 / 255.0, 5.0 / 255.0, dim],
+        depth: [50.4_f32.min(u(radius) * 1.2), 0.35 * 0.7, 1.15, 1.0],
+        shadow: [0.0; 4],
+        line: [u(0.4), 0.79, u(0.065 * window.0), u(0.065 * window.1)],
+        aim: [0.0, -1.0, 0.0, 0.0],
+        mirror: [0.0, 0.0, 1.0, 0.0],
+        rim: [0.0, 1.0, 0.0, 0.0],
+        glow: [0.0, 0.0, 1.0, 0.0],
+        press: [0.0, 0.0, 1.0, 0.0],
+        ..Default::default()
+    }
+}
+
+/// 選んだ項目の上にある平らな板が、動くあいだだけ透明なガラスになってすべる（元の GlassTabs）。
+/// 位置は、項目を並べた箱の左上からの px
+pub struct Lens {
+    /// 項目の真ん中 x と幅
+    pub opts: Vec<[f32; 2]>,
+    pub sel: usize,
+    /// 項目の真ん中 y と高さ
+    pub row: [f32; 2],
+    /// 箱の大きさと、ふくらんでも箱の内側に残すすき間（箱に縁が無ければ None）
+    pub frame: Option<([f32; 2], f32)>,
+    pub track: [f32; 3],
+    active: bool,
+    pressed: bool,
+    moved: bool,
+    drag: Option<f32>,
+    down_x: f32,
+    /// 選んでいない項目を長押しして、そこに芽を出したガラス
+    apart: bool,
+    leaving: bool,
+    hold: Option<f32>,
+    travelling: bool,
+    fade: f32,
+    x: Spring,
+    w: Spring,
+    press: Spring,
+    bud: Spring,
+    flash: Flash,
+    light: Light,
+}
+impl Lens {
+    pub fn new(track: [f32; 3]) -> Self {
+        Self { opts: Vec::new(), sel: 0, row: [0.0; 2], frame: None, track, active: false, pressed: false, moved: false, drag: None, down_x: 0.0, apart: false, leaving: false,
+            hold: None, travelling: false, fade: 1.0, x: Spring::default(), w: Spring::default(), press: Spring::default(), bud: Spring::at(1.0), flash: Flash::default(), light: Light::default() }
+    }
+    fn target(&self) -> [f32; 2] { self.opts.get(self.sel).copied().unwrap_or_default() }
+    fn nearest(&self, x: f32) -> usize {
+        (0..self.opts.len()).min_by(|&a, &b| (self.opts[a][0] - x).abs().total_cmp(&(self.opts[b][0] - x).abs())).unwrap_or(0)
+    }
+    fn dragged(&self, x: f32) -> [f32; 2] {
+        let (first, last) = (self.opts.first().map_or(0.0, |o| o[0]), self.opts.last().map_or(0.0, |o| o[0]));
+        [x.clamp(first, last), self.opts.get(self.nearest(x)).map_or(0.0, |o| o[1])]
+    }
+    fn place(&mut self, [x, w]: [f32; 2]) { self.x = Spring::at(x); self.w = Spring::at(w); }
+    fn start(&mut self) {
+        if self.active { return; }
+        self.place(self.target());
+        self.active = true;
+    }
+    fn stop(&mut self) {
+        self.active = false;
+        self.apart = false;
+        self.leaving = false;
+        self.travelling = false;
+        self.press = Spring::default();
+        self.bud = Spring::at(1.0);
+        self.fade = 1.0;
+        self.place(self.target());
+    }
+    /// 選び直す。すべっていく（並びが変わっただけなら、下の settle で合わせる）
+    pub fn select(&mut self, i: usize) {
+        if i == self.sel { return; }
+        if self.apart { self.apart = false; self.leaving = false; } else { self.start(); }
+        self.sel = i;
+    }
+    pub fn settle(&mut self) { if !self.active { self.place(self.target()); } }
+
+    /// 項目 i を x で押した
+    pub fn down(&mut self, i: usize, x: f32, y: f32) {
+        if self.leaving { self.stop(); }
+        self.pressed = true;
+        self.moved = false;
+        self.down_x = x;
+        if !self.active && i != self.sel { self.hold = Some(0.1); } else {
+            self.start();
+            (self.light.x, self.light.y, self.light.held) = (x - self.x.x, y - self.row[0], true);
+        }
+    }
+    pub fn drag_to(&mut self, x: f32) {
+        if !self.pressed || (!self.moved && (x - self.down_x).abs() < 4.0) { return; }
+        self.moved = true;
+        self.drag = Some(x);
+        if self.hold.take().is_some() { self.appear(); }
+    }
+    /// 離した。引いていたなら、いちばん近い項目を返す
+    pub fn up(&mut self) -> Option<usize> {
+        if !self.pressed { return None; }
+        self.pressed = false;
+        self.light.held = false;
+        self.hold = None;
+        let pick = (self.moved && self.drag.is_some()).then(|| self.nearest(self.drag.unwrap()));
+        if pick == Some(self.sel) { self.apart = false; }
+        self.drag = None;
+        pick
+    }
+    /// 離したあと、何も選ばれなかった。芽を出したガラスは引っこむ
+    pub fn cancel(&mut self) { if self.apart && !self.pressed { self.leaving = true; } }
+
+    fn appear(&mut self) {
+        if !self.pressed || self.active { return; }
+        let x = self.drag.unwrap_or(self.down_x);
+        self.place(self.dragged(x));
+        self.bud = Spring::default();
+        self.press = Spring::at(1.0);
+        self.apart = true;
+        self.active = true;
+        self.drag = Some(x);
+    }
+
+    pub fn step(&mut self, dt: f32) -> bool {
+        let mut waiting = false;
+        if let Some(t) = self.hold {
+            waiting = true;
+            if t <= dt { self.hold = None; self.appear(); } else { self.hold = Some(t - dt); }
+        }
+        if !self.active { return waiting; }
+        let target = self.target();
+        let (goal, spring) = match self.drag {
+            Some(x) => (self.dragged(x), DRAG),
+            None if self.apart => ([self.x.x, self.w.x], SLIDE),
+            None => (target, SLIDE),
+        };
+        let mut busy = self.x.step(goal[0], spring, dt);
+        busy |= self.w.step(goal[1], spring, dt);
+        let travelling = self.drag.is_none() && (self.x.x - goal[0]).abs() > target[1] * 0.06;
+        // ひとりでに着いたつまみは、着いた瞬間に短く光る
+        if self.travelling && !travelling && !self.pressed && !self.apart { self.flash.hit(0.0, 0.0, (self.w.x, self.row[1]), true); }
+        self.travelling = travelling;
+        busy |= self.press.step(if self.pressed || travelling || self.apart { 1.0 } else { 0.0 }, PRESS, dt);
+        busy |= self.bud.step(if self.leaving { 0.0 } else { 1.0 }, PRESS, dt);
+        busy |= self.flash.step(dt);
+        busy |= self.light.step(dt);
+        let to = if self.apart && !self.leaving { 0.0 } else { 1.0 };
+        self.fade += (to - self.fade).clamp(-dt / 0.14, dt / 0.14);
+        busy |= self.fade != to;
+        if self.leaving && self.bud.x < 0.02 { self.stop(); return false; }
+        if !busy && !self.pressed && !self.apart { self.stop(); }
+        busy || waiting
+    }
+
+    /// 平らな板の、真ん中 x・幅・濃さ。ガラスが代わりに出ているあいだは描かない
+    pub fn flat(&self) -> Option<(f32, f32, f32)> {
+        let [x, w] = self.target();
+        if !self.active { Some((x, w, 1.0)) } else { (self.apart && self.fade > 0.0).then_some((x, w, self.fade)) }
+    }
+    /// つまみがすりガラスになっている割合。上の文字はこの濃さで出す（1 なら平らな板と同じ）
+    pub fn frost(&self) -> f32 { 1.0 - self.press.x.clamp(0.0, 1.0) }
+    pub fn moving(&self) -> bool { self.active }
+
+    /// 箱の左上 ox, oy と、板のふくらみ（真ん中 pivot を中心に zoom 倍）から、つまみのガラスを組み立てる
+    pub fn glass(&self, (ox, oy): (f32, f32), pivot: (f32, f32), zoom: f32, s: f32, ptr: Pointer) -> Option<Glass> {
+        if !self.active { return None; }
+        let size = self.bud.x.clamp(0.0, 1.15);
+        if size < 0.02 { return None; }
+        const OPTICS: f32 = 80.0 * 1.35 / 120.0;
+        let p = self.press.x.clamp(-0.12, 1.15);
+        let pc = self.press.x.clamp(0.0, 1.0);
+        let [cy, tall] = self.row;
+        let mut unit = tall / 80.0 * size;
+        let mut hx = self.w.x * 0.5 * (1.0 + 0.12 * p) * size;
+        let raw = tall * 0.5 * (1.0 + 0.35 * p) * size;
+        let mut hy = raw;
+        let mut cx = self.x.x;
+        // 箱の縁より外へふくらませない。縮めた分だけ、光と曲がりも小さくする
+        if let Some(([w, h], inset)) = self.frame {
+            hy = hy.min(h * 0.5 - inset - (cy - h * 0.5).abs()).max(1.0);
+            hx = hx.min(w * 0.5 - inset).max(hy);
+            cx = cx.clamp(inset + hx, w - inset - hx);
+            unit *= (hy / raw).min(1.0);
+        }
+        let squeeze = (hy / raw).min(1.0);
+        unit *= zoom;
+        let u = |px: f32| px * zoom / unit;
+        let frost = 1.0 - pc;
+        let clear = (pc / 0.4).clamp(0.0, 1.0) * pc;
+        let reach = (tall * 0.55).clamp(24.0, 96.0);
+        let mx = (pivot.0 + (ox + cx - pivot.0) * zoom) * s;
+        let my = (pivot.1 + (oy + cy - pivot.1) * zoom) * s;
+        let g = self.flash.value();
+        let l = self.light.value(hx.max(hy));
+        Some(Glass {
+            at: [mx, my, unit * s, 1.0 / unit],
+            size: [u(hx), u(hy), u(hx.min(hy) - 0.5), 0.0],
+            bend: [lerp(6.0, 37.0, pc) * OPTICS * lerp(0.06, 1.0, pc) * squeeze, 0.12 * pc, 0.12 * pc, 1.6],
+            blur: [lerp(0.35, 4.0, frost), lerp(2.2, 4.0, frost), 0.0, 1.0],
+            tint: [64.0 / 255.0, 64.0 / 255.0, 64.0 / 255.0, frost],
+            surface: [self.track[0], self.track[1], self.track[2], 1.0],
+            depth: [lerp(80.0 * 0.42, 62.0 * OPTICS, pc), 0.35, 1.0, 1.0],
+            rim: [0.55 * pc, 1.0, 0.02, 0.1 * pc],
+            top: [0.3 * pc, 0.02 * pc, 0.08 * pc, 0.0],
+            shadow: [0.12 * lerp(0.55, 1.0, pc) * pc, 34.0 * OPTICS * lerp(0.6, 1.0, pc), 22.0 * OPTICS * lerp(0.5, 1.0, pc), 0.0],
+            line: [0.0; 4],
+            aim: ptr.aim(mx, my, frost),
+            mirror: [clear, 0.7 * clear, 0.58 * u(hx.min(hy).min(reach)), u(reach)],
+            extra: [u(reach), 0.0, 0.0, 0.0],
+            glow: [u(g[0]), u(g[1]), u(g[2]), g[3]],
+            press: [u(l[0]), u(l[1]), u(l[2]), l[3]],
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn lens() -> Lens {
+        let mut l = Lens::new([0.0; 3]);
+        l.opts = vec![[50.0, 88.0], [140.0, 88.0]];
+        l.row = [25.0, 37.0];
+        l.settle();
+        l
+    }
+    fn run(l: &mut Lens, t: f32) { for _ in 0..(t * 120.0) as u32 { l.step(1.0 / 120.0); } }
+
+    #[test]
+    fn 選び直すとすべって着いて平らな板に戻る() {
+        let mut l = lens();
+        l.select(1);
+        run(&mut l, 0.1);
+        assert!(l.moving() && l.x.x > 50.0 && l.x.x < 140.0 && l.frost() < 1.0);
+        run(&mut l, 4.0);
+        assert!(!l.moving());
+        assert_eq!(l.flat(), Some((140.0, 88.0, 1.0)));
+    }
+    #[test]
+    fn 引いて離すと近い方を返す() {
+        let mut l = lens();
+        l.down(0, 50.0, 25.0);
+        l.drag_to(120.0);
+        run(&mut l, 0.5);
+        assert_eq!(l.up(), Some(1));
+    }
+    #[test]
+    fn 長押しで出た芽は選ばれなければ引っこむ() {
+        let mut l = lens();
+        l.down(1, 140.0, 25.0);
+        run(&mut l, 0.5);
+        assert!(l.apart);
+        l.up();
+        l.cancel();
+        run(&mut l, 3.0);
+        assert!(!l.moving() && l.sel == 0);
+    }
+    #[test]
+    fn ばねはコマの刻みが違っても同じ所に来る() {
+        let (mut a, mut b) = (Spring::at(0.0), Spring::at(0.0));
+        for _ in 0..30 { a.step(1.0, SLIDE, 0.01); }
+        for _ in 0..10 { b.step(1.0, SLIDE, 0.03); }
+        assert!((a.x - b.x).abs() < 1e-3);
+    }
+}

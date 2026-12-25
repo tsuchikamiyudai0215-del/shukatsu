@@ -1,0 +1,255 @@
+// MIT License — Copyright (c) 2026 Bilal Abdullah Gürşen。全文は同じフォルダの LICENSE にある。
+// Liquid Glass UI（https://github.com/bilalgursen/liquid-glass）のシェーダーを WGSL に書き写したもの。
+// 就活ボードで使う部分だけを移した（板・つまみ・検索の板。しずく・溶け合い・bezel は無い）。式と数は元のまま。
+// 元はページを絵に撮り直して読むが、ここでは同じ GPU の上にある絵をそのまま読む。だからスクロール中も毎コマ、いまの絵が曲がる。
+struct Globals { size: vec2f, time: f32, scale: f32 };
+struct Glass {
+  at: vec4f,       // 中心 x, y（画面の点）, 1単位が何点か, CSS の 1px が何単位か
+  size: vec4f,     // 半分の幅, 半分の高さ, 角の丸み, 角の形（1=スクワークル）
+  bend: vec4f,     // 曲がり, 拡大, 色の割れ, 曲がりの急さ
+  blur: vec4f,     // 真ん中のぼけ, 縁のぼけ, すりガラスのぼかし, 混ぜる割合
+  tint: vec4f,     // 重ねる色, その濃さ
+  surface: vec4f,  // 乗っている面の色, 後ろの絵の明るさ
+  depth: vec4f,    // 面取りの幅, 縁の帯の幅, すりガラスの縁の強さ, 色の鮮やかさ
+  rim: vec4f,      // 縁の光, その太さ, フレネル, 内側の陰
+  top: vec4f,      // 上の映り込み, その下地, 底にたまる光, 影を縁から付けるか
+  shadow: vec4f,   // 影の濃さ, ぼかし, 下へのずれ, 予備
+  line: vec4f,     // 縁の線の太さ, 濃さ, 横へ引く曲がり x, y（検索の板）
+  aim: vec4f,      // 光の向き x, y, 光がマウスへ寄る割合, まわりの色を拾う割合
+  mirror: vec4f,   // 縁に映る量, 帯に映る量, 帯の深さ, 見る遠さ
+  extra: vec4f,    // 映り込みの柔らかさ, 予備
+  glow: vec4f,     // 押した光：x, y, 半径, 強さ
+  press: vec4f,    // 押している間の白い光：x, y, 半径, 濃さ
+};
+@group(0) @binding(0) var<uniform> G: Globals;
+@group(1) @binding(0) var back: texture_2d<f32>;
+@group(1) @binding(1) var near_by: texture_2d<f32>;
+@group(1) @binding(2) var samp: sampler;
+@group(2) @binding(0) var<uniform> L: Glass;
+
+struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
+@vertex fn full(@builtin(vertex_index) i: u32) -> V {
+  let c = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+  return V(vec4f(c.x * 2.0 - 1.0, 1.0 - c.y * 2.0, 0.0, 1.0), c);
+}
+// ガラスと影が届く四角だけを塗る
+@vertex fn quad(@builtin(vertex_index) i: u32) -> V {
+  let c = vec2f(f32(i & 1u), f32(i >> 1u)) * 2.0 - 1.0;
+  let m = 4.0 + select(0.0, L.shadow.y * 1.5 + L.shadow.z * 1.6, L.shadow.x > 0.0);
+  let p = L.at.xy + c * (L.size.xy + m) * L.at.z;
+  return V(vec4f(p.x / G.size.x * 2.0 - 1.0, 1.0 - p.y / G.size.y * 2.0, 0.0, 1.0), p / G.size);
+}
+
+// 半分の大きさへ縮める（ぼけの元）。まわりも混ぜてから縮めるので、動かしてもちらつかない
+@fragment fn down(v: V) -> @location(0) vec4f {
+  let t = 1.0 / vec2f(textureDimensions(back));
+  var c = textureSampleLevel(back, samp, v.uv, 0.0) * 4.0;
+  c += textureSampleLevel(back, samp, v.uv + t * vec2f(-1.0, -1.0), 0.0);
+  c += textureSampleLevel(back, samp, v.uv + t * vec2f( 1.0, -1.0), 0.0);
+  c += textureSampleLevel(back, samp, v.uv + t * vec2f(-1.0,  1.0), 0.0);
+  c += textureSampleLevel(back, samp, v.uv + t * vec2f( 1.0,  1.0), 0.0);
+  return c / 8.0;
+}
+@fragment fn blit(v: V) -> @location(0) vec4f { return vec4f(textureSampleLevel(back, samp, v.uv, 0.0).rgb, 1.0); }
+
+const LUMA = vec3f(0.2126, 0.7152, 0.0722);
+
+// ここから下の p は、ガラスの真ん中からの位置（元のシェーダーの「設計の単位」）
+fn to_uv(p: vec2f) -> vec2f { return clamp((L.at.xy + p * L.at.z) / G.size, vec2f(0.0005), vec2f(0.9995)); }
+fn backdrop(p: vec2f, lod: f32) -> vec3f { return textureSampleLevel(back, samp, to_uv(p), max(lod, 0.0)).rgb * L.surface.w; }
+// ガラスのまわりにあるもの。spread の広さでぼかして読む
+fn around(p: vec2f, spread: f32) -> vec3f { return textureSampleLevel(near_by, samp, to_uv(p), log2(max(spread * L.at.z, 1.0))).rgb * L.surface.w; }
+// すりガラス。黄金角のうずまきに並べた32点を集める
+fn frosted(p: vec2f, sigma: f32) -> vec3f {
+  let lod = max(log2(sigma * 0.8 * L.at.z) - 0.5, 0.0);
+  var sum = vec3f(0.0);
+  var total = 0.0;
+  for (var i = 0; i < 32; i++) {
+    let f = f32(i) + 0.5;
+    let r = sqrt(f / 32.0) * 2.5 * sigma;
+    let a = f * 2.39996323;
+    let w = exp(-0.5 * r * r / (sigma * sigma));
+    sum += backdrop(p + r * vec2f(cos(a), sin(a)), lod) * w;
+    total += w;
+  }
+  return sum / total;
+}
+// くっきりした曲がり。色を少しずつずらして読む
+fn bent(p: vec2f, bend: vec2f, split: f32, lod: f32) -> vec3f {
+  return vec3f(backdrop(p + bend * (1.0 + split), lod).r, backdrop(p + bend, lod).g, backdrop(p + bend * (1.0 - split), lod).b);
+}
+fn shape(p: vec2f) -> f32 {
+  let r = L.size.z;
+  let q = abs(p) - L.size.xy + r;
+  if (L.size.w < 0.5 || r <= 0.0) { return length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - r; }
+  let m = max(q, vec2f(0.0)) / r;
+  let m2 = m * m;
+  return r * sqrt(sqrt(dot(m2, m2))) + min(max(q.x, q.y), 0.0) - r;
+}
+// 元は直線の色を暗くしていた。sRGB の値では同じ割合が k^(1/2.2) になる
+fn dim1(k: f32) -> f32 { return pow(clamp(k, 0.0, 1.0), 1.0 / 2.2); }
+fn dim3(k: vec3f) -> vec3f { return pow(clamp(k, vec3f(0.0), vec3f(1.0)), vec3f(1.0 / 2.2)); }
+fn height(p: vec2f, bevel: f32) -> f32 {
+  let t = pow(clamp(-shape(p) / bevel, 0.0, 1.0), 1.0 / 1.4);
+  return sqrt(1.0 - (1.0 - t) * (1.0 - t));
+}
+// 検索の板の曲がり：真ん中へ向けて、縁だけ強く
+fn radial_ratio(d: f32) -> f32 { return clamp(1.0 - abs(d) / (min(L.size.x, L.size.y) * L.depth.y / 0.35), 0.0, 1.0); }
+fn radial_bend(q: vec2f, d: f32) -> vec2f {
+  let k = pow(radial_ratio(d), L.bend.w) * smoothstep(1.5 * L.at.w, -0.5 * L.at.w, d);
+  return -q / max(length(q), 1e-4) * k * L.line.zw;
+}
+fn frosted_radial(q: vec2f, dq: f32, sigma: f32) -> vec3f {
+  let lod = max(log2(sigma * 0.8 * L.at.z) - 0.5, 0.0);
+  var sum = vec3f(0.0);
+  var total = 0.0;
+  for (var i = 0; i < 32; i++) {
+    let f = f32(i) + 0.5;
+    let r = sqrt(f / 32.0) * 2.5 * sigma;
+    let a = f * 2.39996323;
+    let t = q + r * vec2f(cos(a), sin(a));
+    let dt = shape(t);
+    let w = exp(-0.5 * r * r / (sigma * sigma)) * step(dt, 0.0);
+    sum += backdrop(t + radial_bend(t, dt), lod) * w;
+    total += w;
+  }
+  if (total > 1e-4) { return sum / total; }
+  return backdrop(q + radial_bend(q, dq), lod);
+}
+
+@fragment fn glass(v: V) -> @location(0) vec4f {
+  let local = (v.pos.xy - L.at.xy) / L.at.z;
+  let dist = shape(local);
+  let aa = max(fwidth(dist), 1e-4);
+  let half = L.size.xy;
+  let bevel = L.depth.x;
+  let device_px = 1.0 / L.at.z;
+  let ny = local.y / half.y;
+  let nx = local.x / half.x;
+
+  // 影：近くの濃いものと、広がる薄いもの
+  var sh = 0.0;
+  if (L.shadow.x > 0.0) {
+    let fade = smoothstep(-0.1, 0.9, ny) * 0.92 + 0.08;
+    let outside = mix(smoothstep(-4.0, 14.0, dist), 1.0, L.top.w);
+    let near = 1.0 - smoothstep(-6.0, L.shadow.y, shape(local - vec2f(0.0, L.shadow.z)));
+    let far = 1.0 - smoothstep(-10.0, L.shadow.y * 1.5, shape(local - vec2f(0.0, L.shadow.z * 1.6)));
+    sh = clamp((near + far) * L.shadow.x * fade * outside, 0.0, 0.85);
+  }
+  let outside_col = vec4f(0.0, 0.0, 0.0, 1.0 - dim1(1.0 - sh));
+  let mask = 1.0 - smoothstep(-aa, aa, dist);
+  if (mask <= 0.0) { return outside_col; }
+
+  // 面取りの高さから、面の向きを出す
+  let e = 1.25;
+  let h = height(local, bevel);
+  let grad = vec2f(height(local + vec2f(e, 0.0), bevel) - h, height(local + vec2f(0.0, e), bevel) - h) / e;
+  let normal = normalize(vec3f(-grad * 42.0, 1.0));
+  let deep = clamp(1.0 - h, 0.0, 1.0);
+  let edge = 1.0 - smoothstep(0.0, bevel * L.depth.y, -dist);
+  let dir = normalize(vec2f(shape(local + vec2f(e, 0.0)) - dist, shape(local + vec2f(0.0, e)) - dist) + 1e-6);
+
+  // 後ろの絵を曲げて読む
+  var glass: vec3f;
+  let sigma = L.blur.z;
+  if (L.line.z > 0.0) {
+    glass = frosted_radial(local, dist, sigma * mix(1.0, L.depth.z, pow(radial_ratio(dist), 1.3)));
+    if (L.blur.w < 1.0) { glass = mix(bent(local, radial_bend(local, dist), 0.0, 0.0), glass, L.blur.w); }
+  } else {
+    let magnified = local / (L.bend.y * h + 1.0);
+    let bend = -dir * L.bend.x * pow(edge, L.bend.w);
+    if (sigma > 0.0) {
+      glass = frosted(magnified + bend, sigma * mix(1.0, L.depth.z, pow(edge, 1.3)));
+    } else {
+      let lod = mix(L.blur.x, L.blur.y, pow(edge, 1.3)) + log2(max(L.at.z / 2.27, 1e-3));
+      glass = bent(magnified, bend, L.bend.z * 0.35, lod);
+    }
+  }
+  if (L.depth.w != 1.0) { glass = max(mix(vec3f(dot(glass, LUMA)), glass, L.depth.w), vec3f(0.0)); }
+
+  // 上の映り込み
+  let top = (1.0 - smoothstep(-0.05, 0.75, ny)) * (1.0 - nx * 0.12) * L.top.x * 0.6 + L.top.y;
+  glass *= dim3(1.0 - vec3f(1.0, 1.0, 0.72) * top);
+  // 止まっているつまみは、平らな色そのもの
+  glass = mix(glass, L.tint.rgb, L.tint.w);
+
+  // 内側の陰：縁のすぐ内、左の広い帯、深い輪
+  let up = clamp(-dir.y, 0.0, 1.0);
+  let right = clamp(dir.x, 0.0, 1.0);
+  let left = clamp(-dir.x, 0.0, 1.0);
+  let low = clamp(dir.y, 0.0, 1.0);
+  let inner = L.rim.w;
+  glass *= dim1(1.0 - smoothstep(bevel * -0.19, bevel * -0.024, dist) * (up + left * 0.6 + right * 0.3 + low * 0.15) * inner * 2.2);
+  glass *= dim1(1.0 - smoothstep(bevel * -0.73, bevel * -0.13, dist) * left * inner * 2.0);
+  let hx = (dist + bevel * 0.45) / (bevel * 0.26);
+  glass *= dim1(1.0 - exp(-hx * hx) * (right * 0.9 + up * 0.5 + left * 0.4 + low * 0.3) * inner * 1.5);
+
+  // 縁の光。マウスがあると、少しだけそちらへ寄る
+  let fresnel = pow(clamp(1.0 - normal.z, 0.0, 1.0), 6.0);
+  let rim_w = max(device_px * 1.1, 1.0) * L.rim.y;
+  let rim_line = 1.0 - smoothstep(0.0, rim_w * 1.6, abs(dist + rim_w * 1.8));
+  let fall = exp(-(local.y / 30.0) * (local.y / 30.0));
+  let studio = right * right * fall * 0.9 + low * low * 0.2 + left * left * 0.55;
+  let toward = dot(dir, L.aim.xy);
+  let facing = clamp(toward, 0.0, 1.0);
+  let away = clamp(-toward, 0.0, 1.0);
+  let lean = L.aim.z * 0.4;
+  let rim_dir = mix(studio, facing * facing * 0.9 + away * away * 0.55, lean);
+  let front = mix(right, facing, lean);
+  let behind = mix(left, away, lean);
+
+  // 映り込み：縁の近くだけが、外の絵を拾う
+  let into = clamp(-dist / L.mirror.z, 0.0, 1.0);
+  var seen = L.surface.rgb;
+  var under = L.surface.rgb;
+  let mirrors = L.mirror.x + L.mirror.y > 0.0 && into < 1.0;
+  if (mirrors) {
+    let look = L.mirror.w * (1.0 - into);
+    let rim_at = local - dir * dist;
+    let soft = L.extra.x;
+    let across = vec2f(-dir.y, dir.x) * soft * 0.7;
+    let inside = min(half.x, half.y);
+    var share = array<f32, 3>(0.25, 0.35, 0.4);
+    seen = vec3f(0.0);
+    under = vec3f(0.0);
+    for (var i = 0; i < 3; i++) {
+      let ahead = look * (0.4 + 0.3 * f32(i));
+      let a = rim_at + dir * ahead;
+      seen += (around(a, soft) * 0.4 + around(a + across, soft) * 0.3 + around(a - across, soft) * 0.3) * share[i];
+      let b = rim_at - dir * min(ahead, inside);
+      under += (around(b, soft) * 0.4 + around(b + across, soft) * 0.3 + around(b - across, soft) * 0.3) * share[i];
+    }
+    let lies = abs(under - L.surface.rgb);
+    under = mix(L.surface.rgb, under, smoothstep(0.08, 0.24, max(max(lies.r, lies.g), lies.b)));
+  }
+  let seen_max = max(max(seen.r, seen.g), seen.b);
+  let bounce = mix(vec3f(1.0), seen / max(seen_max, 1e-3), smoothstep(0.08, 0.5, seen_max) * L.aim.w);
+  var rim_col = mix(vec3f(1.0), bounce, low * 0.6);
+  rim_col = mix(rim_col, bounce * 0.6, behind * 0.85);
+  glass += rim_col * (rim_line * rim_dir * L.rim.x + fresnel * front * L.rim.z * step(0.001, L.rim.x));
+  if (mirrors) {
+    let differs = (seen - under) * 1.8;
+    var much = max(max(abs(differs.r), abs(differs.g)), abs(differs.b));
+    let hue = differs / max(much, 1e-4);
+    much = min(much, 1.0);
+    let band = (1.0 - into) * L.mirror.y * smoothstep(0.0, rim_w * 1.8, -dist);
+    let m = min(max(rim_line * L.mirror.x, band), 1.0) * much;
+    glass *= 1.0 - max(-hue, vec3f(0.0)) * m * 0.65;
+    glass += max(clamp(under + hue, vec3f(0.0), vec3f(1.0)) - glass, vec3f(0.0)) * m;
+  }
+
+  // 押した光：色は足さず、そこにある色を明るくする
+  if (L.glow.w > 0.0) {
+    let gd = (local - L.glow.xy) / max(L.glow.z, 1.0);
+    let lum = max(dot(glass, LUMA), 1e-4);
+    glass *= pow(lum, 1.0 / (1.0 + L.glow.w * exp(-dot(gd, gd)))) / lum;
+  }
+  if (L.press.w > 0.0) {
+    glass = mix(glass, vec3f(1.0), min(L.press.w * max(1.0 - length(local - L.press.xy) / max(L.press.z, 1e-3), 0.0), 1.0));
+  }
+  // 底の縁の内側にたまる、あたたかい光
+  glass += vec3f(1.0, 0.92, 0.86) * smoothstep(0.72, 0.98, deep) * low * L.top.z;
+  // 縁の線
+  glass = mix(glass, vec3f(1.0), smoothstep(-L.line.x - aa, -L.line.x + aa, dist) * L.line.y);
+  return mix(outside_col, vec4f(clamp(glass, vec3f(0.0), vec3f(1.0)), 1.0), mask);
+}
