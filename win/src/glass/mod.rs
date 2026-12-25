@@ -36,6 +36,9 @@ impl Spring {
     }
 }
 const PRESS: (f32, f32) = (16.0, 0.6);
+/// しずくが離れるときと、戻って溶け込むとき
+const DROP_OUT: (f32, f32) = (5.0, 0.72);
+const DROP_IN: (f32, f32) = (13.0, 0.7);
 const HOVER_X: (f32, f32) = (17.0, 0.42);
 const HOVER_Y: (f32, f32) = (12.0, 0.34);
 const SLIDE: (f32, f32) = (14.0, 0.75);
@@ -100,6 +103,21 @@ impl Pointer {
 #[derive(Clone, Copy)]
 pub struct Look { pub color: [f32; 3], pub tint: f32, pub blur: f32, pub line: f32 }
 
+/// 下のタブバー。一覧の上に浮くので、ふだんは色を重ねずに軽くぼかして見せる
+pub fn tabbar() -> Plate { Plate::new(Look { color: [1.0 / 255.0, 1.0 / 255.0, 4.0 / 255.0], tint: 0.0, blur: 4.0, line: 0.22 }, Some(0.94)) }
+/// 詳細のタブ。中身が下をくぐるので、文字が重なって読めなくならないようによくぼかす
+pub fn tabs() -> Plate { Plate::new(Look { color: [1.0 / 255.0, 1.0 / 255.0, 4.0 / 255.0], tint: 0.62, blur: 8.0, line: 0.22 }, None) }
+/// 部品の種類ごとの板
+pub fn plate_for(k: crate::tree::Kind) -> Plate {
+    use crate::tree::Kind;
+    match k {
+        // 押しているあいだだけ、黒に近い紺を濃くする。押した光が青紫に見える
+        Kind::Bar => Plate::new(Look { color: [1.0 / 255.0, 1.0 / 255.0, 4.0 / 255.0], tint: 0.45, blur: 3.0, line: 0.22 }, Some(0.94)),
+        Kind::Knob => Plate::new(Look { color: [0.95; 3], tint: 0.80, blur: 4.0, line: 0.0 }, None),
+        _ => Plate::new(Look { color: [58.0 / 255.0; 3], tint: 0.58, blur: 6.0, line: 0.10 }, None),
+    }
+}
+
 /// ふくらむ板（タブバー・区分の切り替え・丸いボタン）
 pub struct Plate {
     look: Look,
@@ -114,13 +132,15 @@ pub struct Plate {
     flash: Flash,
     light: Light,
     held: bool,
+    /// 右端のしずく（進むボタン）。1 で離れ、0 で本体に溶け込んでいる
+    drop: Option<Spring>,
     /// 左, 上, 幅, 高さ（CSS の px）
     pub rect: [f32; 4],
 }
 impl Plate {
     pub fn new(look: Look, deep: Option<f32>) -> Self {
         Self { look, deep, since: 99.0, press: Spring::default(), grow_x: Spring::default(), grow_y: Spring::default(), scale: Spring::at(1.0),
-            flash: Flash::default(), light: Light::default(), held: false, rect: [0.0, 0.0, 10.0, 10.0] }
+            flash: Flash::default(), light: Light::default(), held: false, drop: None, rect: [0.0, 0.0, 10.0, 10.0] }
     }
     fn from_mid(&self, x: f32, y: f32) -> (f32, f32) { (x - self.rect[0] - self.rect[2] * 0.5, y - self.rect[1] - self.rect[3] * 0.5) }
     /// light は白い光も灯すか。つまみの上を押したときは、つまみの方が灯る
@@ -161,6 +181,17 @@ impl Plate {
     }
     /// 上に乗っている文字やつまみも、板と一緒にこの割合でふくらむ
     pub fn zoom(&self) -> f32 { self.scale.x.max(0.5) }
+    /// しずくを離すか、溶け込ませるか
+    pub fn droplet(&mut self, apart: bool, dt: f32) -> bool {
+        let d = self.drop.get_or_insert(Spring::at(if apart { 1.0 } else { 0.0 }));
+        d.step(if apart { 1.0 } else { 0.0 }, if apart { DROP_OUT } else { DROP_IN }, dt)
+    }
+    /// 1枚板のガラスに、この板の押した光を移す（1単位が 1px のとき）
+    pub fn light(&self, g: &mut Glass, _s: f32) {
+        let l = self.light.value(self.rect[3]);
+        g.glow = self.flash.value();
+        g.press = l;
+    }
     pub fn glass(&self, s: f32, ptr: Pointer) -> Glass {
         let [x, y, w, h] = self.rect;
         let k = lerp(1.0, (1.0 + 12.0 / w).min(1.08), self.press.x.clamp(-0.12, 1.15));
@@ -175,6 +206,13 @@ impl Plate {
         let (cx, cy) = ((x + w * 0.5) * s, (y + h * 0.5) * s);
         let g = self.flash.value();
         let l = self.light.value(hx.max(hy));
+        // 本体の右端が引っ込み、そこにしずくが残る。離れるまでは、間に橋がかかる
+        let t = self.drop.map_or(0.0, |d| d.x.clamp(0.0, 1.06));
+        let pull = h * 1.25 * t * k;
+        let bridge = h * 0.34 * smooth(0.0, 0.15, t) * (1.0 - smooth(0.8, 1.0, t));
+        let at = (w * 0.5 - h * 0.5) * k + grow * lerp(self.grow_x.x - self.grow_y.x, self.grow_x.x * 0.5, smooth(0.0, 0.15, t));
+        let (hx, cx) = (hx - pull * 0.5, cx - pull * 0.5 * s);
+        let fade = if t > 0.001 { [1.0, u(at + pull * 0.5), u(hy), u(bridge)] } else { [1.0, 0.0, 0.0, 0.0] };
         Glass {
             at: [cx, cy, unit * s, u(1.0)],
             size: [u(hx), u(hy), u(hx.min(hy) - 0.5), 0.0],
@@ -192,28 +230,70 @@ impl Plate {
             extra: [u(reach), 0.0, 0.0, 0.0],
             glow: [u(g[0]), u(g[1]), u(g[2]), g[3]],
             press: [u(l[0]), u(l[1]), u(l[2]), l[3]],
+            fade,
+            ..Default::default()
         }
     }
 }
 
-/// 検索の板（元の Dialog。よく曇らせて暗くし、縁だけ強く曲げる）。dim は後ろに掛かっている幕の分の暗さ
-pub fn panel(rect: [f32; 4], window: (f32, f32), radius: f32, s: f32, dim: f32) -> Glass {
+/// 曇ったガラスの板（元の Dialog）の、部品ごとの違い
+#[derive(Clone, Copy)]
+pub struct Haze { pub tint: f32, pub blur: f32, pub line: f32, pub width: f32, pub pull: f32 }
+pub const PANE: Haze = Haze { tint: 0.80, blur: 18.0, line: 0.79, width: 0.4, pull: 1.0 };
+pub const MENU: Haze = Haze { tint: 0.76, blur: 14.0, line: 0.24, width: 0.6, pull: 0.6 };
+pub const TOAST: Haze = Haze { tint: 0.56, blur: 10.0, line: 0.5, width: 0.5, pull: 0.8 };
+/// 検索・シート・確認・開いた一覧の板。よく曇らせて暗くし、縁だけ強く曲げる
+pub fn pane(rect: [f32; 4], window: (f32, f32), radius: f32, squircle: bool, s: f32, k: Haze) -> Glass {
     let [x, y, w, h] = rect;
     let unit = h / 120.0;
     let u = |px: f32| px / unit;
     Glass {
         at: [(x + w * 0.5) * s, (y + h * 0.5) * s, unit * s, u(1.0)],
-        size: [u(w * 0.5), u(h * 0.5), u(radius), 1.0],
+        size: [u(w * 0.5), u(h * 0.5), u(radius), if squircle { 1.0 } else { 0.0 }],
         bend: [0.0, 0.0, 0.0, 12.0],
-        blur: [0.0, 0.0, u(18.0), 0.89],
-        tint: [0.0, 0.0, 0.0, 0.84],
-        surface: [5.0 / 255.0, 5.0 / 255.0, 5.0 / 255.0, dim],
+        blur: [0.0, 0.0, u(k.blur), 0.89],
+        tint: [0.0, 0.0, 0.0, k.tint],
+        surface: [5.0 / 255.0, 5.0 / 255.0, 5.0 / 255.0, 1.0],
         depth: [50.4_f32.min(u(radius) * 1.2), 0.35 * 0.7, 1.15, 1.0],
-        shadow: [0.0; 4],
-        line: [u(0.4), 0.79, u(0.065 * window.0), u(0.065 * window.1)],
+        line: [u(k.width), k.line, u(0.065 * window.0 * k.pull), u(0.065 * window.1 * k.pull)],
         aim: [0.0, -1.0, 0.0, 0.0],
         mirror: [0.0, 0.0, 1.0, 0.0],
         rim: [0.0, 1.0, 0.0, 0.0],
+        glow: [0.0, 0.0, 1.0, 0.0],
+        press: [0.0, 0.0, 1.0, 0.0],
+        ..Default::default()
+    }
+}
+
+/// 厚みのある1枚板のガラス（主役のカード・右の板）。長さは CSS の px
+#[derive(Clone, Copy)]
+pub struct Slab { pub color: [f32; 3], pub tint: f32, pub bevel: f32, pub bend: f32, pub rim: f32, pub line: f32, pub mirror: f32, /// 面取りの中を通る光の強さ（厚みの見え方）
+    pub thick: f32 }
+pub const CARD: Slab = Slab { color: [20.0 / 255.0; 3], tint: 0.90, bevel: 22.0, bend: 24.0, rim: 0.85, line: 0.16, mirror: 0.0, thick: 0.13 };
+pub const SIDE: Slab = Slab { color: [8.0 / 255.0; 3], tint: 0.90, bevel: 22.0, bend: 24.0, rim: 0.85, line: 0.16, mirror: 0.0, thick: 0.12 };
+/// 会社を選ぶ前の、空の右の板
+pub const EMPTY: Slab = Slab { color: [16.0 / 255.0; 3], tint: 0.90, bevel: 22.0, bend: 24.0, rim: 0.70, line: 0.14, mirror: 0.0, thick: 0.10 };
+/// 一覧の行。枚数が多いので、ぼかしも映り込みも使わず、縁の光と厚みだけで見せる
+pub const ROW: Slab = Slab { color: [18.0 / 255.0; 3], tint: 0.70, bevel: 16.0, bend: 18.0, rim: 0.80, line: 0.13, mirror: 0.0, thick: 0.15 };
+pub fn slab(rect: [f32; 4], radius: f32, squircle: bool, k: Slab, s: f32, ptr: Pointer) -> Glass {
+    let [x, y, w, h] = rect;
+    let (cx, cy) = ((x + w * 0.5) * s, (y + h * 0.5) * s);
+    // 1単位を 1px とみなす。元の式は高さ 120 の板が基準なので、縁の太さは px で直に決める
+    Glass {
+        at: [cx, cy, s, 1.0],
+        size: [w * 0.5, h * 0.5, radius, if squircle { 1.0 } else { 0.0 }],
+        bend: [k.bend, 0.0, 0.14, 1.6],
+        // 段差の無いなめらかな絵しか後ろに無いので、縮めた絵は使わない
+        blur: [0.0; 4],
+        tint: [k.color[0], k.color[1], k.color[2], k.tint],
+        surface: [5.0 / 255.0, 5.0 / 255.0, 5.0 / 255.0, 1.0],
+        depth: [k.bevel, 1.0, 1.0, 1.15],
+        rim: [k.rim, 0.55, 0.05, 0.06],
+        top: [0.0, 0.0, 0.06, 0.0],
+        line: [0.7, k.line, 0.0, 0.0],
+        aim: ptr.aim(cx, cy, 0.4),
+        mirror: [k.mirror, k.mirror, 12.0, 24.0],
+        extra: [10.0, k.thick, 0.0, 0.0],
         glow: [0.0, 0.0, 1.0, 0.0],
         press: [0.0, 0.0, 1.0, 0.0],
         ..Default::default()
@@ -416,6 +496,7 @@ impl Lens {
             extra: [u(reach), 0.0, 0.0, 0.0],
             glow: [u(g[0]), u(g[1]), u(g[2]), g[3]],
             press: [u(l[0]), u(l[1]), u(l[2]), l[3]],
+            ..Default::default()
         })
     }
 }

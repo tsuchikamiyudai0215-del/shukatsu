@@ -20,6 +20,8 @@ struct Glass {
   extra: vec4f,    // 映り込みの柔らかさ, 予備
   glow: vec4f,     // 押した光：x, y, 半径, 強さ
   press: vec4f,    // 押している間の白い光：x, y, 半径, 濃さ
+  fade: vec4f,     // 全体の濃さ, しずくの位置 x, 半径, 橋の柔らかさ
+  clip: vec4f,     // 描いてよい範囲（左, 上, 右, 下。画面の点）
 };
 @group(0) @binding(0) var<uniform> G: Globals;
 @group(1) @binding(0) var back: texture_2d<f32>;
@@ -36,7 +38,8 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
 @vertex fn quad(@builtin(vertex_index) i: u32) -> V {
   let c = vec2f(f32(i & 1u), f32(i >> 1u)) * 2.0 - 1.0;
   let m = 4.0 + select(0.0, L.shadow.y * 1.5 + L.shadow.z * 1.6, L.shadow.x > 0.0);
-  let p = L.at.xy + c * (L.size.xy + m) * L.at.z;
+  let half = vec2f(max(L.size.x, L.fade.y + L.fade.z), L.size.y);
+  let p = L.at.xy + c * (half + m) * L.at.z;
   return V(vec4f(p.x / G.size.x * 2.0 - 1.0, 1.0 - p.y / G.size.y * 2.0, 0.0, 1.0), p / G.size);
 }
 
@@ -79,6 +82,15 @@ fn bent(p: vec2f, bend: vec2f, split: f32, lod: f32) -> vec3f {
   return vec3f(backdrop(p + bend * (1.0 + split), lod).r, backdrop(p + bend, lod).g, backdrop(p + bend * (1.0 - split), lod).b);
 }
 fn shape(p: vec2f) -> f32 {
+  let body = box(p);
+  if (L.fade.z <= 0.0) { return body; }
+  // 右端のしずく。離れきるまでは、本体となめらかにつながる
+  let d = length(p - vec2f(L.fade.y, 0.0)) - L.fade.z;
+  let k = max(L.fade.w, 1e-3);
+  let h = clamp(0.5 + 0.5 * (d - body) / k, 0.0, 1.0);
+  return mix(d, body, h) - k * h * (1.0 - h);
+}
+fn box(p: vec2f) -> f32 {
   let r = L.size.z;
   let q = abs(p) - L.size.xy + r;
   if (L.size.w < 0.5 || r <= 0.0) { return length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - r; }
@@ -118,6 +130,7 @@ fn frosted_radial(q: vec2f, dq: f32, sigma: f32) -> vec3f {
 }
 
 @fragment fn glass(v: V) -> @location(0) vec4f {
+  if (v.pos.x < L.clip.x || v.pos.y < L.clip.y || v.pos.x > L.clip.z || v.pos.y > L.clip.w) { discard; }
   let local = (v.pos.xy - L.at.xy) / L.at.z;
   let dist = shape(local);
   let aa = max(fwidth(dist), 1e-4);
@@ -138,7 +151,14 @@ fn frosted_radial(q: vec2f, dq: f32, sigma: f32) -> vec3f {
   }
   let outside_col = vec4f(0.0, 0.0, 0.0, 1.0 - dim1(1.0 - sh));
   let mask = 1.0 - smoothstep(-aa, aa, dist);
-  if (mask <= 0.0) { return outside_col; }
+  if (mask <= 0.0) { return outside_col * L.fade.x; }
+
+  // 1枚板の真ん中は、曲がりも縁の光も届かない。面積の大半なので、ここで済ませて軽くする
+  if (L.line.z == 0.0 && L.blur.z == 0.0 && L.top.x == 0.0 && L.mirror.x + L.mirror.y + L.glow.w + L.press.w == 0.0 && dist < -bevel * max(L.depth.y, 1.0)) {
+    var c = backdrop(local, 0.0);
+    c = max(mix(vec3f(dot(c, LUMA)), c, L.depth.w), vec3f(0.0));
+    return vec4f(mix(c, L.tint.rgb, L.tint.w), 1.0) * L.fade.x;
+  }
 
   // 面取りの高さから、面の向きを出す
   let e = 1.25;
@@ -227,6 +247,8 @@ fn frosted_radial(q: vec2f, dq: f32, sigma: f32) -> vec3f {
   var rim_col = mix(vec3f(1.0), bounce, low * 0.6);
   rim_col = mix(rim_col, bounce * 0.6, behind * 0.85);
   glass += rim_col * (rim_line * rim_dir * L.rim.x + fresnel * front * L.rim.z * step(0.001, L.rim.x));
+  // 厚み：面取りの中を通る光。上の辺でいちばん明るく、内側へなだらかに消える
+  glass += vec3f(0.94, 0.97, 1.0) * (pow(edge, 2.4) * (0.30 + 0.70 * up + 0.22 * low) * L.extra.y);
   if (mirrors) {
     let differs = (seen - under) * 1.8;
     var much = max(max(abs(differs.r), abs(differs.g)), abs(differs.b));
@@ -251,5 +273,5 @@ fn frosted_radial(q: vec2f, dq: f32, sigma: f32) -> vec3f {
   glass += vec3f(1.0, 0.92, 0.86) * smoothstep(0.72, 0.98, deep) * low * L.top.z;
   // 縁の線
   glass = mix(glass, vec3f(1.0), smoothstep(-L.line.x - aa, -L.line.x + aa, dist) * L.line.y);
-  return mix(outside_col, vec4f(clamp(glass, vec3f(0.0), vec3f(1.0)), 1.0), mask);
+  return mix(outside_col, vec4f(clamp(glass, vec3f(0.0), vec3f(1.0)), 1.0), mask) * L.fade.x;
 }

@@ -1,5 +1,6 @@
 //! 文字。組み立てた文字は覚えておき、同じものは使い回す（毎回組み立てると、スクロール中に間に合わなくなるため）。
 use glyphon::cosmic_text::fontdb;
+use glyphon::cosmic_text::{Align, Ellipsize, EllipsizeHeightLimit};
 use glyphon::{Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, Weight, Wrap};
 use std::collections::HashMap;
 
@@ -7,20 +8,27 @@ use std::collections::HashMap;
 pub enum Face { Ui, Mono }
 
 /// 太さは 400・600・700 だけを使う。Yu Gothic UI に無い太さを頼むと、字ごとに別の書体へ落ちる。
-/// track は字の間（文字の大きさに対する割合。CSS の letter-spacing の em と同じ）
+/// track は字の間（文字の大きさに対する割合。CSS の letter-spacing の em と同じ）。line は1行の高さ。どれも画面の点の単位
 #[derive(Clone, Copy)]
-pub struct Style { pub size: f32, pub weight: u16, pub face: Face, pub track: f32 }
+pub struct Font { pub size: f32, pub weight: u16, pub face: Face, pub track: f32, pub line: f32 }
+
+/// 折り返し方。幅は画面の点の単位。Wrap の2つ目は、行のそろえ方（0 左, 1 真ん中, 2 右）
+#[derive(Clone, Copy, PartialEq)]
+pub enum Fit { Free, Wrap(f32, u8), Dots(f32) }
 
 pub struct Label { pub buf: Buffer, pub w: f32, pub h: f32 }
 
-/// 画面に置く文字1つ分
+/// 画面に置く文字1つ分。icon があれば、文字ではなくアイコン（番号と、幅・高さ）を置く
 #[derive(Clone, Copy)]
-pub struct Placed { pub id: usize, pub x: f32, pub y: f32, pub scale: f32, pub color: [u8; 4], pub clip: [f32; 4] }
+pub struct Placed { pub id: usize, pub icon: Option<(u16, f32, f32)>, pub x: f32, pub y: f32, pub scale: f32, pub color: [f32; 4], pub clip: [f32; 4] }
 
+type Key = (String, [u32; 5], u16, Face);
 pub struct Texts {
     pub fonts: FontSystem,
-    ids: HashMap<(String, u32, u32, u16, Face), usize>,
+    ids: HashMap<Key, usize>,
     pub labels: Vec<Label>,
+    /// 書体ごとの、文字の大きさに対する上と下の高さ
+    tall: [(f32, f32); 2],
 }
 
 impl Texts {
@@ -31,16 +39,38 @@ impl Texts {
             let _ = db.load_font_file(format!("C:/Windows/Fonts/{f}"));
         }
         db.set_sans_serif_family("Yu Gothic UI");
-        Self { fonts: FontSystem::new_with_locale_and_db("ja-JP".into(), db), ids: HashMap::new(), labels: Vec::new() }
+        let mut fonts = FontSystem::new_with_locale_and_db("ja-JP".into(), db);
+        let tall = ["Yu Gothic UI", "Cascadia Mono"].map(|f| {
+            let id = fonts.db().query(&fontdb::Query { families: &[fontdb::Family::Name(f)], weight: fontdb::Weight(400), ..Default::default() });
+            id.and_then(|id| fonts.get_font(id, fontdb::Weight(400))).map_or((1.08, 0.25), |f| {
+                let m = f.as_swash().metrics(&[]);
+                (m.ascent / m.units_per_em as f32, m.descent / m.units_per_em as f32)
+            })
+        });
+        Self { fonts, ids: HashMap::new(), labels: Vec::new(), tall }
     }
 
-    pub fn get(&mut self, text: &str, st: Style) -> usize {
-        let key = (text.to_owned(), st.size.to_bits(), st.track.to_bits(), st.weight, st.face);
+    /// line-height: normal のときの1行の高さ（CSS の px）。ブラウザは上と下を別々に丸めてから足す
+    pub fn line(&self, size: f32, face: Face, text: &str) -> f32 {
+        let one = |f: usize| ((self.tall[f].0 * size).round(), (self.tall[f].1 * size).round());
+        let ui = one(0);
+        if face == Face::Ui { return ui.0 + ui.1; }
+        let mono = one(1);
+        // 等幅の書体に無い字は Yu Gothic UI になる。混ざった行は、高い方に合わせる
+        if text.is_ascii() { mono.0 + mono.1 } else if text.chars().any(|c| c.is_ascii() && c != '\n') { ui.0.max(mono.0) + ui.1.max(mono.1) } else { ui.0.max(mono.0) + ui.1.max(mono.1) }
+    }
+
+    pub fn get(&mut self, text: &str, st: Font, fit: Fit) -> usize {
+        let (kind, wide) = match fit { Fit::Free => (0, 0.0), Fit::Wrap(w, a) => (1 + a as u32 * 4, w), Fit::Dots(w) => (2, w) };
+        let key = (text.to_owned(), [st.size.to_bits(), st.track.to_bits(), st.line.to_bits(), kind, wide.to_bits()], st.weight, st.face);
         if let Some(&id) = self.ids.get(&key) { return id; }
-        let h = (st.size * 1.35).round();
-        let mut buf = Buffer::new(&mut self.fonts, Metrics::new(st.size, h));
-        buf.set_wrap(Wrap::None);
-        let mut ui = Attrs::new().family(Family::Name("Yu Gothic UI")).weight(Weight(st.weight));
+        let mut buf = Buffer::new(&mut self.fonts, Metrics::new(st.size, st.line.max(1.0)));
+        match fit {
+            Fit::Free => buf.set_wrap(Wrap::None),
+            Fit::Wrap(w, _) => { buf.set_wrap(Wrap::WordOrGlyph); buf.set_size(Some(w), None); }
+            Fit::Dots(w) => { buf.set_wrap(Wrap::None); buf.set_ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(1))); buf.set_size(Some(w), None); }
+        }
+        let mut ui = Attrs::new().family(Family::Name("Yu Gothic UI")).weight(Weight(match st.weight { 0..=450 => 400, 451..=649 => 600, _ => 700 }));
         if st.track != 0.0 { ui = ui.letter_spacing(st.track); }
         match st.face {
             Face::Ui => buf.set_text(text, &ui, Shaping::Advanced, None),
@@ -50,18 +80,20 @@ impl Texts {
                 let mut spans: Vec<(&str, Attrs)> = Vec::new();
                 let mut from = 0;
                 for (i, c) in text.char_indices().skip(1) {
-                    if c.is_ascii() != text[from..].starts_with(|c: char| c.is_ascii()) {
-                        spans.push((&text[from..i], if c.is_ascii() { ui.clone() } else { mono.clone() }));
+                    if thin(c) != text[from..].starts_with(thin) {
+                        spans.push((&text[from..i], if thin(c) { ui.clone() } else { mono.clone() }));
                         from = i;
                     }
                 }
-                spans.push((&text[from..], if text[from..].starts_with(|c: char| c.is_ascii()) { mono.clone() } else { ui.clone() }));
+                spans.push((&text[from..], if text[from..].starts_with(thin) { mono.clone() } else { ui.clone() }));
                 buf.set_rich_text(spans, &ui, Shaping::Advanced, None);
             }
         }
+        if let Fit::Wrap(_, a @ 1..) = fit { for l in &mut buf.lines { l.set_align(Some(if a == 1 { Align::Center } else { Align::Right })); } }
         buf.shape_until_scroll(&mut self.fonts, false);
-        let w = buf.layout_runs().map(|r| r.line_w).fold(0.0, f32::max);
-        self.labels.push(Label { buf, w, h });
+        let (mut w, mut n) = (0.0f32, 0);
+        for r in buf.layout_runs() { w = w.max(r.line_w); n += 1; }
+        self.labels.push(Label { buf, w, h: n.max(1) as f32 * st.line });
         let id = self.labels.len() - 1;
         self.ids.insert(key, id);
         id
@@ -91,4 +123,6 @@ impl Label {
     }
 }
 
-pub fn color(c: [u8; 4]) -> Color { Color::rgba(c[0], c[1], c[2], c[3]) }
+pub fn color(c: [f32; 4]) -> Color { let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8; Color::rgba(b(c[0]), b(c[1]), b(c[2]), b(c[3])) }
+/// 等幅の書体で描く字か。パスワードの丸も等幅の書体にある
+fn thin(c: char) -> bool { c.is_ascii() || c == '•' }

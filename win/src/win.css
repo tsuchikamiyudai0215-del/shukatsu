@@ -1,0 +1,7 @@
+/* Windows 版だけの上書き。app.css のあとに読む。
+   今のアプリでは JS が部品を作り直して見た目を変えている所を、ここで同じ寸法にする */
+
+/* ガラスの切り替え（v2/js/glass/glass-switch.js）と同じ寸法。つまみが動く間のガラスは paint.rs が描く */
+.sw{width:70.8px;background:#303036}
+.sw::after{width:43.6px;border-radius:999px;box-shadow:none}
+.sw:checked::after{transform:translateX(23.2px)}

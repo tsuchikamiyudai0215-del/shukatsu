@@ -1,28 +1,36 @@
-//! 就活ボードの Windows 版（試作）。窓を開き、マウスとキーと日本語変換を受けて、ui と gfx へ渡す。
+//! 就活ボードの Windows 版（試作）。窓を開き、マウスとキーと日本語変換を受けて、core へ渡す。
 //!
-//!   cargo run --release                          窓を開く
-//!   cargo run --release -- --shot 出力.png [状態]   窓を開かずに画像へ書き出す（状態：list / scroll / todo / end / drag / search / ime）
-//!   cargo run --release -- --bench               窓を開かずに、1コマを描く時間を測る
-//!   cargo run --release -- --live                いちばん細かい画面いっぱいに開いて、出たコマの間隔を測って閉じる
+//!   cargo run --release                     窓を開く（データは %LOCALAPPDATA%\shukatsu-win。環境変数 SHUKATSU_DATA で変えられる）
+//!   cargo run --release -- --demo           作り物の会社で開く（何も保存しない）
+//!   cargo run --release -- --run 手順…      窓を開かずに、作り物の画面を操作して書き出す（手順は fn script にある）
+//!   cargo run --release -- --bench          窓を開かずに、1コマを描く時間を測る
+//!   cargo run --release -- --live           いちばん細かい画面いっぱいに開いて、出たコマの間隔を測って閉じる
 //! 使う GPU は、環境変数 WIN_GPU=high / low で選べる。
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-mod data;
+mod core;
+mod css;
 mod field;
 mod gfx;
 mod glass;
+mod js;
+mod layout;
+mod page;
+mod paint;
+mod store;
 mod text;
-mod ui;
+mod tree;
 
+use crate::core::Core;
+use css::Cursor;
 use gfx::{FORMAT, Gfx, Scene};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use text::Texts;
-use ui::{Over, Ui};
+use store::{OpenError, Store};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::{Key, ModifiersState, NamedKey};
+use winit::keyboard::{Key, NamedKey};
 use winit::window::{CursorIcon, Fullscreen, Theme, Window, WindowId};
 
 fn instance() -> wgpu::Instance {
@@ -40,18 +48,17 @@ fn adapter(inst: &wgpu::Instance, surface: Option<&wgpu::Surface>) -> wgpu::Adap
         .expect("DirectX 12 で使える GPU がありません")
 }
 
-struct Win { window: Arc<Window>, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, gfx: Gfx }
+struct Win { window: Arc<Window>, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, gfx: Gfx, s: f32 }
 
 struct App {
     win: Option<Win>,
-    ui: Ui,
-    texts: Texts,
+    core: Core,
     scene: Scene,
-    mods: ModifiersState,
     last: Option<Instant>,
     /// 前のコマのあと、何も動いていなかった
     idle: bool,
-    click: (Instant, u32),
+    click: (Instant, u32, (f32, f32)),
+    ime: bool,
     live: Option<Live>,
     began: Instant,
 }
@@ -71,25 +78,26 @@ impl App {
         };
         let now = Instant::now();
         let dt = self.last.map_or(0.0, |t| (now - t).as_secs_f32());
-        // 止まっていた時間を動きに混ぜると、動き出しが飛ぶ。最初の1コマは短い時間として進める
-        let mut busy = self.ui.step(if self.idle { 0.008 } else { dt.min(0.05) }, dt);
         if let Some(live) = &mut self.live {
-            busy = true;
             let until = *live.until.get_or_insert(now + Duration::from_secs(9));
             // 開いた直後の1秒は、窓が出る動きと重なるので数えない
             if until.saturating_duration_since(now) < Duration::from_secs(8) { live.gaps.push(dt * 1000.0); }
-            sweep(&mut self.ui, 9.0 - until.saturating_duration_since(now).as_secs_f32());
+            sweep(&mut self.core, 9.0 - until.saturating_duration_since(now).as_secs_f32());
             if now >= until { report("画面に出たコマの間隔", &mut live.gaps); report("1コマの CPU の仕事", &mut live.work); el.exit(); }
         }
-        self.ui.build(&mut self.texts, &mut self.scene);
+        // 止まっていた時間を動きに混ぜると、動き出しが飛ぶ。最初の1コマは短い時間として進める
+        let busy = self.core.step(if self.idle { 0.008 } else { dt.min(0.05) }, dt) || self.live.is_some();
         let size = (win.config.width, win.config.height);
-        win.gfx.render(&frame.texture.create_view(&Default::default()), size, self.ui.s, &self.scene, &mut self.texts);
+        {
+            let p = &mut *self.core.page.borrow_mut();
+            p.paint(&mut self.scene);
+            win.gfx.render(&frame.texture.create_view(&Default::default()), size, win.s, &self.scene, &mut p.texts, &p.icons);
+        }
         win.window.pre_present_notify();
         win.gfx.queue.present(frame);
         if let Some(live) = &mut self.live { live.work.push(now.elapsed().as_secs_f32() * 1000.0); }
         if self.last.is_none() && self.live.is_none() { eprintln!("起動から最初の1枚まで {} ms / {}", self.began.elapsed().as_millis(), win.gfx.adapter); }
 
-        if self.texts.len() > 4000 { self.texts.clear(); }
         // 止まっているあいだは描かない（電池と熱のため）
         self.last = Some(now);
         self.idle = !busy;
@@ -97,81 +105,48 @@ impl App {
             win.window.request_redraw();
             el.set_control_flow(ControlFlow::Wait);
         } else {
-            match self.ui.next() {
-                Some(t) => el.set_control_flow(ControlFlow::WaitUntil(now + Duration::from_secs_f32(t + 0.002))),
+            match self.core.sleep() {
+                Some(t) => el.set_control_flow(ControlFlow::WaitUntil(now + Duration::from_secs_f32(t.min(3600.0) + 0.002))),
                 None => el.set_control_flow(ControlFlow::Wait),
             }
         }
+        self.after();
     }
-
-    fn edited(&mut self) {
-        self.ui.find();
-        self.ui.wake_caret();
-        self.place_ime();
+    /// 操作のあとに、カーソルの形と変換の窓の場所を合わせる
+    fn after(&mut self) {
+        let Some(win) = &self.win else { return };
+        win.window.set_cursor(match self.core.page.borrow().cursor() {
+            Cursor::Text => CursorIcon::Text, Cursor::Pointer => CursorIcon::Pointer, Cursor::Grab => CursorIcon::Grab, Cursor::Grabbing => CursorIcon::Grabbing, Cursor::Default => CursorIcon::Default,
+        });
+        let area = self.core.ime_area();
+        if area.is_some() != self.ime { self.ime = area.is_some(); win.window.set_ime_allowed(self.ime); }
+        if let Some((p, s)) = area { win.window.set_ime_cursor_area(PhysicalPosition::new(p[0], p[1]), PhysicalSize::new(s[0], s[1])); }
+    }
+    fn resized(&mut self) {
+        let Some(w) = &self.win else { return };
+        self.core.resize((w.config.width as f32 / w.s, w.config.height as f32 / w.s), w.s);
         self.redraw();
     }
-    fn place_ime(&mut self) {
-        let Some(win) = &self.win else { return };
-        let (p, s) = self.ui.ime_area(&mut self.texts);
-        win.window.set_ime_cursor_area(PhysicalPosition::new(p[0], p[1]), PhysicalSize::new(s[0], s[1]));
-    }
-    fn focus_changed(&mut self) {
-        if let Some(win) = &self.win { win.window.set_ime_allowed(self.ui.focused); }
-        self.place_ime();
-    }
-
-    fn key(&mut self, key: &Key, text: Option<&str>) {
-        let (ctrl, shift) = (self.mods.control_key(), self.mods.shift_key());
-        if ctrl && let Key::Character(c) = key && c.eq_ignore_ascii_case("f") {
-            self.ui.search(true);
-            self.focus_changed();
-            return self.edited();
-        }
-        if !self.ui.focused {
-            let page = self.ui.size.1 * 0.8;
-            match key {
-                Key::Named(NamedKey::ArrowDown) => self.ui.scroll_by(95.0 * self.ui.s),
-                Key::Named(NamedKey::ArrowUp) => self.ui.scroll_by(-95.0 * self.ui.s),
-                Key::Named(NamedKey::PageDown | NamedKey::Space) => self.ui.scroll_by(page),
-                Key::Named(NamedKey::PageUp) => self.ui.scroll_by(-page),
-                Key::Named(NamedKey::Home) => self.ui.scroll_end(false),
-                Key::Named(NamedKey::End) => self.ui.scroll_end(true),
-                Key::Character(c) if matches!(c.as_str(), "1" | "2") => self.ui.go(c.as_bytes()[0] as usize - 49),
-                _ => return,
-            }
-            return self.redraw();
-        }
-        let f = &mut self.ui.field;
-        // 変換中のキーは変換の側が使う
-        if f.preedit.is_some() { return; }
-        match key {
-            Key::Named(NamedKey::ArrowLeft) => f.left(shift, ctrl),
-            Key::Named(NamedKey::ArrowRight) => f.right(shift, ctrl),
-            Key::Named(NamedKey::Home) => f.set(0, shift),
-            Key::Named(NamedKey::End) => f.set(usize::MAX, shift),
-            Key::Named(NamedKey::Backspace) => f.backspace(ctrl),
-            Key::Named(NamedKey::Delete) => f.delete(ctrl),
-            Key::Named(NamedKey::Escape) => { self.ui.search(false); self.focus_changed(); }
-            Key::Named(NamedKey::Enter) => { self.ui.pick(0); self.focus_changed(); }
-            Key::Character(c) if ctrl => match c.to_lowercase().as_str() {
-                "a" => f.all(),
-                "c" | "x" => {
-                    if !f.selected().is_empty() && arboard::Clipboard::new().and_then(|mut b| b.set_text(f.selected())).is_ok() && c.eq_ignore_ascii_case("x") { f.insert(""); }
-                }
-                "v" => if let Ok(t) = arboard::Clipboard::new().and_then(|mut b| b.get_text()) { f.insert(&t); },
-                _ => return,
-            },
-            _ => match text { Some(t) if !ctrl && t.chars().all(|c| !c.is_control()) => f.insert(t), _ => return },
-        }
-        self.edited();
-    }
+}
+/// winit のキーの名前を、画面のコードが使う名前に直す
+fn key_name(k: &Key) -> Option<String> {
+    Some(match k {
+        Key::Character(c) => c.to_string(),
+        Key::Named(n) => match n {
+            NamedKey::Space => " ".into(),
+            NamedKey::Enter | NamedKey::Escape | NamedKey::Tab | NamedKey::Backspace | NamedKey::Delete | NamedKey::ArrowUp | NamedKey::ArrowDown | NamedKey::ArrowLeft | NamedKey::ArrowRight
+                | NamedKey::Home | NamedKey::End | NamedKey::PageUp | NamedKey::PageDown => format!("{n:?}"),
+            _ => return None,
+        },
+        _ => return None,
+    })
 }
 
 impl ApplicationHandler for App {
     fn resumed(&mut self, el: &ActiveEventLoop) {
         if self.win.is_some() { return; }
-        let mut attrs = Window::default_attributes().with_title("就活（試作）").with_theme(Some(Theme::Dark)).with_visible(false)
-            .with_inner_size(LogicalSize::new(1280.0, 820.0)).with_min_inner_size(LogicalSize::new(420.0, 480.0));
+        let mut attrs = Window::default_attributes().with_title("就活").with_theme(Some(Theme::Dark)).with_visible(false)
+            .with_inner_size(LogicalSize::new(1280.0, 820.0)).with_min_inner_size(LogicalSize::new(360.0, 480.0));
         if self.live.is_some() {
             let m = el.available_monitors().max_by_key(|m| m.size().width);
             attrs = attrs.with_fullscreen(Some(Fullscreen::Borderless(m)));
@@ -192,8 +167,9 @@ impl ApplicationHandler for App {
             let hz = window.current_monitor().and_then(|m| m.refresh_rate_millihertz()).unwrap_or(0) as f32 / 1000.0;
             eprintln!("{} / {}×{} / 画面 {hz:.0}Hz / 倍率 {}", gfx.adapter, size.width, size.height, window.scale_factor());
         }
-        self.ui.resize((size.width as f32, size.height as f32), window.scale_factor() as f32);
-        self.win = Some(Win { window, surface, config, gfx });
+        let s = window.scale_factor() as f32;
+        self.win = Some(Win { window, surface, config, gfx, s });
+        self.resized();
         // 1枚目を描いてから見せる。先に見せると、白い窓が一瞬出る
         self.draw(el);
         if let Some(w) = &self.win { w.window.set_visible(true); w.window.request_redraw(); }
@@ -202,74 +178,63 @@ impl ApplicationHandler for App {
     fn new_events(&mut self, _: &ActiveEventLoop, cause: winit::event::StartCause) {
         if matches!(cause, winit::event::StartCause::ResumeTimeReached { .. }) { self.redraw(); }
     }
+    fn exiting(&mut self, _: &ActiveEventLoop) { self.core.close(); }
 
     fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, ev: WindowEvent) {
+        let s = self.win.as_ref().map_or(1.0, |w| w.s);
         match ev {
             WindowEvent::CloseRequested => el.exit(),
-            WindowEvent::RedrawRequested => self.draw(el),
+            WindowEvent::RedrawRequested => return self.draw(el),
             WindowEvent::Resized(size) => {
                 let Some(win) = &mut self.win else { return };
                 if size.width == 0 || size.height == 0 { return; }
-                win.config.width = size.width;
-                win.config.height = size.height;
+                (win.config.width, win.config.height) = (size.width, size.height);
                 win.surface.configure(&win.gfx.device, &win.config);
-                self.ui.resize((size.width as f32, size.height as f32), self.ui.s);
-                self.redraw();
+                return self.resized();
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
-                self.texts.clear();
-                self.ui.resize(self.ui.size, scale_factor as f32);
-                self.redraw();
+                if let Some(w) = &mut self.win { w.s = scale_factor as f32; }
+                return self.resized();
             }
-            WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
-            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => self.key(&event.logical_key, event.text.as_deref()),
-            WindowEvent::Ime(Ime::Preedit(t, at)) => {
-                self.ui.field.preedit = (!t.is_empty()).then_some((t, at));
-                self.ui.wake_caret();
-                self.place_ime();
-                self.redraw();
-            }
-            WindowEvent::Ime(Ime::Commit(t)) => {
-                self.ui.field.preedit = None;
-                self.ui.field.insert(&t);
-                self.edited();
-            }
-            WindowEvent::MouseWheel { delta, .. } => {
-                match delta {
-                    MouseScrollDelta::LineDelta(_, y) => self.ui.wheel(y * 110.0 * self.ui.s, false),
-                    MouseScrollDelta::PixelDelta(p) => self.ui.wheel(p.y as f32, true),
-                }
-                self.redraw();
-            }
-            WindowEvent::CursorMoved { position, .. } => {
-                self.ui.moved(position.x as f32, position.y as f32, &mut self.texts);
-                // 文字用のカーソルは入力欄だけ。今のアプリの決まりと同じ
-                if let Some(w) = &self.win { w.window.set_cursor(match self.ui.over() { Over::Text => CursorIcon::Text, Over::Button => CursorIcon::Pointer, Over::Nothing => CursorIcon::Default }); }
-                self.redraw();
-            }
-            WindowEvent::CursorLeft { .. } => { self.ui.left(); self.redraw(); }
+            WindowEvent::Occluded(hidden) => self.core.visible(!hidden),
+            WindowEvent::ModifiersChanged(m) => { let m = m.state(); self.core.keys(m.control_key(), m.shift_key(), m.alt_key()); }
+            WindowEvent::KeyboardInput { event, .. } => match key_name(&event.logical_key) {
+                Some(k) => self.core.key(event.state == ElementState::Pressed, &k, event.text.as_deref(), event.repeat),
+                None => return,
+            },
+            WindowEvent::Ime(Ime::Preedit(t, at)) => self.core.compose(t, at),
+            WindowEvent::Ime(Ime::Commit(t)) => { self.core.compose(String::new(), None); self.core.insert(&t); }
+            WindowEvent::MouseWheel { delta, .. } => match delta {
+                MouseScrollDelta::LineDelta(x, y) => self.core.wheel(-x * 110.0, -y * 110.0, false),
+                MouseScrollDelta::PixelDelta(p) => self.core.wheel(-p.x as f32 / s, -p.y as f32 / s, true),
+            },
+            WindowEvent::CursorMoved { position, .. } => self.core.moved(position.x as f32 / s, position.y as f32 / s),
+            WindowEvent::CursorLeft { .. } => self.core.left(),
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
                 if state == ElementState::Pressed {
-                    let n = if self.click.0.elapsed() < Duration::from_millis(400) { self.click.1 + 1 } else { 1 };
-                    self.click = (Instant::now(), n);
-                    self.ui.down(n, self.mods.shift_key(), &mut self.texts);
-                    self.focus_changed();
-                } else {
-                    self.ui.up();
-                    self.focus_changed();
-                }
-                self.redraw();
+                    let at = self.core.page.borrow().mouse;
+                    let near = (at.0 - self.click.2.0).abs() + (at.1 - self.click.2.1).abs() < 6.0;
+                    let n = if near && self.click.0.elapsed() < Duration::from_millis(400) { self.click.1 + 1 } else { 1 };
+                    self.click = (Instant::now(), n, at);
+                    self.core.press(n);
+                } else { self.core.release(); }
             }
-            _ => {}
+            _ => return,
         }
+        self.after();
+        self.redraw();
     }
 }
 
 /// 計測用の動き。一覧を上下に送りながら、タブのつまみも左右に動かす（いちばん重い組み合わせ）
-fn sweep(ui: &mut Ui, t: f32) {
-    ui.scroll_end(false);
-    ui.scroll_by((1.0 - (t * 0.9).cos()) * 2200.0 * ui.s);
-    ui.pose(0.5 + 0.5 * (t * 2.1).sin());
+fn sweep(core: &mut Core, t: f32) {
+    use js::Host;
+    let mut p = core.page.borrow_mut();
+    p.scroll(0, -1.0, ((1.0 - (t * 0.9).cos()) * 2200.0) as f64, false);
+    let bar = p.by_id("tabbar");
+    p.pose(bar, 0.5 + 0.5 * (t * 2.1).sin());
+    p.inside = true;
+    p.mouse = (p.size.0 * (0.5 + 0.4 * (t * 1.3).sin()), p.size.1 * 0.5);
 }
 fn report(name: &str, v: &mut [f32]) {
     if v.is_empty() { return; }
@@ -278,59 +243,149 @@ fn report(name: &str, v: &mut [f32]) {
     eprintln!("{name}（ms）: 平均 {:.2} / 真ん中 {:.2} / 99% {:.2} / 最大 {:.2} / {} コマ", v.iter().sum::<f32>() / v.len() as f32, at(0.5), at(0.99), at(1.0), v.len());
 }
 
+
+/// 窓の無い画面。手順を1つずつ行う
+struct Bench { core: Core, scene: Scene, gfx: Gfx, tex: wgpu::Texture, size: (u32, u32), s: f32 }
+impl Bench {
+    fn new(size: (u32, u32), s: f32, more: u32) -> Self {
+        let gfx = Gfx::new(&adapter(&instance(), None));
+        let tex = gfx.offscreen(size);
+        // SHUKATSU_DATA を決めてあるときは、そこに保存しながら動かす（閉じて開き直しても残るかを確かめるため）
+        let store = if std::env::var("SHUKATSU_DATA").is_ok_and(|p| !p.is_empty()) { Store::open(&folder()).expect("データを開けません") } else { Store::memory() };
+        let demo = store.get("sk2_db").is_none().then_some(more);
+        Self { core: Core::new((size.0 as f32 / s, size.1 as f32 / s), s, store, demo), scene: Scene::default(), gfx, tex, size, s }
+    }
+    fn run(&mut self, ms: u64) {
+        let t = Instant::now();
+        let mut last = t;
+        loop {
+            let now = Instant::now();
+            self.core.step((now - last).as_secs_f32().min(0.05), 0.0);
+            last = now;
+            if t.elapsed().as_millis() as u64 >= ms { break; }
+            std::thread::sleep(Duration::from_millis(6));
+        }
+    }
+    fn draw(&mut self) {
+        let p = &mut *self.core.page.borrow_mut();
+        p.paint(&mut self.scene);
+        self.gfx.render(&self.tex.create_view(&Default::default()), self.size, self.s, &self.scene, &mut p.texts, &p.icons);
+    }
+    fn find(&self, sel: &str) -> (f32, f32) {
+        use js::Host;
+        let id: u32 = self.core.js.ask(&format!("(()=>{{const e=document.querySelector({sel:?});return e?e._id:0}})()")).parse().unwrap_or(0);
+        if id == 0 { eprintln!("見つかりません：{sel}"); }
+        let mut p = self.core.page.borrow_mut();
+        p.reveal(id, false);
+        // タブバーや固定のボタンの下に隠れているときは、本人がするのと同じように、押せる所まで送る
+        for d in [0.0, 160.0, -320.0, 480.0] {
+            if d != 0.0 { p.wheel(id, [0.0, d], true); p.resolve(); }
+            let r = p.rect(id);
+            let at = ((r[0] + r[2] * 0.5) as f32, (r[1] + r[3] * 0.5) as f32);
+            let hit = p.hit(at.0 as f64, at.1 as f64);
+            if id == 0 || p.tree.within(hit, id) { return at; }
+        }
+        eprintln!("ほかの物に隠れています：{sel}");
+        let r = p.rect(id);
+        ((r[0] + r[2] * 0.5) as f32, (r[1] + r[3] * 0.5) as f32)
+    }
+    /// 手順：click=選び方 / hover=選び方 / down=選び方 / up= / wheel=送る量 / type=文字 / key=キーの名前 / js=コード / wait=ミリ秒 / shot=出力.png / dump=出力.txt:選び方 / ask=式
+    fn script(&mut self, steps: &[String]) {
+        self.run(700);
+        for st in steps {
+            let (k, v) = st.split_once('=').unwrap_or((st, ""));
+            match k {
+                "click" | "hover" | "down" => {
+                    let (x, y) = self.find(v);
+                    self.core.moved(x, y);
+                    if k != "hover" { self.core.press(1); }
+                    if k == "click" { self.run(40); self.core.release(); }
+                    self.run(if k == "down" { 160 } else { 700 });
+                }
+                "move" => { let p: Vec<f32> = v.split(',').filter_map(|x| x.parse().ok()).collect(); self.core.moved(p[0], p[1]); self.run(60); }
+                "up" => { self.core.release(); self.run(500); }
+                "wheel" => { self.core.wheel(0.0, v.parse().unwrap_or(0.0), false); self.run(700); }
+                "type" => { self.core.insert(v); self.run(300); }
+                "ime" => { self.core.compose(v.into(), Some((0, v.len()))); self.run(60); }
+                "key" => { self.core.key(true, v, None, false); self.core.key(false, v, None, false); self.run(500); }
+                "js" => { self.core.js.eval(v, "手順"); self.run(600); }
+                "wait" => self.run(v.parse().unwrap_or(0)),
+                "ask" => println!("{}", self.core.js.ask(v)),
+                "shot" => { self.draw(); self.gfx.save(&self.tex, v); }
+                "steps" => { self.draw(); for s in &self.scene.steps { println!("{}", match s { gfx::Step::Draw { shapes, texts } => format!("四角 {} 文字 {}", shapes.len(), texts.len()), gfx::Step::Glass(r) => format!("ガラス {}", r.len()), gfx::Step::Lens { .. } => "つまみ".into() }); } }
+                "dump" => {
+                    let (file, sels) = v.rsplit_once(':').unwrap_or((v, "#app"));
+                    let mut out = String::new();
+                    let p = self.core.page.borrow();
+                    for s in sels.split(',') {
+                        let id: u32 = self.core.js.ask(&format!("(()=>{{const e=document.querySelector({s:?});return e?e._id:0}})()")).parse().unwrap_or(0);
+                        p.dump(id, "", &mut out);
+                    }
+                    std::fs::write(file, out).expect("書き出せません");
+                }
+                _ => eprintln!("知らない手順：{st}"),
+            }
+        }
+        for e in self.core.js.errors.borrow().iter() { eprintln!("画面のコードの失敗：{e}"); }
+        self.core.close();
+    }
+}
+
+/// 本物のデータの置き場所
+fn folder() -> std::path::PathBuf {
+    if let Ok(p) = std::env::var("SHUKATSU_DATA") && !p.is_empty() { return p.into(); }
+    std::path::PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into())).join("shukatsu-win")
+}
+
 fn main() {
     let began = Instant::now();
     let args: Vec<String> = std::env::args().collect();
-    let mut texts = Texts::new();
-    let (size, s) = ((2880u32, 1800u32), 2.0f32);
-    let mut ui = Ui::new((size.0 as f32, size.1 as f32), s);
-    let mut scene = Scene::default();
+    let size = |d: (u32, u32), s: f32| {
+        // 環境変数 WIN_SIZE=幅x高さx倍率 で、書き出す画面の大きさを変える
+        let v: Vec<f32> = std::env::var("WIN_SIZE").unwrap_or_default().split('x').filter_map(|x| x.parse().ok()).collect();
+        if v.len() == 3 { (((v[0] * v[2]) as u32, (v[1] * v[2]) as u32), v[2]) } else { (d, s) }
+    };
     match args.get(1).map(String::as_str) {
-        Some("--shot") => {
-            match args.get(3).map(String::as_str) {
-                Some("drag") => { ui.build(&mut texts, &mut scene); ui.pose(0.5); ui.pose(0.52); }
-                Some("scroll") => ui.scroll_by(520.0),
-                Some("todo") => ui.scroll_by(1960.0),
-                Some("end") => ui.scroll_end(true),
-                Some("search") => ui.search(true),
-                Some("ime") => {
-                    ui.search(true);
-                    ui.field.insert("テスト");
-                    ui.find();
-                    ui.field.preedit = Some(("ぎんこうをさがす".into(), Some((0, 12))));
-                }
-                _ => {}
-            }
-            for _ in 0..3 { ui.build(&mut texts, &mut scene); for _ in 0..90 { ui.step(0.01, 0.0); } }
-            ui.wake_caret();
-            let mut gfx = Gfx::new(&adapter(&instance(), None));
-            let tex = gfx.offscreen(size);
-            ui.build(&mut texts, &mut scene);
-            gfx.render(&tex.create_view(&Default::default()), size, s, &scene, &mut texts);
-            gfx.save(&tex, args.get(2).map_or("shot.png", |p| p));
+        Some("--run") => {
+            let (z, s) = size((2880, 1800), 2.0);
+            // @ファイル と書くと、1行に1つずつ書いた手順を読む（長い手順は、コマンドの行に入りきらない）
+            let steps: Vec<String> = args[2..].iter().flat_map(|a| match a.strip_prefix('@') {
+                Some(f) => std::fs::read_to_string(f).expect("手順を読めません").lines().map(str::to_owned).collect(),
+                None => vec![a.clone()],
+            }).collect();
+            Bench::new(z, s, 0).script(&steps);
         }
         Some("--bench") => {
-            let mut gfx = Gfx::new(&adapter(&instance(), None));
-            let tex = gfx.offscreen(size);
-            let view = tex.create_view(&Default::default());
+            let (z, s) = size((2880, 1800), 2.0);
+            let mut b = Bench::new(z, s, 43);
+            b.run(1200);
             let (mut cpu, mut all) = (Vec::new(), Vec::new());
             for i in 0..1200 {
                 let t = Instant::now();
-                sweep(&mut ui, i as f32 / 120.0);
-                ui.step(1.0 / 120.0, 0.0);
-                ui.build(&mut texts, &mut scene);
-                gfx.render(&view, size, s, &scene, &mut texts);
+                sweep(&mut b.core, i as f32 / 120.0);
+                b.core.step(1.0 / 120.0, 0.0);
+                b.draw();
                 let c = t.elapsed();
-                gfx.wait();
+                b.gfx.wait();
                 if i >= 120 { cpu.push(c.as_secs_f32() * 1000.0); all.push(t.elapsed().as_secs_f32() * 1000.0); }
             }
-            eprintln!("{} / {}×{}", gfx.adapter, size.0, size.1);
+            eprintln!("{} / {}×{}", b.gfx.adapter, z.0, z.1);
             report("CPU の仕事", &mut cpu);
             report("描き終わるまで（CPU＋GPU）", &mut all);
         }
         mode => {
             let live = (mode == Some("--live")).then(|| Live { until: None, gaps: Vec::new(), work: Vec::new() });
-            let mut app = App { win: None, ui, texts, scene, mods: ModifiersState::empty(), last: None, idle: true, click: (began, 0), live, began };
+            let demo = if live.is_some() { Some(43) } else { (mode == Some("--demo")).then_some(0) };
+            let store = if demo.is_some() { Store::memory() } else {
+                match Store::open(&folder()) {
+                    Ok(s) => s,
+                    // 同じデータを2つの窓で書くと、あとの方が前の変更を消してしまう。先に開いた窓に任せる
+                    Err(OpenError::Running) => { eprintln!("もう開いています。"); return; }
+                    Err(OpenError::Io(e)) => panic!("データを開けません：{e}"),
+                }
+            };
+            let core = Core::new((1280.0, 820.0), 1.0, store, demo);
+            let mut app = App { win: None, core, scene: Scene::default(), last: None, idle: true, click: (began, 0, (0.0, 0.0)), ime: false, live, began };
             EventLoop::new().unwrap().run_app(&mut app).unwrap();
         }
     }
