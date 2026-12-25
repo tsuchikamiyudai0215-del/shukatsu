@@ -171,6 +171,11 @@ body{
   max-width:480px;margin:0 auto;
 }
 button,select,input{font-family:var(--body)}
+/* 文字用のカーソル（I の形）と文字の選択は、入力欄だけにする。見出しや日付の上でもカーソルが変わったり、
+   押したときに文字が青く選ばれたりすると、書き込める所と見分けが付かないため。
+   iPhone は親の user-select:none が入力欄にも効いて打てなくなることがあるので、入力欄は text に戻す */
+body{cursor:default;-webkit-user-select:none;user-select:none}
+input,textarea{-webkit-user-select:text;user-select:text}
 /* 毎秒変わる数字（カウントダウン）や、縦に並べて比べる数字（残り日数・記録の％・日数・件数）だけ桁の幅をそろえる。
    数字が変わっても横に揺れず、上下の行で桁がそろう */
 .cd,.day b,.day .today,.stripitem .d,.pcard .num,.pgrid b,.pmini b,.rateNum,.xCell b,.xCell i,

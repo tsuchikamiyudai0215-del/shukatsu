@@ -496,6 +496,13 @@ test('スクロールバー：縦は細い丸いつまみ、横はどこでも�
   }
 });
 
+test('文字用のカーソルと文字の選択は、入力欄だけにする', () => {
+  const css = fs.readFileSync(path.join(__dirname, '../css/app.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.match(css, /\nbody\{cursor:default;-webkit-user-select:none;user-select:none\}/);
+  /* iPhone では、入力欄を text に戻しておかないと打てなくなることがある */
+  assert.match(css, /\ninput,textarea\{-webkit-user-select:text;user-select:text\}/);
+});
+
 test('軽量化：閉じた details の中身にはガラスを付けず、開いたとき（toggle）に遅延で付ける', async () => {
   const w = page();
   const G = await mod('js/ui/glass.js');
