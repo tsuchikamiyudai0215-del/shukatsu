@@ -360,9 +360,14 @@ impl Page {
             let (alpha, xf, zoom) = if c.pseudo == 9 { (1.0, Xf::default(), 1.0) } else { look.map_or((st.opacity, st.xf, st.zoom), |l| (l.opacity, l.xf, l.zoom)) };
             if xf != Xf::default() || zoom != 1.0 {
                 let (ox, oy) = (st.origin[0].of(w), st.origin[1].of(h));
-                let (sx, sy) = (xf.sx * zoom, xf.sy * zoom);
-                x += (xf.x.of(w) + ox * (1.0 - sx)) * kx;
-                y += (xf.y.of(h) + oy * (1.0 - sy)) * ky;
+                // 弾みの終わりの、目に見えないほどの伸び縮みは等倍とみなす。文字を毎コマ作り直して、ふるえて見えるのを防ぐ
+                let near = |v: f32| if (v - 1.0).abs() < 0.012 { 1.0 } else { v };
+                let (sx, sy) = (near(xf.sx * zoom), near(xf.sy * zoom));
+                let (mut dx, mut dy) = ((xf.x.of(w) + ox * (1.0 - sx)) * kx, (xf.y.of(h) + oy * (1.0 - sy)) * ky);
+                // 動かすだけのときは、ずらす量を画面の点にそろえる。中の文字が1つずつ別々に丸められて、ばらばらに揺れて見えるため
+                if sx == 1.0 && sy == 1.0 { (dx, dy) = ((dx * self.s).round() / self.s, (dy * self.s).round() / self.s); }
+                x += dx;
+                y += dy;
                 kx *= sx;
                 ky *= sy;
             }
@@ -390,11 +395,7 @@ impl Page {
                 g.map[2] -= f(roll[0]) * kx;
                 g.map[3] -= f(roll[1]) * ky;
             }
-            if c.pseudo == 0 && let Some(z) = self.plates.get(&c.node).map(Plate::zoom) && z != 1.0 {
-                // 板がふくらむときは、上に乗っている文字も一緒に大きくなる
-                let (cx, cy) = (x + r[2] * 0.5, y + r[3] * 0.5);
-                g.map = [kx * z, ky * z, cx + (g.map[2] - cx) * z, cy + (g.map[3] - cy) * z];
-            }
+            // ガラスの板がふくらんでも、上の文字は動かさない。4％の伸び縮みに合わせて文字を毎コマ作り直すと、字がふるえて見える
             self.geo[i] = g;
         }
     }
@@ -588,7 +589,7 @@ impl Page {
             let Some(node) = self.tree.get(n) else { continue };
             if ["row", "coRow", "stripitem"].iter().any(|c| node.is(c)) { self.press.push((n, x - r[0], y - r[1], 0.0)); }
             let on = self.lenses.contains_key(&n).then(|| self.choices(n).iter().position(|c| chain.contains(c))).flatten();
-            if let Some(p) = self.plates.get_mut(&n) { p.down(x, y, on.is_none_or(|i| self.lenses[&n].sel != i)); }
+            if let Some(p) = self.plates.get_mut(&n) { p.down(x, y, on.is_none(), on.is_none_or(|i| self.lenses[&n].sel != i)); }
             if let (Some(i), Some(l)) = (on, self.lenses.get_mut(&n)) { l.down(i, x - r[0], y - r[1]); }
         }
         self.chains(None, Some(chain));

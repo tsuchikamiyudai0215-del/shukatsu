@@ -266,6 +266,10 @@ impl Bench {
             std::thread::sleep(Duration::from_millis(6));
         }
     }
+    /// 決まった刻みで進める。何度やっても同じコマになる
+    fn tick(&mut self, ms: u64) {
+        for _ in 0..(ms * 120 / 1000).max(1) { self.core.step(1.0 / 120.0, 0.0); std::thread::sleep(Duration::from_millis(7)); }
+    }
     fn draw(&mut self) {
         let p = &mut *self.core.page.borrow_mut();
         p.paint(&mut self.scene);
@@ -289,7 +293,7 @@ impl Bench {
         let r = p.rect(id);
         ((r[0] + r[2] * 0.5) as f32, (r[1] + r[3] * 0.5) as f32)
     }
-    /// 手順：click=選び方 / hover=選び方 / down=選び方 / up= / wheel=送る量 / type=文字 / key=キーの名前 / js=コード / wait=ミリ秒 / shot=出力.png / dump=出力.txt:選び方 / ask=式
+    /// 手順：click=選び方 / hover=選び方 / down=選び方 / up= / wheel=送る量 / type=文字 / key=キーの名前 / js=コード / wait=ミリ秒 / tap=選び方 / tick=ミリ秒 / trace=出力:ミリ秒 / shot=出力.png / dump=出力.txt:選び方 / ask=式
     fn script(&mut self, steps: &[String]) {
         self.run(700);
         for st in steps {
@@ -301,6 +305,31 @@ impl Bench {
                     if k != "hover" { self.core.press(1); }
                     if k == "click" { self.run(40); self.core.release(); }
                     self.run(if k == "down" { 160 } else { 700 });
+                }
+                // 押して、待たずに離す。すべる途中のコマを撮るときに使う
+                "tap" => {
+                    let (x, y) = self.find(v);
+                    self.core.moved(x, y);
+                    self.tick(30);
+                    self.core.press(1);
+                    self.tick(30);
+                    self.core.release();
+                }
+                "tick" => self.tick(v.parse().unwrap_or(0)),
+                "trace" => {
+                    // 1コマごとの文字の置き場所を書き出す。文字が揺れていないかを数字で調べるため
+                    let (file, ms) = v.rsplit_once(':').expect("trace=出力:ミリ秒");
+                    let mut out = String::new();
+                    for n in 0..ms.parse::<u32>().unwrap_or(500) * 120 / 1000 {
+                        self.tick(9);
+                        let p = &mut *self.core.page.borrow_mut();
+                        p.paint(&mut self.scene);
+                        for t in self.scene.texts.iter().filter(|t| t.icon.is_none()) {
+                            let words: String = p.texts.labels[t.id].buf.lines.iter().map(|l| l.text()).collect();
+                            out += &format!("{n}\t{words}\t{:.3}\t{:.3}\t{:.4}\t{:.3}\n", t.x, t.y, t.scale, t.color[3]);
+                        }
+                    }
+                    std::fs::write(file, out).expect("書き出せません");
                 }
                 "move" => { let p: Vec<f32> = v.split(',').filter_map(|x| x.parse().ok()).collect(); self.core.moved(p[0], p[1]); self.run(60); }
                 "up" => { self.core.release(); self.run(500); }
@@ -359,17 +388,19 @@ fn main() {
             let (z, s) = size((2880, 1800), 2.0);
             let mut b = Bench::new(z, s, 43);
             b.run(1200);
-            let (mut cpu, mut all) = (Vec::new(), Vec::new());
+            let (mut cpu, mut all, mut moved) = (Vec::new(), Vec::new(), Vec::new());
             for i in 0..1200 {
                 let t = Instant::now();
                 sweep(&mut b.core, i as f32 / 120.0);
                 b.core.step(1.0 / 120.0, 0.0);
+                let m = t.elapsed();
                 b.draw();
                 let c = t.elapsed();
                 b.gfx.wait();
-                if i >= 120 { cpu.push(c.as_secs_f32() * 1000.0); all.push(t.elapsed().as_secs_f32() * 1000.0); }
+                if i >= 120 { moved.push(m.as_secs_f32() * 1000.0); cpu.push(c.as_secs_f32() * 1000.0); all.push(t.elapsed().as_secs_f32() * 1000.0); }
             }
             eprintln!("{} / {}×{}", b.gfx.adapter, z.0, z.1);
+            report("うち、動きと並べ直し", &mut moved);
             report("CPU の仕事", &mut cpu);
             report("描き終わるまで（CPU＋GPU）", &mut all);
         }

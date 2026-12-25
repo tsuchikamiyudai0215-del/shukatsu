@@ -43,7 +43,7 @@ fn sd(p: vec2f, half: vec2f, r: f32, n: f32) -> f32 {
   let q = abs(p) - half + r;
   let m = max(q, vec2f(0.0));
   var c = length(m);
-  if (n > 2.5) { c = pow(m.x * m.x * m.x * m.x + m.y * m.y * m.y * m.y, 0.25); }
+  if (n > 2.5) { let k = m * m; c = sqrt(length(k)); }
   return c + min(max(q.x, q.y), 0.0) - r;
 }
 fn over(top: vec4f, under: vec4f) -> vec4f { return top + under * (1.0 - top.a); }
@@ -66,8 +66,10 @@ fn over(top: vec4f, under: vec4f) -> vec4f { return top + under * (1.0 - top.a);
     let a = select(mix(0.0, 0.36, g / 0.52), mix(0.36, 1.0, (g - 0.52) / 0.48), g > 0.52) * v.glow.w;
     col = over(vec4f(a), col);
   }
-  // 全周の細い輪と、上の辺だけ明るい線
   let w = v.shadow.w;
+  // 縁から離れた内側には、輪も上の線も影も届かない。面積の大半なので、ここで済ませて軽くする
+  if (d < -(w + G.scale + 1.0)) { return col; }
+  // 全周の細い輪と、上の辺だけ明るい線
   let ring = clamp(d + w + 0.5, 0.0, 1.0) * step(1e-3, w);
   let lit = clamp(sd(p - vec2f(0.0, G.scale), half, r, v.shape.y) + 0.5, 0.0, 1.0);
   var rim = ring * v.edge.a;

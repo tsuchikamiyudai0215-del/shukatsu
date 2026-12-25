@@ -17,7 +17,7 @@ struct Glass {
   line: vec4f,     // 縁の線の太さ, 濃さ, 横へ引く曲がり x, y（検索の板）
   aim: vec4f,      // 光の向き x, y, 光がマウスへ寄る割合, まわりの色を拾う割合
   mirror: vec4f,   // 縁に映る量, 帯に映る量, 帯の深さ, 見る遠さ
-  extra: vec4f,    // 映り込みの柔らかさ, 予備
+  extra: vec4f,    // 映り込みの柔らかさ, いちばん外側の細い影の線の濃さ, 色付きのガラスの縁の薄れ
   glow: vec4f,     // 押した光：x, y, 半径, 強さ
   press: vec4f,    // 押している間の白い光：x, y, 半径, 濃さ
   fade: vec4f,     // 全体の濃さ, しずくの位置 x, 半径, 橋の柔らかさ
@@ -189,6 +189,8 @@ fn frosted_radial(q: vec2f, dq: f32, sigma: f32) -> vec3f {
 
   // 上の映り込み
   let top = (1.0 - smoothstep(-0.05, 0.75, ny)) * (1.0 - nx * 0.12) * L.top.x * 0.6 + L.top.y;
+  // 色付きのガラスは、後ろの絵の代わりに自分の色を使う
+  if (L.extra.z > 0.0) { glass = mix(L.surface.rgb, L.tint.rgb, 1.0 - edge * L.extra.z); }
   glass *= dim3(1.0 - vec3f(1.0, 1.0, 0.72) * top);
   // 止まっているつまみは、平らな色そのもの
   glass = mix(glass, L.tint.rgb, L.tint.w);
@@ -247,8 +249,6 @@ fn frosted_radial(q: vec2f, dq: f32, sigma: f32) -> vec3f {
   var rim_col = mix(vec3f(1.0), bounce, low * 0.6);
   rim_col = mix(rim_col, bounce * 0.6, behind * 0.85);
   glass += rim_col * (rim_line * rim_dir * L.rim.x + fresnel * front * L.rim.z * step(0.001, L.rim.x));
-  // 厚み：面取りの中を通る光。上の辺でいちばん明るく、内側へなだらかに消える
-  glass += vec3f(0.94, 0.97, 1.0) * (pow(edge, 2.4) * (0.30 + 0.70 * up + 0.22 * low) * L.extra.y);
   if (mirrors) {
     let differs = (seen - under) * 1.8;
     var much = max(max(abs(differs.r), abs(differs.g)), abs(differs.b));
@@ -264,7 +264,9 @@ fn frosted_radial(q: vec2f, dq: f32, sigma: f32) -> vec3f {
   if (L.glow.w > 0.0) {
     let gd = (local - L.glow.xy) / max(L.glow.z, 1.0);
     let lum = max(dot(glass, LUMA), 1e-4);
-    glass *= pow(lum, 1.0 / (1.0 + L.glow.w * exp(-dot(gd, gd)))) / lum;
+    let lit = pow(lum, 1.0 / (1.0 + L.glow.w * exp(-dot(gd, gd))));
+    // ほとんど黒い所の色は目に見えないほどの偏りなので、そのまま強めると青紫に光る。黒に近いほど、白い光にする
+    glass = mix(vec3f(lit), glass * lit / lum, smoothstep(0.03, 0.16, lum));
   }
   if (L.press.w > 0.0) {
     glass = mix(glass, vec3f(1.0), min(L.press.w * max(1.0 - length(local - L.press.xy) / max(L.press.z, 1e-3), 0.0), 1.0));
@@ -273,5 +275,6 @@ fn frosted_radial(q: vec2f, dq: f32, sigma: f32) -> vec3f {
   glass += vec3f(1.0, 0.92, 0.86) * smoothstep(0.72, 0.98, deep) * low * L.top.z;
   // 縁の線
   glass = mix(glass, vec3f(1.0), smoothstep(-L.line.x - aa, -L.line.x + aa, dist) * L.line.y);
+  if (L.extra.y > 0.0) { glass *= 1.0 - smoothstep(-L.at.w - aa, -L.at.w + aa, dist) * L.extra.y; }
   return mix(outside_col, vec4f(clamp(glass, vec3f(0.0), vec3f(1.0)), 1.0), mask) * L.fade.x;
 }

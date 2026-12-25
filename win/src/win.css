@@ -5,3 +5,9 @@
 .sw{width:70.8px;background:#303036}
 .sw::after{width:43.6px;border-radius:999px;box-shadow:none}
 .sw:checked::after{transform:translateX(23.2px)}
+
+/* すべるつまみは、列の中の文字を描き終えてから重ねる。基準にしないと、文字より先に描く番が来てつまみが出ない */
+.chiptrack{isolation:isolate}
+
+/* 秒は毎秒変わる。この PC の書体には数字の幅をそろえる仕組み（tabular-nums）が無く、「11」と「55」で横の s が動くので、いちばん広い2桁の幅を取っておく */
+.cd b[data-u=s]{min-width:1.065em}

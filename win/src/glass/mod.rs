@@ -106,15 +106,15 @@ pub struct Look { pub color: [f32; 3], pub tint: f32, pub blur: f32, pub line: f
 /// 下のタブバー。一覧の上に浮くので、ふだんは色を重ねずに軽くぼかして見せる
 pub fn tabbar() -> Plate { Plate::new(Look { color: [1.0 / 255.0, 1.0 / 255.0, 4.0 / 255.0], tint: 0.0, blur: 4.0, line: 0.22 }, Some(0.94)) }
 /// 詳細のタブ。中身が下をくぐるので、文字が重なって読めなくならないようによくぼかす
-pub fn tabs() -> Plate { Plate::new(Look { color: [1.0 / 255.0, 1.0 / 255.0, 4.0 / 255.0], tint: 0.62, blur: 8.0, line: 0.22 }, None) }
+pub fn tabs() -> Plate { Plate::new(Look { color: [1.0 / 255.0, 1.0 / 255.0, 4.0 / 255.0], tint: 0.82, blur: 8.0, line: 0.22 }, None) }
 /// 部品の種類ごとの板
 pub fn plate_for(k: crate::tree::Kind) -> Plate {
     use crate::tree::Kind;
     match k {
         // 押しているあいだだけ、黒に近い紺を濃くする。押した光が青紫に見える
-        Kind::Bar => Plate::new(Look { color: [1.0 / 255.0, 1.0 / 255.0, 4.0 / 255.0], tint: 0.45, blur: 3.0, line: 0.22 }, Some(0.94)),
-        Kind::Knob => Plate::new(Look { color: [0.95; 3], tint: 0.80, blur: 4.0, line: 0.0 }, None),
-        _ => Plate::new(Look { color: [58.0 / 255.0; 3], tint: 0.58, blur: 6.0, line: 0.10 }, None),
+        Kind::Bar => Plate::new(Look { color: [1.0 / 255.0, 1.0 / 255.0, 4.0 / 255.0], tint: 0.60, blur: 0.0, line: 0.22 }, Some(0.94)),
+        Kind::Knob => Plate::new(Look { color: [0.95; 3], tint: 0.86, blur: 6.0, line: 0.0 }, None),
+        _ => Plate::new(Look { color: [58.0 / 255.0; 3], tint: 0.82, blur: 8.0, line: 0.0 }, None),
     }
 }
 
@@ -143,12 +143,12 @@ impl Plate {
             flash: Flash::default(), light: Light::default(), held: false, drop: None, rect: [0.0, 0.0, 10.0, 10.0] }
     }
     fn from_mid(&self, x: f32, y: f32) -> (f32, f32) { (x - self.rect[0] - self.rect[2] * 0.5, y - self.rect[1] - self.rect[3] * 0.5) }
+    /// flash は板を明るく光らせるか。項目を選んだときは、元と同じく、着いたつまみの方だけが光る。
     /// light は白い光も灯すか。つまみの上を押したときは、つまみの方が灯る
-    pub fn down(&mut self, x: f32, y: f32, light: bool) {
+    pub fn down(&mut self, x: f32, y: f32, flash: bool, light: bool) {
         let (x, y) = self.from_mid(x, y);
         self.held = true;
-        self.flash.hit(x, y, (self.rect[2], self.rect[3]), false);
-        self.flash.held = true;
+        if flash { self.flash.hit(x, y, (self.rect[2], self.rect[3]), false); self.flash.held = true; }
         if light { (self.light.x, self.light.y, self.light.held) = (x, y, true); }
         self.since = -1.0;
     }
@@ -186,8 +186,10 @@ impl Plate {
         let d = self.drop.get_or_insert(Spring::at(if apart { 1.0 } else { 0.0 }));
         d.step(if apart { 1.0 } else { 0.0 }, if apart { DROP_OUT } else { DROP_IN }, dt)
     }
+    /// 光っているか、ふくらんでいるあいだ true
+    pub fn stirred(&self) -> bool { self.flash.lit() || self.light.glow.x > 0.004 || (self.zoom() - 1.0).abs() > 5e-4 }
     /// 1枚板のガラスに、この板の押した光を移す（1単位が 1px のとき）
-    pub fn light(&self, g: &mut Glass, _s: f32) {
+    pub fn light(&self, g: &mut Glass) {
         let l = self.light.value(self.rect[3]);
         g.glow = self.flash.value();
         g.press = l;
@@ -236,6 +238,14 @@ impl Plate {
     }
 }
 
+/// 色付きのガラス（元の tinted）。後ろは映さず、自分の色を縁に向かって薄くする
+pub fn tinted(g: &mut Glass, c: [f32; 3]) {
+    g.tint = [c[0], c[1], c[2], 0.0];
+    g.extra[2] = 0.2;
+    g.blur = [0.0; 4];
+    (g.mirror[0], g.mirror[1], g.line[1], g.aim[3]) = (0.0, 0.0, 0.0, 0.0);
+}
+
 /// 曇ったガラスの板（元の Dialog）の、部品ごとの違い
 #[derive(Clone, Copy)]
 pub struct Haze { pub tint: f32, pub blur: f32, pub line: f32, pub width: f32, pub pull: f32 }
@@ -265,35 +275,54 @@ pub fn pane(rect: [f32; 4], window: (f32, f32), radius: f32, squircle: bool, s: 
     }
 }
 
-/// 厚みのある1枚板のガラス（主役のカード・右の板）。長さは CSS の px
-#[derive(Clone, Copy)]
-pub struct Slab { pub color: [f32; 3], pub tint: f32, pub bevel: f32, pub bend: f32, pub rim: f32, pub line: f32, pub mirror: f32, /// 面取りの中を通る光の強さ（厚みの見え方）
-    pub thick: f32 }
-pub const CARD: Slab = Slab { color: [20.0 / 255.0; 3], tint: 0.90, bevel: 22.0, bend: 24.0, rim: 0.85, line: 0.16, mirror: 0.0, thick: 0.13 };
-pub const SIDE: Slab = Slab { color: [8.0 / 255.0; 3], tint: 0.90, bevel: 22.0, bend: 24.0, rim: 0.85, line: 0.16, mirror: 0.0, thick: 0.12 };
-/// 会社を選ぶ前の、空の右の板
-pub const EMPTY: Slab = Slab { color: [16.0 / 255.0; 3], tint: 0.90, bevel: 22.0, bend: 24.0, rim: 0.70, line: 0.14, mirror: 0.0, thick: 0.10 };
-/// 一覧の行。枚数が多いので、ぼかしも映り込みも使わず、縁の光と厚みだけで見せる
-pub const ROW: Slab = Slab { color: [18.0 / 255.0; 3], tint: 0.70, bevel: 16.0, bend: 18.0, rim: 0.80, line: 0.13, mirror: 0.0, thick: 0.15 };
-pub fn slab(rect: [f32; 4], radius: f32, squircle: bool, k: Slab, s: f32, ptr: Pointer) -> Glass {
+/// カードの縁の線（元の GlassCard）。白い線を引き、いちばん外側に細い影の線を重ねる
+pub const CARD_LINE: (f32, f32) = (0.95, 0.45);
+const OUTLINE: f32 = 0.17;
+/// 上の2本を重ねた結果を、1本の輪の色にしたもの（濃さ込み）。止まっているカードはこの輪で描く
+pub fn card_edge() -> [f32; 4] {
+    let a = 1.0 - (1.0 - CARD_LINE.1) * (1.0 - OUTLINE);
+    let c = CARD_LINE.1 * (1.0 - OUTLINE) / a;
+    [c, c, c, a]
+}
+/// 後ろに何も無いカード（元の GlassCard）。黒い地の上では、曲げて見せるものが無いので、平らな色と縁の線だけになる。
+/// 色は、地に重ね終えたもの
+pub fn card(rect: [f32; 4], radius: f32, squircle: bool, color: [f32; 3], s: f32) -> Glass {
+    let [x, y, w, h] = rect;
+    // 1単位を 1px とみなす
+    Glass {
+        at: [(x + w * 0.5) * s, (y + h * 0.5) * s, s, 1.0],
+        size: [w * 0.5, h * 0.5, radius, if squircle { 1.0 } else { 0.0 }],
+        bend: [0.0, 0.0, 0.0, 1.6],
+        tint: [color[0], color[1], color[2], 1.0],
+        surface: [5.0 / 255.0, 5.0 / 255.0, 5.0 / 255.0, 1.0],
+        depth: [22.0, 0.35, 1.0, 1.0],
+        rim: [0.0, 1.0, 0.0, 0.0],
+        line: [CARD_LINE.0, CARD_LINE.1, 0.0, 0.0],
+        aim: [0.0, -1.0, 0.0, 0.0],
+        mirror: [0.0, 0.0, 1.0, 0.0],
+        extra: [1.0, OUTLINE, 0.0, 0.0],
+        glow: [0.0, 0.0, 1.0, 0.0],
+        press: [0.0, 0.0, 1.0, 0.0],
+        ..Default::default()
+    }
+}
+/// 切り替えスイッチの、動いているつまみ。k は透けている割合
+pub fn knob(rect: [f32; 4], k: f32, s: f32, ptr: Pointer) -> Glass {
     let [x, y, w, h] = rect;
     let (cx, cy) = ((x + w * 0.5) * s, (y + h * 0.5) * s);
-    // 1単位を 1px とみなす。元の式は高さ 120 の板が基準なので、縁の太さは px で直に決める
     Glass {
         at: [cx, cy, s, 1.0],
-        size: [w * 0.5, h * 0.5, radius, if squircle { 1.0 } else { 0.0 }],
-        bend: [k.bend, 0.0, 0.14, 1.6],
-        // 段差の無いなめらかな絵しか後ろに無いので、縮めた絵は使わない
-        blur: [0.0; 4],
-        tint: [k.color[0], k.color[1], k.color[2], k.tint],
+        size: [w * 0.5, h * 0.5, h * 0.5, 0.0],
+        bend: [15.0, 0.0, 0.14, 1.6],
+        tint: [1.0, 1.0, 1.0, (1.0 - k).clamp(0.04, 1.0)],
         surface: [5.0 / 255.0, 5.0 / 255.0, 5.0 / 255.0, 1.0],
-        depth: [k.bevel, 1.0, 1.0, 1.15],
-        rim: [k.rim, 0.55, 0.05, 0.06],
+        depth: [13.0, 1.0, 1.0, 1.15],
+        rim: [0.62, 0.55, 0.05, 0.06],
         top: [0.0, 0.0, 0.06, 0.0],
-        line: [0.7, k.line, 0.0, 0.0],
+        line: [0.7, 0.30 * k, 0.0, 0.0],
         aim: ptr.aim(cx, cy, 0.4),
-        mirror: [k.mirror, k.mirror, 12.0, 24.0],
-        extra: [10.0, k.thick, 0.0, 0.0],
+        mirror: [0.0, 0.0, 12.0, 24.0],
+        extra: [10.0, 0.0, 0.0, 0.0],
         glow: [0.0, 0.0, 1.0, 0.0],
         press: [0.0, 0.0, 1.0, 0.0],
         ..Default::default()
@@ -444,8 +473,12 @@ impl Lens {
         let [x, w] = self.target();
         if !self.active { Some((x, w, 1.0)) } else { (self.apart && self.fade > 0.0).then_some((x, w, self.fade)) }
     }
-    /// つまみがすりガラスになっている割合。上の文字はこの濃さで出す（1 なら平らな板と同じ）
-    pub fn frost(&self) -> f32 { 1.0 - self.press.x.clamp(0.0, 1.0) }
+    /// 上に重ねる、くっきりした文字の濃さ（1 なら平らな板と同じ）。つまみがすりガラスになるほど濃くする。
+    /// 着く前に出すと、曲がって見える下の文字と二重になるので、項目の真ん中に近づいてから出す
+    pub fn frost(&self) -> f32 {
+        let [x, w] = self.target();
+        (1.0 - self.press.x.clamp(0.0, 1.0)) * (1.0 - smooth(0.04, 0.25, (self.x.x - x).abs() / w.max(1.0)))
+    }
     pub fn moving(&self) -> bool { self.active }
 
     /// 箱の左上 ox, oy と、板のふくらみ（真ん中 pivot を中心に zoom 倍）から、つまみのガラスを組み立てる

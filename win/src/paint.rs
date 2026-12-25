@@ -17,6 +17,17 @@ const WHITE: Rgba = [1.0; 4];
 const PANE: Rgba = [2.0 / 255.0, 2.0 / 255.0, 2.0 / 255.0, 1.0];
 const SIDE: Rgba = [8.0 / 255.0, 8.0 / 255.0, 8.0 / 255.0, 1.0];
 
+/// 主役のカードの色。元の GlassCard の #262626・濃さ 0.62 を、画面の地に重ねたもの
+const CARD: Rgba = [25.5 / 255.0, 25.5 / 255.0, 25.5 / 255.0, 1.0];
+
+/// 重ねた塗りを、地の上で平らな1色にまとめる。元のカードと同じく、面の中に濃淡を付けない
+fn flat(bg: &[Paint]) -> Rgba {
+    bg.iter().rev().fold(PAGE, |under, p| match p {
+        Paint::Color(c) => over(*c, under),
+        Paint::Linear(_, s) if !s.is_empty() => { let (a, b) = (s[0].1, s[s.len() - 1].1); over([0, 1, 2, 3].map(|i| (a[i] + b[i]) * 0.5), under) }
+        _ => under,
+    })
+}
 fn fade(c: Rgba, a: f32) -> Rgba { [c[0], c[1], c[2], c[3] * a] }
 fn blank() -> Shape { bytemuck::Zeroable::zeroed() }
 
@@ -53,23 +64,10 @@ impl Pen<'_> {
         if let Some(Step::Glass(r)) = self.out.steps.last_mut() && r.end == n && !self.out.glasses[r.clone()].iter().any(|o| touch(o, &g)) { r.end = n + 1; return; }
         self.out.steps.push(Step::Glass(n..n + 1));
     }
-    /// 一覧の行のガラス。前の行までに描いたものと重ならないので、同じ段にまとめて、後ろの絵を1回だけ写す
-    fn under(&mut self, g: Glass) {
-        let n = self.out.glasses.len();
-        let (w, h) = (g.size[0] * g.at[2], g.size[1] * g.at[2]);
-        let r = [g.at[0] - w, g.at[1] - h, g.at[0] + w, g.at[1] + h];
-        let off = |b: &[f32; 4]| b[0] >= r[2] || b[2] <= r[0] || b[1] >= r[3] || b[3] <= r[1];
-        let at = self.out.steps.iter().rposition(|s| matches!(s, Step::Glass(_) | Step::Lens { .. }));
-        if let Some(k) = at && let Step::Glass(q) = &self.out.steps[k] && q.end == n && !self.out.glasses[q.clone()].iter().any(|o| touch(o, &g)) {
-            let (mut a, mut b) = (self.from.0, self.from.1);
-            for s in &self.out.steps[k..] { if let Step::Draw { shapes, texts } = s { a = a.min(shapes.start as usize); b = b.min(texts.start); } }
-            if self.out.shapes[a..].iter().all(|s| off(&[s.rect[0].max(s.clip[0]), s.rect[1].max(s.clip[1]), (s.rect[0] + s.rect[2]).min(s.clip[2]), (s.rect[1] + s.rect[3]).min(s.clip[3])])) && self.out.boxes[b..].iter().all(off) {
-                self.out.glasses.push(g);
-                if let Step::Glass(q) = &mut self.out.steps[k] { q.end = n + 1; }
-                return;
-            }
-        }
-        self.glass(g);
+    /// 止まっているカード（元の GlassCard を、黒い地の上で計算した結果）。平らな色に、縁の線を1本だけ引く
+    fn card(&mut self, base: Shape, color: Rgba, glow: [f32; 4]) {
+        let e = glass::card_edge();
+        self.shape(Shape { c0: color, c1: color, shadow: [0.0, 0.0, 0.0, (glass::CARD_LINE.0 * self.s).max(1.0)], edge: fade(e, color[3]), glow, ..base });
     }
     /// 画面の点にそろえた四角。文字の横の細い線がにじまないようにする
     fn snap(&self, r: [f32; 4], whole: bool) -> [f32; 4] {
@@ -186,8 +184,7 @@ impl Page {
             // 切り替えのつまみ。押しているあいだと動いているあいだは、ふくらんで透明なガラスになる
             let k = p.x.clamp(0.0, 1.1);
             let q = grow(g.r, 1.0 + 0.42 * k);
-            let look = glass::Slab { color: [1.0; 3], tint: (1.0 - k).clamp(0.04, 1.0), bevel: 13.0, bend: 15.0, rim: 0.62, line: 0.30 * k, mirror: 0.0, thick: 0.0 };
-            let mut gl = glass::slab(q, q[3] * 0.5, false, look, self.s, self.pointer());
+            let mut gl = glass::knob(q, k, self.s, self.pointer());
             gl.fade[0] = g.alpha;
             gl.clip = g.clip.map(|v| v * self.s);
             return pen.glass(gl);
@@ -200,22 +197,16 @@ impl Page {
         let radius = (st.radius.of(c.r[2].min(c.r[3])) * g.k[0]).min(g.r[2].min(g.r[3]) * 0.5) * s;
         let n = if st.squircle { 4.0 } else { 2.0 };
         let row = c.pseudo == 0 && self.tree.get(c.node).is_some_and(|n| n.is("row"));
-        if row {
-            // 行も本物のガラス。面取りの縁で光を受けて厚みを見せ、色はその上に重ねる
-            let mut gl = glass::slab(g.r, radius / s, st.squircle, glass::ROW, s, self.pointer());
-            gl.fade[0] = g.alpha;
-            gl.clip = clip;
-            pen.under(gl);
-        }
-        if c.pseudo == 0 && self.tree.get(c.node).is_some_and(|n| n.attr("id") == Some("side") && !n.kids.iter().any(|k| self.tree.get(*k).is_some_and(|k| k.is("card")))) {
-            // 会社を選ぶ前の右の板も、選んだあとと同じガラスにする
-            let mut gl = glass::slab(g.r, radius / s, st.squircle, glass::EMPTY, s, self.pointer());
-            gl.fade[0] = g.alpha;
-            gl.clip = clip;
-            return pen.glass(gl);
-        }
         let base = Shape { rect, clip, shape: [radius, n, 0.0, 0.0], more: [0.0, 1.0, 0.0, 0.0], ..blank() };
-        let a = if row { g.alpha * 0.85 } else { g.alpha };
+        let a = g.alpha;
+        // 会社を選ぶ前の右の板も、選んだあとと同じカードにする
+        let empty = c.pseudo == 0 && self.tree.get(c.node).is_some_and(|n| n.attr("id") == Some("side") && !n.kids.iter().any(|k| self.tree.get(*k).is_some_and(|k| k.is("card"))));
+        if row || empty {
+            let glow = self.glow(c.node, rect);
+            let f = if empty { SIDE } else { flat(&look.bg) };
+            pen.card(base, fade(f, a), glow);
+            return self.outline(pen, st, rect, radius, n, clip, a);
+        }
         let on = self.tree.get(c.node).is_some_and(|n| n.is("on"));
 
         // 影は、板そのものの外側だけに出る
@@ -259,12 +250,9 @@ impl Page {
             if let Some((w, c)) = rings.first() { l.shadow[3] = *w; l.edge = fade(*c, a); }
             for (w, c) in rings.iter().skip(1) { layers.push(Shape { shadow: [0.0, 0.0, 0.0, *w], edge: fade(*c, a), ..base }); }
         }
-        if let Some(p) = self.press.iter().rev().find(|p| p.0 == c.node) && c.pseudo == 0 {
+        if c.pseudo == 0 && self.press.iter().any(|p| p.0 == c.node) {
             if layers.is_empty() { layers.push(base); }
-            let k = p.3 / 0.72;
-            let grow = 0.15 + 0.85 * (1.0 - (1.0 - k).powi(3));
-            let e = if k < 0.18 { k / 0.18 } else if k < 0.55 { glass::lerp(1.0, 0.75, (k - 0.18) / 0.37) } else { 0.75 * (1.0 - (k - 0.55) / 0.45) };
-            layers.last_mut().unwrap().glow = [rect[0] + p.1 * s, rect[1] + p.2 * s, 210.0 * grow * s, 0.30 * e];
+            layers.last_mut().unwrap().glow = self.glow(c.node, rect);
         }
         // つまみの下になる項目は、地の色をつまみの側で描く
         if let Some(t) = track && t.items.last().is_some_and(|x| x.0 == c.node) && c.pseudo == 0 {
@@ -283,6 +271,14 @@ impl Page {
             }
         }
         self.outline(pen, st, rect, radius, n, clip, a);
+    }
+    /// 押した所から広がる光（x, y, 半径, 強さ）
+    fn glow(&self, id: u32, rect: [f32; 4]) -> [f32; 4] {
+        let Some(p) = self.press.iter().rev().find(|p| p.0 == id) else { return [0.0; 4] };
+        let k = p.3 / 0.72;
+        let grow = 0.15 + 0.85 * (1.0 - (1.0 - k).powi(3));
+        let e = if k < 0.18 { k / 0.18 } else if k < 0.55 { glass::lerp(1.0, 0.75, (k - 0.18) / 0.37) } else { 0.75 * (1.0 - (k - 0.55) / 0.45) };
+        [rect[0] + p.1 * self.s, rect[1] + p.2 * self.s, 210.0 * grow * self.s, 0.30 * e]
     }
     fn outline(&self, pen: &mut Pen, st: &Style, r: [f32; 4], radius: f32, n: f32, clip: [f32; 4], a: f32) {
         let (w, off, c) = st.outline;
@@ -309,33 +305,35 @@ impl Page {
             let r = [whole[0] + 10.0 * s, whole[1] + 10.0 * s, whole[2] - 20.0 * s, whole[3] - 20.0 * s];
             pen.shape(Shape { rect: r, clip: [-1e5, -1e5, 1e5, 1e5], shape: [radius * s, n, 0.0, 0.0], shadow: [if k == Kind::Toast { 28.0 } else { 56.0 } * s, 20.0 * s, 0.8 * g.alpha, 0.0], more: [0.0, 1.0, 0.0, 0.0], ..blank() });
         }
+        // 後ろに何も無いカードは、動いているあいだだけガラスの式で描き、止まっているときは同じ見た目の四角で済ませる
+        let plate = self.plates.get(&id).filter(|_| k == Kind::Card);
+        let swell = plate.map_or(1.0, |p| p.zoom());
+        // 色の付いたカード（記録の選考中・合格など）は、その色のガラスにする
+        let stat = st.vars.contains_key("--glass-tint") && st.vars.contains_key("--stat") && look.color[3] > 0.0;
+        let fill = match look.bg.first() { Some(Paint::Linear(_, p)) if stat => over(p[0].1, PAGE), _ => CARD };
+        if side || (k == Kind::Card && !plate.is_some_and(|p| p.stirred())) {
+            let base = Shape { rect: whole, clip: g.clip.map(|v| v * s), shape: [radius * s, n, 0.0, 0.0], more: [0.0, 1.0, 0.0, 0.0], ..blank() };
+            pen.card(base, fade(if side { SIDE } else { fill }, g.alpha), [0.0; 4]);
+            self.outline(pen, st, whole, radius * s, n, base.clip, g.alpha);
+            return true;
+        }
         let mut gl = match k {
             Kind::Chips => return true,
-            Kind::Pane if side => glass::slab(g.r, radius, st.squircle, glass::SIDE, s, ptr),
             Kind::Pane => glass::pane(g.r, self.size, radius, st.squircle, s, glass::PANE),
             Kind::Menu => glass::pane(g.r, self.size, radius, st.squircle, s, glass::MENU),
             // 今のアプリのガラスと同じく、端は半円にする
             Kind::Toast => glass::pane(g.r, self.size, radius, false, s, glass::TOAST),
             Kind::Badge => glass::pane(g.r, self.size, radius, st.squircle, s, glass::MENU),
-            Kind::Card => {
-                // 色の付いたカードは、その色のガラスにする
-                let tint = st.vars.get("--glass-tint").map(|_| look.color).filter(|_| st.vars.contains_key("--stat")).unwrap_or([0.0; 4]);
-                let mut l = glass::CARD;
-                if tint[3] > 0.0 && let Some(Paint::Linear(_, p)) = look.bg.first() { let c = over(p[0].1, PAGE); l.color = [c[0], c[1], c[2]]; }
-                let z = self.plates.get(&id).map_or(1.0, |p| p.zoom());
-                let q = grow(g.r, z);
-                let mut o = glass::slab(q, radius * z, st.squircle, l, s, ptr);
-                if let Some(p) = self.plates.get(&id) { p.light(&mut o, s); }
-                o
-            }
+            Kind::Card => glass::card(grow(g.r, swell), radius * swell, st.squircle, [fill[0], fill[1], fill[2]], s),
             _ => {
                 let Some(p) = self.plates.get(&id) else { return false };
                 let mut o = p.glass(s, ptr);
                 let bg = look.bg.iter().find_map(|b| if let Paint::Color(c) = b { Some(*c) } else { None });
-                if matches!(k, Kind::Button) && let Some(c) = bg && accent(c) { (o.tint, o.aim[3]) = ([c[0], c[1], c[2], 0.92], 0.5); }
+                if matches!(k, Kind::Button) && let Some(c) = bg && accent(c) { glass::tinted(&mut o, [c[0], c[1], c[2]]); }
                 o
             }
         };
+        if let Some(p) = plate { p.light(&mut gl); }
         gl.fade[0] = g.alpha;
         gl.clip = g.clip.map(|v| v * s);
         pen.glass(gl);
@@ -354,8 +352,7 @@ impl Page {
             let (h, x, y) = (l.row[1], g.r[0] + mx + (cx - mx) * z, g.r[1] + my + (l.row[0] - my) * z);
             let r = pen.snap([x - w * 0.5 * z, y - h * 0.5 * z, w * z, h * z], z == 1.0);
             let sh = pen.plain(r, g.clip, fade(PICKED, a * g.alpha), h * 0.5 * z);
-            // 平らな板にも、上の辺に細い光を入れて、ガラスの一枚に見せる
-            pen.shape(Shape { shape: [sh.shape[0], 2.0, 0.16 * a * g.alpha, 0.0], ..sh });
+            pen.shape(sh);
         }
     }
     /// すべっているつまみ。下の文字を曲げて見せ、その上に選んだ文字を薄く重ねる

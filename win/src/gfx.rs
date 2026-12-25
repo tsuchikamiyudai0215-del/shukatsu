@@ -39,7 +39,14 @@ pub struct Glass {
 }
 impl Glass {
     /// 縮めた絵を何段使うか。ぼかしも映り込みも無いガラスは、縁のにじみの分だけでよい
-    fn steps(&self) -> usize { if self.blur[2] > 0.0 || self.mirror[1] > 0.0 { usize::MAX } else if self.blur[1] > 0.0 { 3 } else { 0 } }
+    fn steps(&self) -> usize {
+        // glass.wgsl が読む段と同じ式。すりガラスは広がりから、映り込みは柔らかさから決まる
+        let s = self.at[2];
+        let frost = if self.blur[2] > 0.0 { (self.blur[2] * self.depth[2].max(1.0) * 0.8 * s).max(1.0).log2() } else { 0.0 };
+        let mirror = if self.mirror[0] + self.mirror[1] > 0.0 { (self.extra[0] * s).max(1.0).log2() } else { 0.0 };
+        let edge = if self.blur[0].max(self.blur[1]) > 0.0 { 3.0 } else { 0.0 };
+        frost.max(mirror).max(edge).ceil() as usize
+    }
     /// 後ろを読む範囲（左, 上, 右, 下）。ぼかしと映り込みが届く所まで
     fn reads(&self) -> [f32; 4] {
         let m = (self.blur[2] * 4.0).max(self.mirror[3] * 4.0).max(self.bend[0]) * self.at[2] + 24.0;
