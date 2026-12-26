@@ -41,6 +41,7 @@ use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, NamedKey};
+use winit::platform::windows::WindowAttributesExtWindows;
 use winit::window::{CursorIcon, Fullscreen, Theme, Window, WindowId};
 
 fn instance() -> wgpu::Instance {
@@ -282,7 +283,7 @@ fn key_name(k: &Key) -> Option<String> {
 impl App {
     /// 窓を作って、1枚目を描いてから見せる
     fn open(&mut self, el: &ActiveEventLoop) {
-        let mut attrs = Window::default_attributes().with_title("就活").with_theme(Some(Theme::Dark)).with_visible(false).with_window_icon(badge())
+        let mut attrs = Window::default_attributes().with_title("就活").with_theme(Some(Theme::Dark)).with_visible(false).with_window_icon(badge(true)).with_taskbar_icon(badge(false))
             .with_inner_size(LogicalSize::new(1280.0, 820.0)).with_min_inner_size(LogicalSize::new(360.0, 480.0));
         if let Some((at, size, full)) = self.seat { attrs = attrs.with_position(at).with_inner_size(size).with_maximized(full); }
         if self.live.is_some() {
@@ -335,11 +336,11 @@ impl App {
         if let Some(w) = &self.win { w.window.set_visible(true); w.window.request_redraw(); self.redraw_sent = true; }
     }
 }
-/// 窓とタスクバーに出る印
-fn badge() -> Option<winit::window::Icon> {
-    let i = image::load_from_memory(include_bytes!("../../v2/icons/icon-192.png")).ok()?.into_rgba8();
-    let (w, h) = i.dimensions();
-    winit::window::Icon::from_rgba(i.into_raw(), w, h).ok()
+/// 窓に出る小さい印と、タスクバーに出る大きい印。Windows に縮めさせると粗くなるので、使う大きさで渡す
+fn badge(small: bool) -> Option<winit::window::Icon> {
+    let n = desk::icon_side(small);
+    let i = image::load_from_memory(include_bytes!("../../v2/icons/icon-192.png")).ok()?.resize_exact(n, n, image::imageops::FilterType::Lanczos3).into_rgba8();
+    winit::window::Icon::from_rgba(i.into_raw(), n, n).ok()
 }
 
 impl ApplicationHandler for App {

@@ -94,7 +94,8 @@ const L1 = {
    * 溝やまとまった操作の板（タブバー・区分・詳細のタブ）。指で引っぱられて伸びないようにする。
    * ガラスの縁の光は上向きに当たらないので、黒い地の上だと上の辺が消えて見える。光の向きに頼らない細い線を1本入れる
    */
-  bar: (extra) => ({ material: 'clear', pull: false, optics: BAR_RIM, ...extra }),
+  /* 溝は決まった px、つまみは割合でふくらむので、そのままだと横に長い溝では左右の隙間だけが無くなる。同じ割合でふくらませる（even） */
+  bar: (extra) => ({ material: 'clear', pull: false, even: true, optics: BAR_RIM, ...extra }),
   /** お知らせ（Toast）。ライブラリの Toast のまま */
   toast: () => ({ material: 'clear', tint: PANE_TINT, blur: PANE_BLUR, swell: false, slack: TOAST_SLACK, optics: paneOptics() }),
   /** 止まった小さな札（「更新中…」） */

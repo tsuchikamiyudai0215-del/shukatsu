@@ -2,6 +2,7 @@
 use crate::text::{Placed, Texts, color};
 use bytemuck::{Pod, Zeroable};
 use glyphon::{Buffer as Words, Cache, ContentType, CustomGlyph, RasterizedCustomGlyph, ColorMode, Resolution, SwashCache, TextArea, TextAtlas, TextBounds, TextRenderer, Viewport};
+use std::collections::HashMap;
 use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::Arc;
@@ -79,7 +80,7 @@ pub struct Pic {
     pub clip: [f32; 4],
     /// 切り抜く形（左, 上, 幅, 高さ）
     pub hole: [f32; 4],
-    /// 濃さ, 色を抜く割合, 切り抜く形の角の丸み, 予備
+    /// 濃さ, 色を抜く割合, 切り抜く形の角の丸み, 縮めておく幅（点の数。0 ならそのまま）
     pub more: [f32; 4],
 }
 /// 番号で引く絵。画面のコードを読み直すと番号が振り直されるので、いつのものかの印を付けておく
@@ -162,8 +163,8 @@ pub struct Gfx {
     inst: Buffer,
     picture: RenderPipeline,
     pic_buf: Buffer,
-    /// 画像の番号で引く
-    pics: Vec<BindGroup>,
+    /// 画像の番号と、縮めた幅で引く
+    pics: HashMap<(u16, u16), BindGroup>,
     pic_scratch: Vec<Pic>,
     glyph_scratch: Vec<CustomGlyph>,
     last_globals: [u32; 4],
@@ -288,7 +289,7 @@ impl Gfx {
         warm_atlas(&device, &queue, &mut atlas, &mut viewport, &mut layers[0], &mut swash, &empty);
         Ok(Self {
             shape: make(SRC_SHAPE, LayoutKind::Shape, &l_shape, "vs", "fs", pre),
-            picture: make(SRC_PIC, LayoutKind::Pic, &l_pic, "vs", "fs", pre), pic_buf, pics: Vec::new(), pic_scratch: Vec::new(), glyph_scratch: Vec::new(),
+            picture: make(SRC_PIC, LayoutKind::Pic, &l_pic, "vs", "fs", pre), pic_buf, pics: HashMap::new(), pic_scratch: Vec::new(), glyph_scratch: Vec::new(),
             last_globals: [0; 4], last_shapes: Vec::new(), last_pics: Vec::new(), last_glasses: Vec::new(), glass_scratch: Vec::new(), redrew_scratch: Vec::new(), bg_cache: BgCache::default(), era: 0,
             down: make(SRC_GLASS, LayoutKind::Glass, &l_glass, "full", "down", None),
             blit: make(SRC_GLASS, LayoutKind::Glass, &l_glass, "full", "blit", None),
@@ -380,21 +381,18 @@ impl Gfx {
         }
     }
 
-    /// 画像を GPU に渡す。小さく描いてもぎざぎざしないように、半分ずつ縮めた写しも付ける
-    fn upload(&self, i: &image::RgbaImage) -> BindGroup {
-        let (w, h) = i.dimensions();
-        let levels = w.max(h).ilog2() + 1;
-        let tex = self.device.create_texture(&TextureDescriptor { label: Some("picture"), size: Extent3d { width: w, height: h, depth_or_array_layers: 1 }, mip_level_count: levels, sample_count: 1,
+    /// 画像を、画面に出す幅ちょうどに縮めて GPU に渡す。半分ずつ縮めた写しを混ぜると、小さいロゴの文字がぼやける
+    fn upload(&self, i: &image::RgbaImage, wide: u16) -> BindGroup {
+        let (iw, ih) = i.dimensions();
+        let (w, h) = if wide == 0 || wide as u32 >= iw { (iw, ih) } else { (wide as u32, ((ih * wide as u32) as f32 / iw as f32).round().max(1.0) as u32) };
+        let tex = self.device.create_texture(&TextureDescriptor { label: Some("picture"), size: Extent3d { width: w, height: h, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1,
             dimension: TextureDimension::D2, format: TextureFormat::Rgba8Unorm, usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST, view_formats: &[] });
         // 透けた所の色が縁ににじまないように、先に濃さをかけておく
         let mut now = i.clone();
         for p in now.pixels_mut() { let a = p.0[3] as u32; for c in &mut p.0[..3] { *c = ((*c as u32 * a + 127) / 255) as u8; } }
-        for level in 0..levels {
-            let (w, h) = ((w >> level).max(1), (h >> level).max(1));
-            if level > 0 { now = image::imageops::resize(&now, w, h, image::imageops::FilterType::Triangle); }
-            self.queue.write_texture(TexelCopyTextureInfo { texture: &tex, mip_level: level, origin: Origin3d::ZERO, aspect: TextureAspect::All }, &now,
-                TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: None }, Extent3d { width: w, height: h, depth_or_array_layers: 1 });
-        }
+        if (w, h) != (iw, ih) { now = image::imageops::resize(&now, w, h, image::imageops::FilterType::Lanczos3); }
+        self.queue.write_texture(TexelCopyTextureInfo { texture: &tex, mip_level: 0, origin: Origin3d::ZERO, aspect: TextureAspect::All }, &now,
+            TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: None }, Extent3d { width: w, height: h, depth_or_array_layers: 1 });
         let view = tex.create_view(&Default::default());
         self.device.create_bind_group(&BindGroupDescriptor { label: None, layout: &self.tex_layout, entries: &[
             BindGroupEntry { binding: 0, resource: BindingResource::TextureView(&view) },
@@ -419,7 +417,15 @@ impl Gfx {
             }
             self.era = art.era;
         }
-        while self.pics.len() < art.pics.len() { let b = self.upload(&art.pics[self.pics.len()]); self.pics.push(b); }
+        for (id, p) in &scene.pics {
+            let key = (*id, p.more[3] as u16);
+            if !self.pics.contains_key(&key) && let Some(i) = art.pics.get(*id as usize) {
+                // 倍率を何度も変えると写しがたまる。描くたびに要る分は作り直せるので、多すぎたら捨てる
+                if self.pics.len() > 600 { self.pics.clear(); }
+                let b = self.upload(i, key.1);
+                self.pics.insert(key, b);
+            }
+        }
         let icons = &art.icons;
         let has_lens = scene.steps.iter().any(|s| matches!(s, Step::Lens { .. }));
         self.fit(size, has_lens);
@@ -568,7 +574,8 @@ impl Gfx {
             p.draw(0..4, r.clone());
         };
         let pics = |p: &mut RenderPass, r: &Range<u32>| for i in r.clone() {
-            let Some(b) = self.pics.get(scene.pics[i as usize].0 as usize) else { continue };
+            let (id, pic) = &scene.pics[i as usize];
+            let Some(b) = self.pics.get(&(*id, pic.more[3] as u16)) else { continue };
             p.set_pipeline(&self.picture);
             p.set_bind_group(0, &self.globals_bind, &[]);
             p.set_bind_group(1, b, &[]);

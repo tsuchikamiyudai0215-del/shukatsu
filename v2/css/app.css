@@ -367,10 +367,15 @@ input,textarea{-webkit-user-select:text;user-select:text}
 .grab{width:40px;height:5px;background:rgba(255,255,255,.3);border-radius:3px;margin:0 auto 16px;
   transition:background .2s var(--ease);flex:0 0 auto}
 .card.drag .grab{background:rgba(255,255,255,.7)}
-/* 閉じるとき、暗幕はカードがほぼ下へ抜けてから薄くする。カードは暗幕の中にあるので、すぐ薄くすると
-   画面の途中でカードまで半透けになり、後ろの一覧と重なって残像に見える */
+/* 検索の板は下へ滑らないので、暗幕ごと薄くして消す */
 .sheet.out{opacity:0;transition:opacity .16s var(--ease) .14s}
-.sheet.out .card{transform:translate3d(0,100%,0) scale(.97);transition:transform .3s var(--out)}
+/* 下から出るカードを閉じるときは、暗幕の色だけを薄くし、カードは薄くせずに下へ送りきる。カードは暗幕の中にあるので、
+   暗幕ごと薄くすると、まだ画面の途中にいるカードまで半透けになり、後ろの一覧と重なって残像に見える */
+@media (max-width:819.98px){
+  .sheet.out:not(.spot){opacity:1;background:rgba(0,0,0,0);transition:background-color .16s var(--ease) .14s}
+}
+/* カードの下には余白と安全域があるので、自分の高さより少し多く送る。ちょうどだと上の端が画面に残ったまま消える */
+.sheet.out .card{transform:translate3d(0,107%,0) scale(.97);transition:transform .3s var(--out)}
 .sheet .card.drag{transition:none}
 .sheet .card.spring{transition:transform .58s var(--spring)}
 .sheet .card.fly{transition:transform .26s var(--out);will-change:transform;backface-visibility:hidden}
@@ -863,7 +868,7 @@ input[type="date"],input[type="time"]{
    本来の位置までスクロールしたら、そこに収まる。後ろの文字と重ならないよう、上を板の色でぼかす */
 /* 中身の欄は下に 32px の余白があり、貼り付く位置はその上になる。そのぶん下げて、板の下の端まで埋める */
 /* 帯の色（--l2-veil）はシートの地と同じにする。ガラスのシートでは、下で地の黒に合わせる */
-/* 帯は欄の左右の余白まで広げる。中身の幅で止めると、ガラスのシートは地の黒より少し明るいので、帯の四角が縁になって見える */
+/* 帯は欄の左右の余白まで広げる。中身の幅で止めると、ふくらんだボタンの端が帯の外に出る */
 .primary{position:sticky;bottom:-32px;z-index:3;margin:14px 0 -20px;padding:12px 0 20px}
 .primary::before{content:'';position:absolute;inset:0 -16px 0 -12px;z-index:-2;pointer-events:none;
   background:linear-gradient(180deg,transparent 0%,var(--l2-veil) 18px)}
@@ -873,7 +878,9 @@ input[type="date"],input[type="time"]{
 @supports (animation-timeline: view()){
   .card{timeline-scope:--after-primary}
   .primary + *{view-timeline:--after-primary block}
-  .primary::before{animation:veilStuck linear both;animation-timeline:--after-primary;animation-range:entry 0px entry 24px}
+  /* 貼り付いている間は、欄の下の端まで帯を延ばす（はみ出した分は欄が切る）。ボタンのすぐ下で止めると、
+     そこから下だけカードが急に明るく出て、帯の下の端が四角い縁に見える */
+  .primary::before{bottom:-40px;animation:veilStuck linear both;animation-timeline:--after-primary;animation-range:entry 0px entry 24px}
 }
 @keyframes veilStuck{from{opacity:1}to{opacity:0}}
 /* 帯は下の余白（20px）まで塗るので、すぐ下のカードがそこにもぐると、上の角が帯に隠れて欠けて見える。
@@ -1159,9 +1166,9 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 .tabs .tabseg[data-glass-lens] button{border-bottom:none;border-radius:999px;padding:7px 14px;margin:0;
   position:relative;isolation:isolate;font-weight:600}
 
-/* シート（L2 のガラス）の地は、ほぼ黒（実測 rgb(5,5,6)）。いちばんよく押すボタンの下の帯をその色にそろえ、
-   灰色の板が浮かずに、後ろを流れる中身だけが隠れるようにする */
-[data-glass-look="pane"][data-glass-ready]{--l2-veil:rgba(5,5,5,.88)}
+/* シート（L2 のガラス）の地は、ほぼ黒（実測 rgb(0〜3)）。いちばんよく押すボタンの下の帯は真っ黒にして、
+   後ろを流れる中身だけを隠す。少しでも地より明るいと、帯の形が四角く浮いて見える */
+[data-glass-look="pane"][data-glass-ready]{--l2-veil:rgba(0,0,0,.88)}
 /* ボタン：ライブラリのボタンは丸い端（rounded-full） */
 .glass-on .big,.glass-on .gh{border-radius:999px}
 /* 「取り消す」のお知らせ：Toast のガラスに合わせて丸い端 */

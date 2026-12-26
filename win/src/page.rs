@@ -655,7 +655,10 @@ impl Page {
                 else if flags & F_TABSEG != 0 { crate::glass::tabs() }
                 else { crate::glass::plate_for(kind) }
             });
-            if is_new { p.still = kind == Kind::Card && !self.tree.get(id).is_some_and(|n| n.is("hero")); }
+            if is_new {
+                p.still = kind == Kind::Card && !self.tree.get(id).is_some_and(|n| n.is("hero"));
+                p.even = kind == Kind::Bar;
+            }
             let was_stirred = p.stirred();
             if p.rect != r { p.rect = r; glass_changed = true; }
             let mut b = p.step(self.tree.hover.contains(&id), dt);

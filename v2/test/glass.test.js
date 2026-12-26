@@ -388,6 +388,35 @@ test('見た目の土台：面の色は無彩色の段、重なりは6段の変�
   assert.match(css, /:focus-visible\{\s*outline:2px solid var\(--focus-ring\)/);
 });
 
+test('つまみ：ふつうに押したくらいでは長押しと見なさず、いつも元の所からすべる', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../js/glass/glass-lens.js'), 'utf8');
+  /* 押してから離すまでは 0.1〜0.25 秒かかる。これより短いと、押し方しだいで押した所に急に出る */
+  assert.ok(Number(/const HOLD = (\d+)/.exec(src)[1]) >= 300);
+  assert.match(src, /holdTimer \? PULL_OTHER : PULL/);
+});
+
+test('つまみの乗る溝：中身と同じ割合でふくらませ、つまみとの隙間を片側だけ無くさない', () => {
+  const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+  assert.match(read('js/ui/glass.js'), /bar: \(extra\) => \(\{[^}]*even: true/);
+  assert.match(read('js/glass/glass-layer.js'), /const grow = even \? 0 :/);
+});
+
+test('下から出るカード：閉じるときは暗幕の色だけを薄くし、カードは薄くしない。片付けは動きが終わってから', () => {
+  const css = fs.readFileSync(path.join(__dirname, '../css/app.css'), 'utf8');
+  const out = /@media \(max-width:819\.98px\)\{\s*\.sheet\.out:not\(\.spot\)\{([^}]*)\}/.exec(css)[1];
+  assert.match(out, /opacity:1/);
+  assert.match(out, /transition:background-color/);
+  const move = Number(/\.sheet\.out \.card\{[^}]*transition:transform \.(\d)s/.exec(css)[1]) * 100;
+  const src = fs.readFileSync(path.join(__dirname, '../js/ui/sheet.js'), 'utf8');
+  assert.ok(Number(/st\.closeTimer = setTimeout\([\s\S]*?\}, (\d+)\);/.exec(src)[1]) > move);
+});
+
+test('貼り付くボタンの後ろの帯：地より明るくせず、欄の下の端まで延ばす', () => {
+  const css = fs.readFileSync(path.join(__dirname, '../css/app.css'), 'utf8');
+  assert.match(css, /\[data-glass-look="pane"\]\[data-glass-ready\]\{--l2-veil:rgba\(0,0,0,/);
+  assert.match(css, /\.primary::before\{bottom:-\d+px;animation:veilStuck/);
+});
+
 test('アイコン：v2 だけの置き場（icons/）を指し、ファイルがそろっている', () => {
   const root = path.join(__dirname, '..');
   const htmlText = fs.readFileSync(path.join(root, 'index.html'), 'utf8');

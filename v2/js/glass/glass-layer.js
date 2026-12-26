@@ -191,6 +191,8 @@ export function glassLayer(host, props = {}) {
   const {
     material = 'clear', droplet = 'none', tint = 0.6, blur = 0, backdrop, live = false, slack = 0, except, trigger,
     disabled = false, swell = true, pulse, pulseHold, pull = true, restHeight, optics, plainBackdrop = false,
+    // 就活ボード：つまみの乗る溝。中身と同じ割合でだけふくらませ、つまみとの隙間をどの向きも同じに保つ
+    even = false,
   } = props
   const canvas = document.createElement('canvas')
   canvas.setAttribute('aria-hidden', 'true')
@@ -513,8 +515,8 @@ export function glassLayer(host, props = {}) {
         // The host itself is scaled; the glass inside the canvas is divided by that scale.
         const p = clamp(press.x, -0.12, 1.15)
         const s = Math.max(0.5, scale.x)
-        const k = lerp(1, Math.min(PRESS_SCALE, maxScale()), p) / s
-        const grow = (h * HOVER_GROW) / s
+        const k = even ? 1 : lerp(1, Math.min(PRESS_SCALE, maxScale()), p) / s
+        const grow = even ? 0 : (h * HOVER_GROW) / s
         const row = buds.length > 0
         const t = hasDroplet ? clamp(drop.x, 0, row ? 1.2 : 1.06) : 0
         const pull = row ? budPull * t : h * (1 + DROPLET_GAP) * t

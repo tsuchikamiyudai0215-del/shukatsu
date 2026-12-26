@@ -53,8 +53,14 @@ const OPTICS = (OPTION_UNITS * 1.35) / 120
 /** The lens swells while it travels: width +12 %, height +35 %. */
 const TRAVEL_W = 0.12
 const TRAVEL_H = 0.35
-/** A press on another option is held this long (ms) before glass appears under it; a quicker click sends the lens travelling. */
-const HOLD = 100
+/**
+ * A press on another option is held this long (ms) before glass appears under it; a quicker click sends the lens travelling.
+ * 就活ボード：ふつうに押しても 0.1〜0.25 秒は指が乗っている。100 だと押し方しだいで、滑ったり押した所に急に出たりして動きがそろわない
+ */
+const HOLD = 350
+/** 押した指がこれ（px）より動いたら、引いていると見なす。選んでいない項目は、ただ押したときの手ぶれで出ないように広めに取る */
+const PULL = 4
+const PULL_OTHER = 10
 /** The click that chooses comes right after the press is let go: this long (ms) without one, and the glass that appeared goes out. */
 const GRACE = 80
 
@@ -639,7 +645,7 @@ export function glassLens(root0, { orientation, disabled = false } = {}) {
       if (e.pointerId !== finger) return
       const x = localX(e)
       const y = localY(e)
-      if (!moved && Math.abs(vertical ? y - downY : x - downX) < 4) return
+      if (!moved && Math.abs(vertical ? y - downY : x - downX) < (holdTimer ? PULL_OTHER : PULL)) return
       moved = true
       if (vertical) dragY = y
       else dragX = x

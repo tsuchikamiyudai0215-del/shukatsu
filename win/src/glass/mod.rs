@@ -143,6 +143,8 @@ pub struct Plate {
     held: bool,
     /// ふくらませない板（上の帯・記録のカード）。ふくらむと隣や下の見出しに重なり、当たる範囲より大きく見えて引っかかる
     pub still: bool,
+    /// つまみの乗る溝。中身と同じ割合でだけふくらませ、つまみとの隙間をどの向きも同じに保つ
+    pub even: bool,
     /// 右端のしずく（進むボタン）。1 で離れ、0 で本体に溶け込んでいる
     drop: Option<Spring>,
     /// 左, 上, 幅, 高さ（CSS の px）
@@ -151,7 +153,7 @@ pub struct Plate {
 impl Plate {
     pub fn new(look: Look, deep: Option<f32>) -> Self {
         Self { look, deep, since: 99.0, press: Spring::default(), grow_x: Spring::default(), grow_y: Spring::default(), scale: Spring::at(1.0),
-            flash: Flash::default(), light: Light::default(), held: false, still: false, drop: None, rect: [0.0, 0.0, 10.0, 10.0] }
+            flash: Flash::default(), light: Light::default(), held: false, still: false, even: false, drop: None, rect: [0.0, 0.0, 10.0, 10.0] }
     }
     fn from_mid(&self, x: f32, y: f32) -> (f32, f32) { (x - self.rect[0] - self.rect[2] * 0.5, y - self.rect[1] - self.rect[3] * 0.5) }
     /// 押した所から板を光らせる。light は白い光も灯すか。つまみの上を押したときは、つまみの方が灯る
@@ -209,8 +211,7 @@ impl Plate {
     }
     pub fn glass(&self, s: f32, ptr: Pointer) -> Glass {
         let [x, y, w, h] = self.rect;
-        let k = lerp(1.0, (1.0 + 12.0 / w).min(1.08), self.press.x.clamp(-0.12, 1.15));
-        let grow = h * 0.08;
+        let (k, grow) = if self.even { (self.zoom(), 0.0) } else { (lerp(1.0, (1.0 + 12.0 / w).min(1.08), self.press.x.clamp(-0.12, 1.15)), h * 0.08) };
         let (hx, hy) = (w * 0.5 * k + grow * self.grow_x.x, h * 0.5 * k + grow * self.grow_y.x);
         let pc = self.press.x.clamp(0.0, 1.0);
         let unit = h / 120.0 * self.zoom();
@@ -602,6 +603,19 @@ mod tests {
     }
     fn run(l: &mut Lens, t: f32) { for _ in 0..(t * 120.0) as u32 { l.step(1.0 / 120.0); } }
 
+    #[test]
+    fn 乗せてもつまみとの隙間はどの向きも同じ() {
+        let mut p = plate_for(crate::tree::Kind::Bar);
+        (p.even, p.rect) = (true, [0.0, 0.0, 320.0, 47.0]);
+        for _ in 0..240 {
+            p.step(true, 1.0 / 120.0);
+            let g = p.glass(1.0, Pointer { x: 0.0, y: 0.0, mix: 0.0 });
+            // つまみは溝の内側 5px から始まり、溝と同じ割合でふくらむ
+            let (left, top) = (g.size[0] * g.at[2] - 155.0 * p.zoom(), g.size[1] * g.at[2] - 18.5 * p.zoom());
+            assert!((left - top).abs() < 0.05 && left > 4.5, "{left} {top}");
+        }
+        assert!(p.zoom() > 1.02);
+    }
     #[test]
     fn ふつうに押して離せばいつも元の所からすべる() {
         for held in [0.05, 0.13, 0.25] {

@@ -284,7 +284,11 @@ impl Page {
                     let k = (r[2] / w as f32).min(r[3] / h as f32);
                     let (w, h) = (w as f32 * k, h as f32 * k);
                     let s = self.s;
-                    pen.pic(id, Pic { rect: [r[0] + (r[2] - w) * 0.5, r[1] + (r[3] - h) * 0.5, w, h].map(|v| v * s), clip: g.clip.map(|v| v * s), hole: hole.map(|v| v * s), more: [g.alpha, if gray { 1.0 } else { 0.0 }, round * s, 0.0] });
+                    // 出す点の数ちょうどに縮めた写しを、画面の点にそろえて置く。ふくらんでいるあいだも、元の大きさの写しを使う
+                    let fine = (w / g.k[0].max(0.01) * s).round().max(1.0);
+                    let mut q = [r[0] + (r[2] - w) * 0.5, r[1] + (r[3] - h) * 0.5, w, h].map(|v| v * s);
+                    if (g.k[0] - 1.0).abs() < 1e-3 { q = [q[0].round(), q[1].round(), fine, (h * s).round().max(1.0)]; }
+                    pen.pic(id, Pic { rect: q, clip: g.clip.map(|v| v * s), hole: hole.map(|v| v * s), more: [g.alpha, if gray { 1.0 } else { 0.0 }, round * s, fine] });
                 }
                 Tag::Svg if flags & F_CRISP_SVG != 0 => {
                     // QR。1色の印ではなく白と黒の絵なので、画面の点にそろえた画像にして置く

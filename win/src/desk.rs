@@ -93,11 +93,16 @@ pub fn call(place: &Place) -> bool {
 thread_local! { static ME: std::cell::RefCell<Option<Tray>> = const { std::cell::RefCell::new(None) }; }
 struct Tray { shared: Arc<Shared>, icon: HICON, taskbar: u32 }
 
+/// Windows がいま使う、印の1辺の点の数
+pub fn icon_side(small: bool) -> u32 {
+    // SAFETY: 数を聞くだけ
+    unsafe { GetSystemMetrics(if small { SM_CXSMICON } else { SM_CXICON }) }.clamp(16, 180) as u32
+}
 /// アプリの印を、いまの画面の倍率に合う大きさで作る
 fn icon() -> HICON {
     // SAFETY: 渡すのは手元の PNG。Windows が写し取る
     unsafe {
-        let n = GetSystemMetrics(SM_CXSMICON).clamp(16, 180) as u32;
+        let n = icon_side(true);
         let Ok(i) = image::load_from_memory(include_bytes!("../../v2/icons/icon-192.png")) else { return null_mut() };
         let mut png = Vec::new();
         if i.resize_exact(n, n, image::imageops::FilterType::Lanczos3).into_rgba8().write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).is_err() { return null_mut(); }
