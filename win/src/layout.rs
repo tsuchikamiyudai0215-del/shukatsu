@@ -2,13 +2,17 @@
 //! 計算そのものは taffy（ブロック・flex・grid）に任せ、ここでは「文字の並び」を箱に直すところを受け持つ。
 use crate::css::{Align, Cols, Css, Display, Flow, Len, Pos, Style, Styles, Track, White};
 use crate::text::{Face, Fit, Font, Texts};
-use crate::tree::{Map, Tree};
+use crate::tree::{Kind, Map, Tree};
 use std::rc::Rc;
 use taffy::prelude as t;
 use taffy::{AvailableSpace, NodeId, TaffyTree};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum What { Box, Text(String), Svg, Img, Field }
+
+/// 文字だけの更新結果。同じ大きさのままなら並べ直しごと省ける
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Retext { Rebuild, Solved, SameLayout }
 
 pub struct Cell {
     /// 元の要素（まとめ役として足した箱は、元の要素の番号に pseudo = 9）と、擬似要素の番号
@@ -25,6 +29,11 @@ pub struct Cell {
     /// 送れる幅と高さ（はみ出している分）
     pub full: [f32; 2],
     pub label: usize,
+    /// label を計算したときの幅（丸め後）。一致していれば再検索を省く
+    label_w: f32,
+    /// 元の要素から写した印とガラスの種類（毎コマのツリー検索を省く）
+    pub node_flags: u32,
+    pub node_kind: Option<Kind>,
     /// 文字のもとになったノード
     texts: Vec<u32>,
     t: NodeId,
@@ -127,21 +136,49 @@ impl Layout {
         self.root = self.taffy.new_with_children(t::Style { display: t::Display::Block, size: t::Size { width: t::length(size.0), height: t::length(size.1) }, ..Default::default() }, kid.as_slice()).unwrap();
         self.solve(texts);
     }
-    /// 文字だけが変わったとき。変わった箱のまわりだけ計算し直す。作り直しが要るなら false
-    pub fn retext(&mut self, tree: &Tree, texts: &mut Texts, changed: &[u32]) -> bool {
+    /// 文字だけが変わったとき。同じ大きさのままなら並べ直しごと省き、幅が変わったときだけ taffy で計算し直す
+    pub fn retext(&mut self, tree: &Tree, texts: &mut Texts, changed: &[u32]) -> Retext {
+        let mut need_taffy = false;
+        let s = self.s;
         for id in changed {
             // 前から空だった文字や、見えない所の文字は箱が無い。中身が入ったのなら箱から作り直す
-            let Some(&i) = self.text_of.get(id) else { if tree.get(*id).and_then(|n| n.text.as_ref()).is_some_and(|t| !t.trim().is_empty()) { return false; } continue };
+            let Some(&i) = self.text_of.get(id) else { if tree.get(*id).and_then(|n| n.text.as_ref()).is_some_and(|t| !t.trim().is_empty()) { return Retext::Rebuild; } continue };
             let c = &self.cells[i];
-            if c.texts.len() != 1 { return false; }
+            if c.texts.len() != 1 { return Retext::Rebuild; }
             let text = squash(tree.get(*id).and_then(|n| n.text.as_deref()).unwrap_or_default(), c.style.white).trim().to_owned();
-            if text.is_empty() { return false; }
+            if text.is_empty() { return Retext::Rebuild; }
+            let old_text = match &c.what { What::Text(t) => t.as_str(), _ => "" };
+            let old_f = font(&c.style, texts, old_text, s);
+            let old_free = texts.get(old_text, old_f, Fit::Free);
+            let old_wh = (texts.labels[old_free].w, texts.labels[old_free].h);
+            let new_f = font(&c.style, texts, &text, s);
+            let new_free = texts.get(&text, new_f, Fit::Free);
+            let new_wh = (texts.labels[new_free].w, texts.labels[new_free].h);
+            let w = (c.r[2] * s * 64.0).round() / 64.0;
+            let fits = new_wh.0 <= w + 0.6 && !(side(&c.style) > 0 && text.contains('\n'));
+            // 変更前も折り返されておらず、大きさも単語分割も変わらないなら、taffy の計算結果も変わらない
+            let same_size = c.label == old_free
+                && fits
+                && (old_wh.0 - new_wh.0).abs() < 0.01
+                && (old_wh.1 - new_wh.1).abs() < 0.01
+                && (c.style.white == White::Nowrap || (old_wh.0 <= w + 0.3 && !text.contains(char::is_whitespace) && !old_text.contains(char::is_whitespace)));
             let node = c.t;
             self.cells[i].what = What::Text(text);
-            self.taffy.mark_dirty(node).unwrap();
+            if same_size {
+                self.cells[i].label = new_free;
+                self.cells[i].label_w = w;
+            } else {
+                self.cells[i].label_w = f32::NAN;
+                self.taffy.mark_dirty(node).unwrap();
+                need_taffy = true;
+            }
         }
-        self.solve(texts);
-        true
+        if need_taffy {
+            self.solve(texts);
+            Retext::Solved
+        } else {
+            Retext::SameLayout
+        }
     }
 
     fn solve(&mut self, texts: &mut Texts) {
@@ -168,12 +205,14 @@ impl Layout {
             let c = &mut self.cells[i];
             (c.r, c.full) = (r, full);
             if let What::Text(text) = &c.what {
+                let w = (r[2] * s * 64.0).round() / 64.0;
+                if c.label_w == w { continue; }
                 let f = font(&c.style, texts, text, s);
                 let free = texts.get(text, f, Fit::Free);
-                let w = (r[2] * s * 64.0).round() / 64.0;
                 // 改行のある真ん中ぞろえは、行ごとにそろえる必要がある
                 let fits = texts.labels[free].w <= w + 0.6 && !(side(&c.style) > 0 && text.contains('\n'));
                 c.label = if fits { free } else if c.style.white == White::Nowrap { if c.style.dots { texts.get(text, f, Fit::Dots(w)) } else { free } } else { texts.get(text, f, Fit::Wrap(w, side(&c.style))) };
+                c.label_w = w;
             }
         }
     }
@@ -214,7 +253,8 @@ enum Mode { Block, Inline, Away, Fit }
 impl Build<'_> {
     fn cell(&mut self, node: u32, pseudo: u8, style: Rc<Style>, parent: usize, what: What) -> usize {
         let base = match style.pos { Pos::Fixed => NONE, Pos::Absolute if pseudo != 9 => self.around(parent), _ => parent };
-        self.l.cells.push(Cell { node, pseudo, style, parent, base, kids: Vec::new(), what, r: [0.0; 4], full: [0.0; 2], label: 0, texts: Vec::new(), t: self.l.root });
+        let (node_flags, node_kind) = if pseudo != 9 { self.tree.get(node).map_or((0, None), |n| (n.flags, n.kind)) } else { (0, None) };
+        self.l.cells.push(Cell { node, pseudo, style, parent, base, kids: Vec::new(), what, r: [0.0; 4], full: [0.0; 2], label: 0, label_w: f32::NAN, node_flags, node_kind, texts: Vec::new(), t: self.l.root });
         self.l.cells.len() - 1
     }
     fn around(&self, mut i: usize) -> usize {

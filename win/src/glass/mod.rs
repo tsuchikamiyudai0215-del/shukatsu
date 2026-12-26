@@ -14,6 +14,7 @@ impl Spring {
     pub fn at(x: f32) -> Self { Self { x, v: 0.0 } }
     /// 式で解くばね。コマの間隔が乱れても、同じ時刻には同じ所に来る。動いているあいだ true
     pub fn step(&mut self, to: f32, (omega, zeta): (f32, f32), dt: f32) -> bool {
+        if self.x == to && self.v == 0.0 { return false; }
         let d = self.x - to;
         if zeta > 0.9995 {
             let b = self.v + omega * d;
@@ -100,24 +101,26 @@ impl Pointer {
 }
 
 /// 板のガラスの、部品ごとの違い。glow は、押した光を暗い紺の上の光として足す割合（0 なら、後ろの色をそのまま明るくする）。
-/// crisp は、全体をぼかさずに透かして、縁を強く曲げるか
+/// crisp は、全体をぼかさずに透かして、縁を強く曲げるか。
+/// band は、縁の内側でまわりの物を映す帯の深さ（高さの半分に対する割合）。帯はぼんやり映るので、深いと全体がすりガラスに、
+/// 無いとただの板に見える
 #[derive(Clone, Copy)]
-pub struct Look { pub color: [f32; 3], pub tint: f32, pub blur: f32, pub line: f32, pub glow: f32, pub crisp: bool }
+pub struct Look { pub color: [f32; 3], pub tint: f32, pub blur: f32, pub line: f32, pub glow: f32, pub crisp: bool, pub band: f32 }
 /// 押した光が青紫に見える、黒に近い紺
 const NIGHT: [f32; 3] = [1.0 / 255.0, 1.0 / 255.0, 4.0 / 255.0];
 
 /// 下のタブバー。一覧の上に浮くので、透かして見せる。真ん中は、下をくぐる会社名がタブの文字に重なって読めなくならないように曇らせ、
 /// ガラスらしさは縁の曲がりで出す。押しているあいだも後ろが見えるくらいにしか濃くしない
-pub fn tabbar() -> Plate { Plate::new(Look { color: NIGHT, tint: 0.08, blur: 0.0, line: 0.6, glow: 0.96, crisp: true }, Some(0.35)) }
+pub fn tabbar() -> Plate { Plate::new(Look { color: NIGHT, tint: 0.08, blur: 0.0, line: 0.6, glow: 0.96, crisp: true, band: 0.58 }, Some(0.35)) }
 /// 詳細のタブ。中身が下をくぐるので、文字が重なって読めなくならないようによくぼかす
-pub fn tabs() -> Plate { Plate::new(Look { color: NIGHT, tint: 0.15, blur: 0.0, line: 0.45, glow: 0.94, crisp: false }, None) }
+pub fn tabs() -> Plate { Plate::new(Look { color: NIGHT, tint: 0.15, blur: 0.0, line: 0.45, glow: 0.94, crisp: false, band: 0.58 }, None) }
 /// 部品の種類ごとの板
 pub fn plate_for(k: crate::tree::Kind) -> Plate {
     use crate::tree::Kind;
     match k {
-        Kind::Bar => Plate::new(Look { color: NIGHT, tint: 0.20, blur: 0.0, line: 0.45, glow: 0.94, crisp: false }, Some(0.35)),
-        Kind::Knob => Plate::new(Look { color: [0.95; 3], tint: 0.86, blur: 6.0, line: 0.0, glow: 0.0, crisp: false }, None),
-        _ => Plate::new(Look { color: [58.0 / 255.0; 3], tint: 0.15, blur: 0.0, line: 0.42, glow: 0.0, crisp: false }, None),
+        Kind::Bar => Plate::new(Look { color: NIGHT, tint: 0.20, blur: 0.0, line: 0.45, glow: 0.94, crisp: false, band: 0.58 }, Some(0.35)),
+        Kind::Knob => Plate::new(Look { color: [0.95; 3], tint: 0.86, blur: 6.0, line: 0.0, glow: 0.0, crisp: false, band: 0.58 }, None),
+        _ => Plate::new(Look { color: [58.0 / 255.0; 3], tint: 0.15, blur: 0.0, line: 0.42, glow: 0.0, crisp: false, band: 0.34 }, None),
     }
 }
 
@@ -238,7 +241,7 @@ impl Plate {
             shadow: [0.12 * lerp(0.55, 1.0, pc), 34.0 * lerp(0.6, 1.0, pc), 22.0 * lerp(0.5, 1.0, pc), 0.0],
             line: [u(0.8), self.look.line, 0.0, 0.0],
             aim: ptr.aim(cx, cy, tint),
-            mirror: [clear, clear, 0.58 * u(hx.min(hy).min(reach)), u(reach)],
+            mirror: [clear, clear, self.look.band * u(hx.min(hy).min(reach)), u(reach)],
             extra: [u(reach), 0.0, 0.0, self.look.glow],
             glow: [u(g[0]), u(g[1]), u(g[2]), g[3]],
             press: [u(l[0]), u(l[1]), u(l[2]), l[3]],
@@ -372,6 +375,13 @@ pub fn knob(rect: [f32; 4], k: f32, s: f32, ptr: Pointer) -> Glass {
     }
 }
 
+/// 選んでいない項目を、これより長く押したら（秒）、つまみを待たずに押した所へガラスを出す。
+/// ふつうのクリックは 0.1 秒前後なので、短くすると、押し方しだいで滑ったり飛んだりして見える
+const HOLD: f32 = 0.35;
+/// 引いたと見なす動き（px）。選んでいない項目では、クリック中の手ぶれでガラスが出ないように大きめにする
+const PULL: f32 = 4.0;
+const PULL_OTHER: f32 = 10.0;
+
 /// 選んだ項目の上にある平らな板が、動くあいだだけ透明なガラスになってすべる（元の GlassTabs）。
 /// 位置は、項目を並べた箱の左上からの px
 pub struct Lens {
@@ -444,13 +454,14 @@ impl Lens {
         self.pressed = true;
         self.moved = false;
         self.down_x = x;
-        if !self.active && i != self.sel { self.hold = Some(0.1); } else {
+        if !self.active && i != self.sel { self.hold = Some(HOLD); } else {
             self.start();
             (self.light.x, self.light.y, self.light.held) = (x - self.x.x, y - self.row[0], true);
         }
     }
     pub fn drag_to(&mut self, x: f32) {
-        if !self.pressed || (!self.moved && (x - self.down_x).abs() < 4.0) { return; }
+        let slop = if self.hold.is_some() { PULL_OTHER } else { PULL };
+        if !self.pressed || (!self.moved && (x - self.down_x).abs() < slop) { return; }
         self.moved = true;
         self.drag = Some(x);
         if self.hold.take().is_some() { self.appear(); }
@@ -591,6 +602,26 @@ mod tests {
     }
     fn run(l: &mut Lens, t: f32) { for _ in 0..(t * 120.0) as u32 { l.step(1.0 / 120.0); } }
 
+    #[test]
+    fn ふつうに押して離せばいつも元の所からすべる() {
+        for held in [0.05, 0.13, 0.25] {
+            let mut l = lens();
+            l.down(1, 140.0, 25.0);
+            l.drag_to(146.0);
+            run(&mut l, held);
+            assert!(l.up().is_none());
+            l.select(1);
+            run(&mut l, 0.02);
+            assert!(l.x.x < 70.0, "{held} 秒押すと飛んだ：{}", l.x.x);
+        }
+    }
+    #[test]
+    fn 長く押すと押した所に出る() {
+        let mut l = lens();
+        l.down(1, 140.0, 25.0);
+        run(&mut l, 0.5);
+        assert!(l.apart && l.x.x == 140.0);
+    }
     #[test]
     fn 選び直すとすべって着いて平らな板に戻る() {
         let mut l = lens();

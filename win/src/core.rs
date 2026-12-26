@@ -33,8 +33,10 @@ pub struct Core {
     /// 欄の文字をなぞって選んでいる
     sweeping: bool,
     began: Instant,
-    /// 次に画面のコードを起こすまでのミリ秒（無ければマイナス）
-    next: f64,
+    /// 次に画面のコードを起こす時刻（無ければ None）
+    next_at: Option<Instant>,
+    /// 直前の frame() に残りの rAF があったか
+    raf_busy: bool,
     /// 出してほしい通知。窓の側が受け取って出す
     pub notes: Vec<Note>,
 }
@@ -45,7 +47,7 @@ impl Core {
         let store = Rc::new(RefCell::new(store));
         let net = out.net();
         let js = Js::new(page.clone(), store.clone(), net.clone(), &out.site, &out.files);
-        let me = Self { page, js, store, out, net, demo, mouse: Mouse::default(), down: None, sweeping: false, began: Instant::now(), next: 0.0, notes: Vec::new() };
+        let me = Self { page, js, store, out, net, demo, mouse: Mouse::default(), down: None, sweeping: false, began: Instant::now(), next_at: None, raf_busy: false, notes: Vec::new() };
         me.js.start(demo);
         me.js.flush();
         me
@@ -58,6 +60,8 @@ impl Core {
         // 前の画面が頼んだ返事が混ざらないように、裏の係ごと入れ替える
         self.net = self.out.net();
         self.js = Js::new(self.page.clone(), self.store.clone(), self.net.clone(), &self.out.site, &self.out.files);
+        self.next_at = None;
+        self.raf_busy = false;
         self.js.start(self.demo.map(|_| 0).filter(|_| self.store.borrow().get("sk2_db").is_none()));
         self.js.flush();
     }
@@ -66,9 +70,18 @@ impl Core {
     pub fn step(&mut self, dt: f32, real: f32) -> bool {
         let mut came = false;
         while let Some(r) = self.net.take() { self.js.reply(r); came = true; }
-        self.next = self.js.tick();
-        let mut busy = self.js.frame(self.began.elapsed().as_secs_f64() * 1000.0) | came;
-        self.js.flush();
+        let now = Instant::now();
+        // 前回以降に JS が動いておらず、タイマーも rAF も無いコマは JS 側への往復を省く
+        let need_js = came || self.js.dirty.replace(false) || self.raf_busy || self.next_at.is_some_and(|t| now >= t);
+        let mut busy = came;
+        if need_js {
+            let _ = self.js.tick();
+            self.raf_busy = self.js.frame(self.began.elapsed().as_secs_f64() * 1000.0);
+            let next = if self.raf_busy { 0.0 } else { self.js.next_timer() };
+            self.next_at = (next >= 0.0).then(|| now + Duration::from_secs_f64(next / 1000.0));
+            busy |= self.raf_busy;
+            self.js.flush();
+        }
         busy |= self.page.borrow_mut().step(dt, real);
         let (rolled, ended) = { let mut p = self.page.borrow_mut(); (std::mem::take(&mut p.rolled), std::mem::take(&mut p.ended)) };
         for id in &rolled { self.js.scrolled(*id); }
@@ -91,7 +104,7 @@ impl Core {
     pub fn sleep(&self, shown: bool) -> Option<f32> {
         let p = self.page.borrow();
         let blink = (shown && p.editing()).then(|| 0.53 - p.blink % 0.53);
-        let next = (self.next >= 0.0).then_some(self.next as f32 / 1000.0);
+        let next = self.next_at.map(|t| t.saturating_duration_since(Instant::now()).as_secs_f32());
         match (blink, next) { (Some(a), Some(b)) => Some(a.min(b)), (a, b) => a.or(b) }
     }
     pub fn resize(&mut self, size: (f32, f32), s: f32) {
@@ -106,9 +119,12 @@ impl Core {
         (self.mouse.dx, self.mouse.dy) = (x - self.mouse.x, y - self.mouse.y);
         (self.mouse.x, self.mouse.y) = (x, y);
         let id = self.page.borrow_mut().hover(Some((x, y)));
-        self.page.borrow_mut().drag();
-        self.js.pointer("pointermove", id, self.mouse);
-        self.js.flush();
+        if self.down.is_some() { self.page.borrow_mut().drag(); }
+        // 押していない普段の移動で JS に pointermove 等の待ち受けが無ければ、JS 往復を省く
+        if self.down.is_some() || self.js.watching_move() {
+            self.js.pointer("pointermove", id, self.mouse);
+            self.js.flush();
+        }
         if self.sweeping {
             let mut p = self.page.borrow_mut();
             let at = p.field_at(x);
@@ -231,6 +247,7 @@ impl Core {
     }
     /// 変換の候補の窓を出す場所（左上と大きさ。画面の点）
     pub fn ime_area(&self) -> Option<([f32; 2], [f32; 2])> {
+        if !self.page.borrow().editing() { return None; }
         let mut p = self.page.borrow_mut();
         p.ready();
         if !p.editing() { return None; }

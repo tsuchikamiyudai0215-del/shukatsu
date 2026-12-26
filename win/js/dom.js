@@ -68,6 +68,9 @@
     stopImmediatePropagation() { this._stop = this._stopNow = true; }
     composedPath() { return this._path || []; }
   }
+  const MOVE_EV = new Set(['pointermove', 'pointerover', 'pointerout', 'pointerenter', 'pointerleave']);
+  let moveWatch = 0;
+
   class EventTarget {
     addEventListener(type, fn, o) {
       if (!fn) return;
@@ -77,6 +80,7 @@
       if (!l) m.set(type, l = []);
       if (l.some((x) => x.fn === fn && x.capture === capture)) return;
       l.push({ fn, capture, once: !!(o && o.once) });
+      if (MOVE_EV.has(type) && ++moveWatch === 1) N.watch(true);
       if (o && o.signal) o.signal.addEventListener('abort', () => this.removeEventListener(type, fn, capture));
     }
     removeEventListener(type, fn, o) {
@@ -84,7 +88,10 @@
       const l = this._on && this._on.get(type);
       if (!l) return;
       const i = l.findIndex((x) => x.fn === fn && x.capture === capture);
-      if (i >= 0) l.splice(i, 1);
+      if (i >= 0) {
+        l.splice(i, 1);
+        if (MOVE_EV.has(type) && --moveWatch === 0) N.watch(false);
+      }
     }
     dispatchEvent(e) {
       e.target = this; e._stop = e._stopNow = false;
@@ -764,7 +771,7 @@
   // ---------- Rust から呼ぶ口 ----------
   const chainOf = (n) => { const l = []; for (; n && n !== doc; n = n.parentNode) l.push(n); return l; };
   let over = null;
-  const mouse = (a) => ({ clientX: a.x, clientY: a.y, pageX: a.x, pageY: a.y + G.scrollY, button: a.b, buttons: a.bs, pointerType: 'mouse', pointerId: 1, isPrimary: true, ctrlKey: !!a.ctrl, metaKey: false, shiftKey: !!a.shift, altKey: !!a.alt, movementX: a.dx || 0, movementY: a.dy || 0, detail: a.n || 0 });
+  const mouse = (a, sy) => ({ clientX: a.x, clientY: a.y, pageX: a.x, pageY: a.y + (sy === undefined ? G.scrollY : sy), button: a.b, buttons: a.bs, pointerType: 'mouse', pointerId: 1, isPrimary: true, ctrlKey: !!a.ctrl, metaKey: false, shiftKey: !!a.shift, altKey: !!a.alt, movementX: a.dx || 0, movementY: a.dy || 0, detail: a.n || 0 });
 
   G.__page = {
     /* 土台の HTML（v2/index.html の body）を入れる */
@@ -772,19 +779,20 @@
     flush,
     pointer(type, id, a) {
       const at = captured || node(id) || doc.documentElement;
+      const sy = G.scrollY;
       if (type === 'pointermove' && over !== at) {
         const from = chainOf(over && over.isConnected ? over : null), to = chainOf(at);
-        if (from[0]) from[0].dispatchEvent(ev('pointerout', { bubbles: true }, mouse(a)));
-        from.filter((n) => !to.includes(n)).forEach((n) => n.dispatchEvent(ev('pointerleave', {}, mouse(a))));
-        to.filter((n) => !from.includes(n)).reverse().forEach((n) => n.dispatchEvent(ev('pointerenter', {}, mouse(a))));
+        if (from[0]) from[0].dispatchEvent(ev('pointerout', { bubbles: true }, mouse(a, sy)));
+        from.filter((n) => !to.includes(n)).forEach((n) => n.dispatchEvent(ev('pointerleave', {}, mouse(a, sy))));
+        to.filter((n) => !from.includes(n)).reverse().forEach((n) => n.dispatchEvent(ev('pointerenter', {}, mouse(a, sy))));
         over = at;
-        at.dispatchEvent(ev('pointerover', { bubbles: true }, mouse(a)));
+        at.dispatchEvent(ev('pointerover', { bubbles: true }, mouse(a, sy)));
       }
-      const e = ev(type, { bubbles: true, cancelable: true }, mouse(a));
+      const e = ev(type, { bubbles: true, cancelable: true }, mouse(a, sy));
       at.dispatchEvent(e);
       if (type === 'pointerup' || type === 'pointercancel') captured = null;
       if (type !== 'pointerdown') return e.defaultPrevented;
-      const m = ev('mousedown', { bubbles: true, cancelable: true }, mouse(a));
+      const m = ev('mousedown', { bubbles: true, cancelable: true }, mouse(a, sy));
       at.dispatchEvent(m);
       if (!m.defaultPrevented) {
         let f = at;
@@ -857,6 +865,13 @@
         try { t.fn(...(t.args || [])); } catch (e) { report(e); }
       }
       if (frames.length) return 0;
+      let next = -1;
+      timers.forEach((t) => { const d = Math.max(0, t.at - now); if (next < 0 || d < next) next = d; });
+      return next;
+    },
+    next() {
+      if (frames.length) return 0;
+      const now = N.now();
       let next = -1;
       timers.forEach((t) => { const d = Math.max(0, t.at - now); if (next < 0 || d < next) next = d; });
       return next;

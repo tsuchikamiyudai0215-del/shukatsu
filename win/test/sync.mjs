@@ -54,7 +54,7 @@ class Web {
     const w = new Web();
     w.b = await chromium.launch({ channel: 'msedge' });
     t.after.push(() => w.b.close());
-    w.p = await (await w.b.newContext({ viewport: { width: 1280, height: 820 } })).newPage();
+    w.p = await (await w.b.newContext({ bypassCSP: true, viewport: { width: 1280, height: 820 } })).newPage();
     await w.p.goto(t.page);
     await nap(800);
     return w;

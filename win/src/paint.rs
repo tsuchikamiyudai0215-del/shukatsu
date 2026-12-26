@@ -5,7 +5,7 @@ use crate::glass;
 use crate::layout::What;
 use crate::page::{Look, Op, Page, clip_of};
 use crate::text::Placed;
-use crate::tree::{Kind, kind};
+use crate::tree::{F_CARD, F_CHIPROW, F_CRISP_SVG, F_GMENU, F_MUTED, F_ON, F_PCARD, F_ROW, F_SHEET, F_SIDE, F_TAB_OR_RADIO, F_WHEEL, Kind};
 
 const PAGE: Rgba = [5.0 / 255.0, 5.0 / 255.0, 5.0 / 255.0, 1.0];
 /// 選んだ項目の下の平らな板
@@ -36,6 +36,20 @@ fn flat(bg: &[Paint]) -> Rgba {
 fn fade(c: Rgba, a: f32) -> Rgba { [c[0], c[1], c[2], c[3] * a] }
 fn blank() -> Shape { bytemuck::Zeroable::zeroed() }
 
+/// 動いていない箱で Look::of(&style)（背景 Vec の複製）を省くための参照ビュー
+#[derive(Clone, Copy)]
+struct ViewLook<'a> { color: Rgba, bg: &'a [Paint], edge: Rgba }
+impl<'a> ViewLook<'a> {
+    fn new(style: &'a Style, anim: Option<&'a Look>) -> Self {
+        match anim {
+            Some(l) => Self { color: l.color, bg: &l.bg, edge: l.edge },
+            None => Self { color: style.color, bg: &style.bg, edge: style.border_color[0] },
+        }
+    }
+}
+
+const EMPTY_BB: [f32; 4] = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+
 struct Pen<'a> {
     out: &'a mut Scene,
     s: f32,
@@ -43,12 +57,21 @@ struct Pen<'a> {
     from: (usize, usize, usize),
     /// 横に続く列の右端（画面の点）。ここへ向かって薄くする
     end: Option<f32>,
+    /// 上の端で薄れて消える箱の中（消えきる y・はっきり見える y は画面の点、薄くする強さ）
+    top: Option<[f32; 3]>,
+    /// 今の段に積んだ文字・画像の外接矩形。重なり判定の多くを O(1) で弾く
+    text_bb: [f32; 4],
+    pic_bb: [f32; 4],
+    layers: Vec<Shape>,
+    rings: Vec<(f32, Rgba)>,
 }
 impl Pen<'_> {
     fn cut(&mut self) {
         let to = (self.out.shapes.len(), self.out.texts.len(), self.out.pics.len());
         if to != self.from { self.out.steps.push(Step::Draw { shapes: self.from.0 as u32..to.0 as u32, pics: self.from.2 as u32..to.2 as u32, texts: self.from.1..to.1 }); }
         self.from = to;
+        self.text_bb = EMPTY_BB;
+        self.pic_bb = EMPTY_BB;
     }
     /// 列の右端で切れる物を、細い縦の帯に分けて少しずつ薄くする。後ろを行がくぐるので、地の色を重ねる作りにはできない
     fn ends(&self, clip: [f32; 4], x1: f32) -> Option<Vec<([f32; 4], f32)>> {
@@ -60,10 +83,37 @@ impl Pen<'_> {
         for k in 0..n { v.push(([clip[0].max(from + step * k as f32), clip[1], clip[2].min(from + step * (k + 1) as f32), clip[3]], 1.0 - (k as f32 + 0.5) / n as f32)); }
         Some(v)
     }
+    /// 高さ y での、上の端の薄れの濃さ
+    fn dim(&self, y: f32) -> f32 { self.top.map_or(1.0, |[a, b, much]| 1.0 - much * (1.0 - ((y - a) / (b - a)).clamp(0.0, 1.0))) }
+    /// 上の端にかかる物を、細い横の帯に分けて少しずつ薄くする。後ろの板はぼかした絵で場所ごとに色が違うので、地の色を重ねると四角い縁が見える
+    fn tops(&self, clip: [f32; 4], y0: f32) -> Option<Vec<([f32; 4], f32)>> {
+        let [a, b, much] = self.top?;
+        let (a, b) = (a.round(), b.round());
+        if y0.max(clip[1]) >= b || b <= a { return None; }
+        let step = self.s.round().max(1.0) * 2.0;
+        let n = ((b - a) / step).ceil() as usize;
+        let mut v = Vec::with_capacity(n + 2);
+        if much < 1.0 { v.push(([clip[0], clip[1], clip[2], clip[3].min(a)], 1.0 - much)); }
+        for k in 0..n {
+            let (p, q) = (a + step * k as f32, (a + step * (k + 1) as f32).min(b));
+            v.push(([clip[0], clip[1].max(p), clip[2], clip[3].min(q)], self.dim((p + q) * 0.5)));
+        }
+        v.push(([clip[0], clip[1].max(b), clip[2], clip[3]], 1.0));
+        Some(v)
+    }
     fn shape(&mut self, s: Shape) {
+        if let Some(v) = self.tops(s.clip, s.rect[1]) {
+            let top = self.top.take();
+            for (clip, a) in v {
+                if clip[3] <= clip[1].max(s.rect[1]) || clip[1] >= s.rect[1] + s.rect[3] { continue; }
+                self.shape(Shape { clip, ..thin(s, a) });
+            }
+            self.top = top;
+            return;
+        }
         if let Some(v) = self.ends(s.clip, s.rect[0] + s.rect[2]) {
             let end = self.end.take();
-            for (clip, a) in v { self.shape(Shape { clip, c0: fade(s.c0, a), c1: fade(s.c1, a), edge: fade(s.edge, a), shape: [s.shape[0], s.shape[1], s.shape[2] * a, s.shape[3]], glow: [s.glow[0], s.glow[1], s.glow[2], s.glow[3] * a], ..s }); }
+            for (clip, a) in v { self.shape(Shape { clip, ..thin(s, a) }); }
             self.end = end;
             return;
         }
@@ -71,22 +121,58 @@ impl Pen<'_> {
         let r = &s.rect;
         let (x0, y0, x1, y1) = (r[0].max(s.clip[0]), r[1].max(s.clip[1]), (r[0] + r[2]).min(s.clip[2]), (r[1] + r[3]).min(s.clip[3]));
         if x1 <= x0 || y1 <= y0 { return; }
-        let labels = &self.out.boxes;
-        if self.out.texts[self.from.1..].iter().zip(&labels[self.from.1..]).any(|(t, b)| b[0].max(t.clip[0]) < x1 && b[2].min(t.clip[2]) > x0 && b[1].max(t.clip[1]) < y1 && b[3].min(t.clip[3]) > y0)
-            || self.out.pics[self.from.2..].iter().any(|(_, p)| p.rect[0] < x1 && p.rect[0] + p.rect[2] > x0 && p.rect[1] < y1 && p.rect[1] + p.rect[3] > y0) { self.cut(); }
+        let hit_text = self.text_bb[0] < x1 && self.text_bb[2] > x0 && self.text_bb[1] < y1 && self.text_bb[3] > y0 && {
+            let labels = &self.out.boxes;
+            self.out.texts[self.from.1..].iter().zip(&labels[self.from.1..]).any(|(t, b)| b[0].max(t.clip[0]) < x1 && b[2].min(t.clip[2]) > x0 && b[1].max(t.clip[1]) < y1 && b[3].min(t.clip[3]) > y0)
+        };
+        let hit_pic = !hit_text && self.pic_bb[0] < x1 && self.pic_bb[2] > x0 && self.pic_bb[1] < y1 && self.pic_bb[3] > y0 && {
+            self.out.pics[self.from.2..].iter().any(|(_, p)| p.rect[0] < x1 && p.rect[0] + p.rect[2] > x0 && p.rect[1] < y1 && p.rect[1] + p.rect[3] > y0)
+        };
+        if hit_text || hit_pic { self.cut(); }
         self.out.shapes.push(s);
     }
     fn text(&mut self, t: Placed, w: f32, h: f32) {
+        if let Some(v) = self.tops(t.clip, t.y) {
+            let top = self.top.take();
+            for (clip, a) in v { if clip[3] > clip[1].max(t.y) && clip[1] < t.y + h { self.text(Placed { clip, color: fade(t.color, a), ..t }, w, h); } }
+            self.top = top;
+            return;
+        }
         if let Some(v) = self.ends(t.clip, t.x + w) {
             let end = self.end.take();
             for (clip, a) in v { if clip[2] > clip[0].max(t.x) { self.text(Placed { clip, color: fade(t.color, a), ..t }, w, h); } }
             self.end = end;
             return;
         }
+        let bx0 = t.x.max(t.clip[0]);
+        let by0 = t.y.max(t.clip[1]);
+        let bx1 = (t.x + w).min(t.clip[2]);
+        let by1 = (t.y + h).min(t.clip[3]);
+        if bx1 > bx0 && by1 > by0 {
+            self.text_bb[0] = self.text_bb[0].min(bx0);
+            self.text_bb[1] = self.text_bb[1].min(by0);
+            self.text_bb[2] = self.text_bb[2].max(bx1);
+            self.text_bb[3] = self.text_bb[3].max(by1);
+        }
         self.out.boxes.push([t.x, t.y, t.x + w, t.y + h]);
         self.out.texts.push(t);
     }
-    fn glass(&mut self, g: Glass) {
+    fn pic(&mut self, id: u16, p: Pic) {
+        if let Some(v) = self.tops(p.clip, p.rect[1]) {
+            let top = self.top.take();
+            for (clip, a) in v { if clip[3] > clip[1].max(p.rect[1]) && clip[1] < p.rect[1] + p.rect[3] { self.pic(id, Pic { clip, more: [p.more[0] * a, p.more[1], p.more[2], p.more[3]], ..p }); } }
+            self.top = top;
+            return;
+        }
+        self.pic_bb[0] = self.pic_bb[0].min(p.rect[0]);
+        self.pic_bb[1] = self.pic_bb[1].min(p.rect[1]);
+        self.pic_bb[2] = self.pic_bb[2].max(p.rect[0] + p.rect[2]);
+        self.pic_bb[3] = self.pic_bb[3].max(p.rect[1] + p.rect[3]);
+        self.out.pics.push((id, p));
+    }
+    fn glass(&mut self, mut g: Glass) {
+        // ガラスは1枚ずつ後ろを写すので帯に分けず、真ん中の高さの濃さで全体を薄くする
+        g.fade[0] *= self.dim(g.at[1]);
         self.cut();
         // 続けて並ぶガラスは、後ろの絵を1回だけ写して一緒に描く
         let n = self.out.glasses.len();
@@ -114,6 +200,10 @@ impl Pen<'_> {
         Shape { rect: r, clip: clip.map(|v| v * self.s), c0: c, c1: c, shape: [radius * self.s, 2.0, 0.0, 0.0], more: [0.0, 1.0, 0.0, 0.0], ..blank() }
     }
 }
+/// 濃さを a 倍にした四角
+fn thin(s: Shape, a: f32) -> Shape {
+    Shape { c0: fade(s.c0, a), c1: fade(s.c1, a), edge: fade(s.edge, a), shape: [s.shape[0], s.shape[1], s.shape[2] * a, s.shape[3]], glow: [s.glow[0], s.glow[1], s.glow[2], s.glow[3] * a], ..s }
+}
 /// 白や灰色ではない、意味のある色が付いているか
 fn tinted(c: Rgba) -> bool { c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2]) > 0.1 }
 fn touch(a: &Glass, b: &Glass) -> bool {
@@ -129,15 +219,39 @@ impl Page {
     /// いまの画面を組み立てる
     pub fn paint(&mut self, scene: &mut Scene) {
         self.ready();
+        // 位置・見た目・動きが変わらずポインタ座標だけが変わったコマは、ガラスの光の向き（aim）だけを差し替えて Scene 全体を再利用する
+        if !self.scene_dirty && self.scene_ver != 0 && scene.ver == self.scene_ver {
+            let ptr = self.pointer();
+            for &gi in &self.aim_slots {
+                let g = &mut scene.glasses[gi];
+                let (dx, dy) = (ptr.x - g.at[0], ptr.y - g.at[1]);
+                let d = dx.hypot(dy);
+                if ptr.mix > 0.0 && d > 0.5 {
+                    g.aim[0] = dx / d;
+                    g.aim[1] = dy / d;
+                    g.aim[2] = ptr.mix;
+                } else {
+                    g.aim[0] = 0.0;
+                    g.aim[1] = -1.0;
+                    g.aim[2] = ptr.mix;
+                }
+            }
+            scene.aim_only = true;
+            return;
+        }
         scene.clear();
-        let mut pen = Pen { out: scene, s: self.s, from: (0, 0, 0), end: None };
+        self.aim_slots.clear();
+        let mut pen = Pen { out: scene, s: self.s, from: (0, 0, 0), text_bb: EMPTY_BB, pic_bb: EMPTY_BB, layers: Vec::new(), rings: Vec::new(), end: None, top: None };
         let mut tracks: Vec<Track> = Vec::new();
         let order = std::mem::take(&mut self.order);
         let edge = self.size;
         for op in &order {
             let i = match *op { Op::Draw(i) | Op::After(i) => i };
             let g = self.geo[i];
-            let (node, pseudo) = (self.l.cells[i].node, self.l.cells[i].pseudo);
+            let (node, pseudo, flags, node_kind) = {
+                let c = &self.l.cells[i];
+                (c.node, c.pseudo, c.node_flags, c.node_kind)
+            };
             if let Op::After(_) = op {
                 if pseudo != 0 { continue; }
                 if let Some(t) = tracks.last_mut() && let Some(it) = t.items.last_mut() && it.0 == node { it.2 = pen.out.texts.len(); }
@@ -147,6 +261,7 @@ impl Page {
             }
             let r = g.r;
             pen.end = g.chips.then_some(g.clip[2] * self.s);
+            pen.top = g.top.map(|[a, b, m]| [a * self.s, b * self.s, m]);
             // 見えていない箱は組み立てない。何社あっても重さが変わらないようにする
             let far = r[0] > edge.0 + 60.0 || r[1] > edge.1 + 60.0 || r[0] + r[2] < -60.0 || r[1] + r[3] < -60.0;
             if !g.seen() || far || !self.l.cells[i].style.shown {
@@ -155,53 +270,59 @@ impl Page {
                 continue;
             }
             let style = self.l.cells[i].style.clone();
-            let look = if pseudo == 9 { self.look(node, 0).cloned() } else { self.look(node, pseudo).cloned() }.unwrap_or_else(|| Look::of(&style));
-            match self.l.cells[i].what.clone() {
-                What::Text(_) => self.words(&mut pen, i, &style, &look),
-                What::Img => {
+            let anim = if pseudo == 9 { self.look(node, 0).cloned() } else { self.look(node, pseudo).cloned() };
+            let look = ViewLook::new(&style, anim.as_ref());
+            enum Tag { Text, Img, Svg, Box, Field }
+            let tag = match &self.l.cells[i].what { What::Text(_) => Tag::Text, What::Img => Tag::Img, What::Svg => Tag::Svg, What::Box => Tag::Box, What::Field => Tag::Field };
+            match tag {
+                Tag::Text => self.words(&mut pen, i, &style, look),
+                Tag::Img => {
                     let Some(id) = self.tree.get(node).and_then(|n| n.attr("src")).and_then(|u| self.pic_ids.get(u)).copied() else { continue };
                     let (hole, round) = self.hole(i);
-                    let gray = self.tree.up(node, |n| n.is("row") && n.is("is-muted")).is_some();
+                    let gray = self.tree.up(node, |n| n.flags & (F_ROW | F_MUTED) == F_ROW | F_MUTED).is_some();
                     let (w, h) = self.art.pics[id as usize].dimensions();
                     let k = (r[2] / w as f32).min(r[3] / h as f32);
                     let (w, h) = (w as f32 * k, h as f32 * k);
                     let s = self.s;
-                    pen.out.pics.push((id, Pic { rect: [r[0] + (r[2] - w) * 0.5, r[1] + (r[3] - h) * 0.5, w, h].map(|v| v * s), clip: g.clip.map(|v| v * s), hole: hole.map(|v| v * s), more: [g.alpha, if gray { 1.0 } else { 0.0 }, round * s, 0.0] }));
+                    pen.pic(id, Pic { rect: [r[0] + (r[2] - w) * 0.5, r[1] + (r[3] - h) * 0.5, w, h].map(|v| v * s), clip: g.clip.map(|v| v * s), hole: hole.map(|v| v * s), more: [g.alpha, if gray { 1.0 } else { 0.0 }, round * s, 0.0] });
                 }
-                What::Svg if self.tree.get(node).and_then(|n| n.attr("shape-rendering")) == Some("crispEdges") => {
+                Tag::Svg if flags & F_CRISP_SVG != 0 => {
                     // QR。1色の印ではなく白と黒の絵なので、画面の点にそろえた画像にして置く
                     let q = pen.snap(r, true);
-                    if let Some(id) = self.code(node, q[2] as u32, q[3] as u32) { let round = self.hole(i).1; pen.out.pics.push((id, Pic { rect: q, clip: g.clip.map(|v| v * self.s), hole: q, more: [g.alpha, 0.0, round * self.s, 0.0] })); }
+                    if let Some(id) = self.code(node, q[2] as u32, q[3] as u32) { let round = self.hole(i).1; pen.pic(id, Pic { rect: q, clip: g.clip.map(|v| v * self.s), hole: q, more: [g.alpha, 0.0, round * self.s, 0.0] }); }
                 }
-                What::Svg => {
+                Tag::Svg => {
                     let (id, tinted) = self.icon(node, g.rot);
                     let q = [r[0] * self.s, r[1] * self.s, r[2] * self.s, r[3] * self.s];
                     let c = fade(if tinted { look.color } else { WHITE }, g.alpha);
                     pen.text(Placed { id: 0, icon: Some((id, q[2], q[3])), x: q[0], y: q[1], scale: 1.0, color: c, clip: g.clip.map(|v| v * self.s) }, q[2], q[3]);
                 }
                 // 文字と小さな箱をまとめるために足した箱。地の色や縁は、元の要素が描いている
-                What::Box if pseudo == 9 => {}
+                Tag::Box if pseudo == 9 => {}
                 what => {
-                    let glassy = if pseudo == 0 { self.tree.get(node).and_then(kind) } else { None };
-                    if let Some(t) = tracks.last_mut() && pseudo == 0 && self.tree.get(node).is_some_and(|n| matches!(n.attr("role"), Some("tab" | "radio"))) {
+                    let glassy = if pseudo == 0 { node_kind } else { None };
+                    if let Some(t) = tracks.last_mut() && pseudo == 0 && flags & F_TAB_OR_RADIO != 0 {
                         let n = pen.out.texts.len();
                         t.items.push((node, n, n));
                     }
                     match glassy {
-                        Some(k) if self.pane(&mut pen, i, k, &style, &look) => {}
-                        _ => self.body(&mut pen, i, &style, &look, tracks.last_mut()),
+                        Some(k) if self.pane(&mut pen, i, k, &style, look) => {}
+                        _ => self.body(&mut pen, i, &style, look, tracks.last_mut()),
                     }
                     if pseudo == 0 && self.lenses.contains_key(&node) { tracks.push(Track { host: node, items: Vec::new(), fills: Vec::new() }); self.under_lens(&mut pen, i); }
-                    if what == What::Field { self.field(&mut pen, i, &style, &look); }
+                    if matches!(what, Tag::Field) { self.field(&mut pen, i, &style, look); }
                 }
             }
         }
         self.order = order;
         pen.cut();
+        self.scene_ver += 1;
+        scene.ver = self.scene_ver;
+        self.scene_dirty = false;
     }
 
     /// 文字
-    fn words(&mut self, pen: &mut Pen, i: usize, style: &Style, look: &Look) {
+    fn words(&mut self, pen: &mut Pen, i: usize, style: &Style, look: ViewLook) {
         let (g, c) = (self.geo[i], &self.l.cells[i]);
         let l = &self.texts.labels[c.label];
         // 書体は縦横を別々に縮められない。リールの奥の行は、間を取った大きさで描く
@@ -222,7 +343,7 @@ impl Page {
     }
 
     /// ふつうの箱：地の色・縁・影・押した光
-    fn body(&mut self, pen: &mut Pen, i: usize, st: &Style, look: &Look, track: Option<&mut Track>) {
+    fn body(&mut self, pen: &mut Pen, i: usize, st: &Style, look: ViewLook, track: Option<&mut Track>) {
         let g = self.geo[i];
         if g.rot != 0.0 && self.l.cells[i].pseudo != 0 && st.border[1] > 0.0 && st.border[2] > 0.0 && st.border[0] == 0.0 {
             // 四角の2辺を回して作った「開く印」。四角は回して描けないので、線の絵にする
@@ -239,7 +360,7 @@ impl Page {
             let mut gl = glass::knob(q, k, self.s, self.pointer());
             gl.fade[0] = g.alpha;
             gl.clip = g.clip.map(|v| v * self.s);
-            return pen.glass(gl);
+            return { let idx = pen.out.glasses.len(); pen.glass(gl); self.aim_slots.push(idx); };
         }
         if g.r[2] <= 0.0 || g.r[3] <= 0.0 { return; }
         if c.pseudo == 1 && self.tree.get(c.node).is_some_and(|n| n.is("primary")) { return self.veil(pen, i); }
@@ -249,7 +370,7 @@ impl Page {
         let clip = g.clip.map(|v| v * s);
         let radius = (st.radius.of(c.r[2].min(c.r[3])) * g.k[0]).min(g.r[2].min(g.r[3]) * 0.5) * s;
         let n = if st.squircle { 4.0 } else { 2.0 };
-        let row = c.pseudo == 0 && self.tree.get(c.node).is_some_and(|n| n.is("row"));
+        let row = c.pseudo == 0 && c.node_flags & F_ROW != 0;
         let mut base = Shape { rect, clip, shape: [radius, n, 0.0, 0.0], more: [0.0, 1.0, 0.0, 0.0], ..blank() };
         // 棒グラフのように、角の丸い箱の中を塗り分けるとき
         if radius == 0.0 && let Some(up) = self.l.cells.get(c.parent) && up.style.over == [Flow::Clip; 2] && look.bg.iter().all(|p| matches!(p, Paint::Color(_))) {
@@ -259,14 +380,14 @@ impl Page {
         }
         let a = g.alpha;
         // 会社を選ぶ前の右の板も、選んだあとと同じカードにする
-        let empty = c.pseudo == 0 && self.tree.get(c.node).is_some_and(|n| n.attr("id") == Some("side") && !n.kids.iter().any(|k| self.tree.get(*k).is_some_and(|k| k.is("card"))));
+        let empty = c.pseudo == 0 && c.node_flags & F_SIDE != 0 && self.tree.get(c.node).is_some_and(|n| !n.kids.iter().any(|k| self.tree.get(*k).is_some_and(|k| k.has_flag(F_CARD))));
         if row || empty {
             let glow = self.glow(c.node, rect);
-            let f = if empty { SIDE } else { flat(&look.bg) };
+            let f = if empty { SIDE } else { flat(look.bg) };
             pen.card(base, fade(f, a), glass::card_edge(), glow);
             return self.outline(pen, st, rect, radius, n, clip, a);
         }
-        let on = self.tree.get(c.node).is_some_and(|n| n.is("on"));
+        let on = c.node_flags & F_ON != 0;
 
         // 影は、板そのものの外側だけに出る
         for sh in st.shadow.iter().filter(|x| !x.inset && x.color[3] > 0.0) {
@@ -280,7 +401,8 @@ impl Page {
             }
             pen.shape(Shape { rect: r, shape: [(radius + e).max(0.0), n, 0.0, 0.0], shadow: [(sh.blur * s).max(0.5), sh.y * s, sh.color[3] * a, 0.0], ..base });
         }
-        let mut layers: Vec<Shape> = Vec::new();
+        let mut layers = std::mem::take(&mut pen.layers);
+        layers.clear();
         // 縁の光は、地の色を塗ったあとに重ねる。先に描くと地の色に隠れる
         let rim = |p: &&Paint| matches!(p, Paint::Linear(d, v) if *d < 0.0 && v.is_empty());
         for p in look.bg.iter().rev().filter(|p| !rim(p)).chain(look.bg.iter().filter(rim)) {
@@ -301,7 +423,8 @@ impl Page {
             }
         }
         // 縁の輪と、上の辺の光。同じ四角に重ねて描けるものは1つにまとめる
-        let mut rings: Vec<(f32, Rgba)> = Vec::new();
+        let mut rings = std::mem::take(&mut pen.rings);
+        rings.clear();
         let mut top = 0.0;
         for sh in st.shadow.iter().filter(|x| x.inset && x.color[3] > 0.0) {
             if sh.spread > 0.0 { rings.push(((sh.spread * s).max(0.5), sh.color)); } else if sh.x != 0.0 { pen.shape(Shape { rect: [rect[0], rect[1], sh.x.abs() * s, rect[3]], c0: fade(sh.color, a), c1: fade(sh.color, a), ..base }); } else { top = sh.color[3]; }
@@ -316,7 +439,8 @@ impl Page {
             if let Some((w, c)) = rings.first() { l.shadow[3] = *w; l.edge = fade(*c, a); }
             for (w, c) in rings.iter().skip(1) { layers.push(Shape { shadow: [0.0, 0.0, 0.0, *w], edge: fade(*c, a), ..base }); }
         }
-        if c.pseudo == 0 && self.press.iter().any(|p| p.0 == c.node) {
+        pen.rings = rings;
+        if c.pseudo == 0 && !self.press.is_empty() && self.press.iter().any(|p| p.0 == c.node) {
             if layers.is_empty() { layers.push(base); }
             layers.last_mut().unwrap().glow = self.glow(c.node, rect);
         }
@@ -325,7 +449,8 @@ impl Page {
             t.fills.extend(layers.iter().copied());
             if on && !self.lenses.get(&t.host).is_some_and(|l| l.moving()) { layers.clear(); }
         }
-        for l in layers { pen.shape(l); }
+        for &l in &layers { pen.shape(l); }
+        pen.layers = layers;
         if !even || st.dotted {
             for (e, w) in b.into_iter().enumerate() {
                 let col = fade(if even { look.edge } else { st.border_color[e] }, a);
@@ -355,7 +480,7 @@ impl Page {
     }
 
     /// ガラスの部品。描いたら true
-    fn pane(&mut self, pen: &mut Pen, i: usize, k: Kind, st: &Style, look: &Look) -> bool {
+    fn pane(&mut self, pen: &mut Pen, i: usize, k: Kind, st: &Style, look: ViewLook) -> bool {
         let g = self.geo[i];
         let c = &self.l.cells[i];
         let id = c.node;
@@ -364,7 +489,7 @@ impl Page {
         let radius = (st.radius.of(c.r[2].min(c.r[3])) * g.k[0]).min(g.r[2].min(g.r[3]) * 0.5);
         let n = if st.squircle { 4.0 } else { 2.0 };
         // 右の板は、画面の地の上に置いてあるだけの板。後ろに何も来ない
-        let side = k == Kind::Pane && self.tree.up(id, |n| n.attr("id") == Some("side")).is_some();
+        let side = k == Kind::Pane && self.tree.up(id, |n| n.has_flag(F_SIDE)).is_some();
         let whole = pen.snap(g.r, g.k == [1.0; 2]);
         if matches!(k, Kind::Pane | Kind::Menu | Kind::Toast) {
             // 影は、板より少し小さい四角を下へずらしてぼかす
@@ -375,7 +500,7 @@ impl Page {
         let plate = self.plates.get(&id).filter(|_| k == Kind::Card);
         let swell = plate.map_or(1.0, |p| p.zoom());
         // 色の付いたカード（記録の選考中・合格など）は、その色のガラスにする
-        let record = self.tree.get(id).is_some_and(|n| n.is("pcard"));
+        let record = c.node_flags & F_PCARD != 0;
         let stat = st.vars.contains_key("--glass-tint") && st.vars.contains_key("--stat") && look.color[3] > 0.0;
         let fill = match look.bg.first() { Some(Paint::Linear(_, p)) if stat => over(fade(p[p.len() - 1].1, CARD_TINT), PAGE), _ => CARD };
         if side || (k == Kind::Card && !plate.is_some_and(|p| p.stirred())) {
@@ -404,7 +529,10 @@ impl Page {
         if let Some(p) = plate { p.light(&mut gl); }
         gl.fade[0] = g.alpha;
         gl.clip = g.clip.map(|v| v * s);
+        let uses_aim = !matches!(k, Kind::Chips | Kind::Pane | Kind::Menu | Kind::Toast | Kind::Badge | Kind::Card);
+        let gl_idx = pen.out.glasses.len();
         pen.glass(gl);
+        if uses_aim { self.aim_slots.push(gl_idx); }
         self.outline(pen, st, whole, radius * s, n, g.clip.map(|v| v * s), g.alpha);
         true
     }
@@ -459,7 +587,7 @@ impl Page {
         }
         pen.cut();
         let (a0, b0) = (pen.out.shapes.len(), pen.out.texts.len());
-        if t.fills.is_empty() || matches!(self.tree.get(t.host).and_then(kind), Some(Kind::Bar)) {
+        if t.fills.is_empty() || matches!(self.l.cells[i].node_kind, Some(Kind::Bar)) {
             // つまみは溝の色だけを透かす。板の光まで透かすと、選んだ文字が読みにくくなる
             let c = [l.track[0], l.track[1], l.track[2], 1.0];
             let r = pen.snap([g.r[0] - 60.0, g.r[1] - 40.0, g.r[2] + 120.0, g.r[3] + 80.0], true);
@@ -478,7 +606,7 @@ impl Page {
 
     /// 部品が乗っている板の色
     fn back(&self, id: u32) -> Rgba {
-        if self.tree.up(id, |n| n.is("gmenu")).is_some() { [20.0 / 255.0, 20.0 / 255.0, 20.0 / 255.0, 1.0] } else if self.tree.up(id, |n| n.attr("id") == Some("side")).is_some() { SIDE } else if self.tree.up(id, |n| n.is("sheet")).is_some() { PANE } else { PAGE }
+        if self.tree.up(id, |n| n.has_flag(F_GMENU)).is_some() { [20.0 / 255.0, 20.0 / 255.0, 20.0 / 255.0, 1.0] } else if self.tree.up(id, |n| n.has_flag(F_SIDE)).is_some() { SIDE } else if self.tree.up(id, |n| n.has_flag(F_SHEET)).is_some() { PANE } else { PAGE }
     }
 
     /// 下に貼り付くボタンの後ろの幕。中身をボタンの手前で消す。
@@ -506,36 +634,36 @@ impl Page {
 
     /// 端の薄れ。後ろの色を上に重ねて、中身がにじんで消えるように見せる
     fn edges(&mut self, pen: &mut Pen, i: usize) {
-        let st = self.l.cells[i].style.clone();
-        if st.fade.iter().all(|f| f.0 == f.1) { return; }
+        let fade_spec = self.l.cells[i].style.fade;
+        if fade_spec.iter().all(|f| f.0 == f.1) { return; }
         let g = self.geo[i];
         if !g.seen() || g.r[2] <= 0.0 { return; }
-        let id = self.l.cells[i].node;
+        let c = &self.l.cells[i];
         // リールとチップは、項目そのものを薄くしてある
-        if self.tree.get(id).is_some_and(|n| n.is("wheel") || n.is("chiprow")) { return; }
+        if c.node_flags & (F_WHEEL | F_CHIPROW) != 0 { return; }
+        let id = c.node;
         let back = self.back(id);
         let c = fade(back, g.alpha);
         let clear = fade(back, 0.0);
         let r = g.r;
         // 端まで送ってあって、向こうに何も隠れていないなら、重ねる必要も無い
         let hidden = self.hidden(i);
-        for (e, (none, full)) in st.fade.into_iter().enumerate() {
+        for (e, (none, full)) in fade_spec.into_iter().enumerate() {
             let much = (hidden[e] / 16.0).clamp(0.0, 1.0);
-            if much <= 0.0 { continue; }
+            // 上の端は、中の物を1つずつ薄くしてある（Pen の tops）
+            if much <= 0.0 || e == 1 { continue; }
             let c = fade(c, much);
             let len = if e % 2 == 0 { r[2] } else { r[3] };
             let (a, b) = (none.of(len), full.of(len));
             if b <= a { continue; }
             let (q, dir) = match e {
                 0 => ([r[0], r[1], b, r[3]], true),
-                // 上の端は、画面の点にそろえると細い線が1本残ることがあるので、1px 外までおおう
-                1 => ([r[0], r[1] - 1.0, r[2], b + 1.0], false),
                 2 => ([r[0] + r[2] - b, r[1], b, r[3]], true),
                 _ => ([r[0], r[1] + r[3] - b, r[2], b], false),
             };
-            let near = e < 2;
+            let near = e == 0;
             // 完全に消える所と、薄れていく所の境目
-            let k = if e == 1 { (a + 1.0) / (b + 1.0) } else { a / b };
+            let k = a / b;
             let more = if near { [k, 1.0, 0.0, dir as u8 as f32] } else { [0.0, 1.0 - k, 0.0, dir as u8 as f32] };
             let (c0, c1) = if near { (c, clear) } else { (clear, c) };
             pen.shape(Shape { c0, c1, more, ..pen.plain(pen.snap(q, true), g.clip, c, 0.0) });
@@ -543,7 +671,7 @@ impl Page {
     }
 
     /// 入力欄の中：文字・選択・変換中の下線・カーソル
-    fn field(&mut self, pen: &mut Pen, i: usize, st: &Style, look: &Look) {
+    fn field(&mut self, pen: &mut Pen, i: usize, st: &Style, look: ViewLook) {
         let id = self.l.cells[i].node;
         let g = self.geo[i];
         let Some((x, label)) = self.field_line(id) else { return };

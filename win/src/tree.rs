@@ -32,6 +32,30 @@ impl Hasher for Quick {
 }
 pub type Map<K, V> = HashMap<K, V, BuildHasherDefault<Quick>>;
 
+/// 毎コマ頻繁に確認するクラス・ID・属性をビットにまとめておき、ハッシュ引きと文字列照合を省く
+pub const F_WI: u32 = 1 << 0;
+pub const F_CHIPTRACK: u32 = 1 << 1;
+pub const F_SW: u32 = 1 << 2;
+pub const F_TABSEG: u32 = 1 << 3;
+pub const F_ACTBTN: u32 = 1 << 4;
+pub const F_MERGING: u32 = 1 << 5;
+pub const F_ON: u32 = 1 << 6;
+pub const F_ROW: u32 = 1 << 7;
+pub const F_COROW: u32 = 1 << 8;
+pub const F_STRIPITEM: u32 = 1 << 9;
+pub const F_PCARD: u32 = 1 << 10;
+pub const F_CARD: u32 = 1 << 11;
+pub const F_SHEET: u32 = 1 << 12;
+pub const F_GMENU: u32 = 1 << 13;
+pub const F_DLGWRAP: u32 = 1 << 14;
+pub const F_WHEEL: u32 = 1 << 15;
+pub const F_CHIPROW: u32 = 1 << 16;
+pub const F_MUTED: u32 = 1 << 17;
+pub const F_SIDE: u32 = 1 << 18;
+pub const F_TABBAR: u32 = 1 << 19;
+pub const F_TAB_OR_RADIO: u32 = 1 << 20;
+pub const F_CRISP_SVG: u32 = 1 << 21;
+
 #[derive(Default, Debug)]
 pub struct Node {
     /// 文字だけのノードなら、その文字
@@ -45,11 +69,15 @@ pub struct Node {
     pub parent: u32,
     pub value: Option<String>,
     pub checked: bool,
+    pub kind: Option<Kind>,
+    pub flags: u32,
 }
 impl Node {
     pub fn attr(&self, name: &str) -> Option<&str> { let a = atom(name); self.attrs.iter().find(|x| x.0 == a).map(|x| x.1.as_str()) }
     pub fn has(&self, name: &str) -> bool { self.attr(name).is_some() }
     pub fn is(&self, class: &str) -> bool { self.classes.contains(&atom(class)) }
+    #[inline]
+    pub fn has_flag(&self, f: u32) -> bool { self.flags & f != 0 }
 }
 
 #[derive(Default)]
@@ -114,6 +142,7 @@ impl Tree {
                 n.attrs.push((atom(&k), v));
             }
             mark(&mut n);
+            n.flags = compute_flags(&n);
             self.nodes.insert(w.i, n);
         }
         for (p, kids) in links { for k in kids { if let Some(n) = self.nodes.get_mut(&k) { n.parent = p; } } }
@@ -126,8 +155,30 @@ impl Tree {
         while let Some(n) = self.nodes.get(&id) { out.push(id); id = n.parent; }
         out
     }
-    pub fn up(&self, id: u32, test: impl Fn(&Node) -> bool) -> Option<u32> { self.chain(id).into_iter().find(|i| test(&self.nodes[i])) }
-    pub fn within(&self, id: u32, of: u32) -> bool { self.chain(id).contains(&of) }
+    /// chain(id) が cur と一致するかを、メモリ確保なしで確かめる
+    pub fn same_chain(&self, mut id: u32, cur: &[u32]) -> bool {
+        let mut i = 0;
+        while let Some(n) = self.nodes.get(&id) {
+            if cur.get(i) != Some(&id) { return false; }
+            i += 1;
+            id = n.parent;
+        }
+        i == cur.len()
+    }
+    pub fn up(&self, mut id: u32, test: impl Fn(&Node) -> bool) -> Option<u32> {
+        while let Some(n) = self.nodes.get(&id) {
+            if test(n) { return Some(id); }
+            id = n.parent;
+        }
+        None
+    }
+    pub fn within(&self, mut id: u32, of: u32) -> bool {
+        while let Some(n) = self.nodes.get(&id) {
+            if id == of { return true; }
+            id = n.parent;
+        }
+        false
+    }
     pub fn text_of(&self, id: u32, out: &mut String) {
         let Some(n) = self.nodes.get(&id) else { return };
         if let Some(t) = &n.text { out.push_str(t); }
@@ -146,8 +197,10 @@ pub fn kind(n: &Node) -> Option<Kind> {
 }
 /// ガラスになる要素に、CSS が見る印を付ける。画面のコードは印を使わないので、Rust の側だけにある
 fn mark(n: &mut Node) {
+    let k = kind(n);
+    n.kind = k;
     let mut put = |k: &str, v: &str| n.attrs.push((atom(k), v.into()));
-    match kind(&Node { id: n.id, classes: n.classes.clone(), ..Default::default() }) {
+    match k {
         Some(Kind::Bar) => { put("data-glass-ready", ""); put("data-glass-lens", ""); }
         Some(Kind::Chips) => put("data-glass-lens", ""),
         Some(Kind::Pane) => { put("data-glass-ready", ""); put("data-glass-look", "pane"); }
@@ -172,4 +225,43 @@ fn mark(n: &mut Node) {
         };
         n.attrs.push((atom("role"), role.into()));
     }
+}
+
+fn compute_flags(n: &Node) -> u32 {
+    struct Atoms {
+        classes: [(Atom, u32); 18],
+        side: Atom,
+        tabbar: Atom,
+        role: Atom,
+        shape_rendering: Atom,
+    }
+    thread_local! {
+        static A: Atoms = Atoms {
+            classes: [
+                (atom("wi"), F_WI), (atom("chiptrack"), F_CHIPTRACK), (atom("sw"), F_SW),
+                (atom("tabseg"), F_TABSEG), (atom("actbtn"), F_ACTBTN), (atom("merging"), F_MERGING),
+                (atom("on"), F_ON), (atom("row"), F_ROW), (atom("coRow"), F_COROW),
+                (atom("stripitem"), F_STRIPITEM), (atom("pcard"), F_PCARD), (atom("card"), F_CARD),
+                (atom("sheet"), F_SHEET), (atom("gmenu"), F_GMENU), (atom("dlgwrap"), F_DLGWRAP),
+                (atom("wheel"), F_WHEEL), (atom("chiprow"), F_CHIPROW), (atom("is-muted"), F_MUTED),
+            ],
+            side: atom("side"),
+            tabbar: atom("tabbar"),
+            role: atom("role"),
+            shape_rendering: atom("shape-rendering"),
+        };
+    }
+    A.with(|a| {
+        let mut f = 0u32;
+        for &c in &n.classes {
+            for &(ca, bit) in &a.classes { if c == ca { f |= bit; break; } }
+        }
+        if n.id == a.side { f |= F_SIDE; }
+        if n.id == a.tabbar { f |= F_TABBAR; }
+        for (k, v) in &n.attrs {
+            if *k == a.role && matches!(v.as_str(), "tab" | "radio") { f |= F_TAB_OR_RADIO; }
+            else if *k == a.shape_rendering && v == "crispEdges" { f |= F_CRISP_SVG; }
+        }
+        f
+    })
 }
