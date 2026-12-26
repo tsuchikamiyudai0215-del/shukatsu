@@ -221,17 +221,24 @@ impl Gfx {
         };
         let pre = Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING);
         let cache = Cache::new(&device);
-        let atlas = TextAtlas::with_color_mode(&device, &queue, &cache, FORMAT, ColorMode::Web);
+        let mut atlas = TextAtlas::with_color_mode(&device, &queue, &cache, FORMAT, ColorMode::Web);
+        let mut viewport = Viewport::new(&device, &cache);
+        let mut swash = SwashCache::new();
+        let mut layers = vec![TextRenderer::new(&mut atlas, &device, MultisampleState::default(), None)];
+        let empty = Words::new_empty(glyphon::Metrics::new(10.0, 10.0));
+        // 初期の 256×256 だと初回描画や高解像度スクロール中に拡張（全文字の再描画）が起きて 6〜50ms 跳ねる。
+        // 空のうちに 2048×2048（4MB）まで広げておき、文字描画パイプラインの組み立て自体もここで済ませる
+        warm_atlas(&device, &queue, &mut atlas, &mut viewport, &mut layers[0], &mut swash, &empty);
         Ok(Self {
             shape: make(SRC_SHAPE, LayoutKind::Shape, &l_shape, "vs", "fs", pre),
             picture: make(SRC_PIC, LayoutKind::Pic, &l_pic, "vs", "fs", pre), pic_buf, pics: Vec::new(), era: 0,
             down: make(SRC_GLASS, LayoutKind::Glass, &l_glass, "full", "down", None),
             blit: make(SRC_GLASS, LayoutKind::Glass, &l_glass, "full", "blit", None),
             glass: make(SRC_GLASS, LayoutKind::Glass, &l_glass, "quad", "glass", pre),
-            viewport: Viewport::new(&device, &cache),
+            viewport,
             adapter: format!("{} ({:?})", info.name, info.backend),
-            swash: SwashCache::new(), target: None,
-            device, queue, globals, globals_bind, glass_buf, glass_bind, glass_layout, tex_layout, sampler, inst, atlas, cache, layers: Vec::new(), icons: Vec::new(), empty: None,
+            swash, target: None,
+            device, queue, globals, globals_bind, glass_buf, glass_bind, glass_layout, tex_layout, sampler, inst, atlas, cache, layers, icons: Vec::new(), empty: Some(empty),
         })
     }
 
@@ -316,12 +323,16 @@ impl Gfx {
 
     pub fn render(&mut self, out: &TextureView, size: (u32, u32), scale: f32, scene: &Scene, texts: &mut Texts, art: &Art) {
         if self.era != art.era {
-            // 番号が振り直された。前の絵を覚えたままだと、違う絵が出る
+            if self.era != 0 {
+                // 番号が振り直された。前の絵を覚えたままだと、違う絵が出る
+                self.icons.clear();
+                self.pics.clear();
+                self.layers.truncate(1);
+                self.atlas = TextAtlas::with_color_mode(&self.device, &self.queue, &self.cache, FORMAT, ColorMode::Web);
+                let empty = self.empty.get_or_insert_with(|| Words::new_empty(glyphon::Metrics::new(10.0, 10.0)));
+                warm_atlas(&self.device, &self.queue, &mut self.atlas, &mut self.viewport, &mut self.layers[0], &mut self.swash, empty);
+            }
             self.era = art.era;
-            self.icons.clear();
-            self.pics.clear();
-            self.layers.clear();
-            self.atlas = TextAtlas::with_color_mode(&self.device, &self.queue, &self.cache, FORMAT, ColorMode::Web);
         }
         while self.pics.len() < art.pics.len() { let b = self.upload(&art.pics[self.pics.len()]); self.pics.push(b); }
         let icons = &art.icons;
@@ -363,6 +374,7 @@ impl Gfx {
             });
             let trees = &self.icons;
             self.layers[n].prepare_with_custom(&self.device, &self.queue, &mut texts.fonts, &mut self.atlas, &self.viewport, areas, &mut self.swash, |q| {
+                if q.id == u16::MAX { return Some(RasterizedCustomGlyph { data: vec![0u8; q.width as usize * q.height as usize], content_type: ContentType::Mask }); }
                 let mut map = tiny_skia::Pixmap::new(q.width as u32, q.height as u32)?;
                 if let Some(Some(t)) = trees.get(q.id as usize) {
                     let k = (q.width as f32 / t.size().width()).min(q.height as f32 / t.size().height());
@@ -472,6 +484,19 @@ fn pass<'a>(enc: &'a mut CommandEncoder, view: &TextureView, load: LoadOp<Color>
         color_attachments: &[Some(RenderPassColorAttachment { view, depth_slice: None, resolve_target: None, ops: Operations { load, store: StoreOp::Store } })],
         ..Default::default()
     })
+}
+
+/// 空の TextAtlas に幅 1025×高さ 1 のダミー印を 1 回だけ置き、再描画ゼロで 2048×2048 まで広げておく
+fn warm_atlas(device: &Device, queue: &Queue, atlas: &mut TextAtlas, viewport: &mut Viewport, layer: &mut TextRenderer, swash: &mut SwashCache, empty: &Words) {
+    let mut fonts = glyphon::FontSystem::new_with_locale_and_db("ja-JP".into(), glyphon::cosmic_text::fontdb::Database::new());
+    viewport.update(queue, Resolution { width: 2048, height: 16 });
+    let dummy = CustomGlyph { id: u16::MAX, left: 0.0, top: 0.0, width: 1025.0, height: 1.0, color: None, snap_to_physical_pixel: true, metadata: 0 };
+    let area = TextArea { buffer: empty, left: 0.0, top: 0.0, scale: 1.0, default_color: glyphon::Color::rgba(0, 0, 0, 0),
+        custom_glyphs: std::slice::from_ref(&dummy), bounds: TextBounds { left: 0, top: 0, right: 2048, bottom: 16 } };
+    let _ = layer.prepare_with_custom(device, queue, &mut fonts, atlas, viewport, [area], swash, |q| {
+        Some(RasterizedCustomGlyph { data: vec![0u8; q.width as usize * q.height as usize], content_type: ContentType::Mask })
+    });
+    atlas.trim();
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
