@@ -291,7 +291,8 @@ fn frosted_radial(q: vec2f, dq: f32, sigma: f32) -> vec3f {
   // 透けた板では、後ろの灰色がそのまま白く光ってしまう。紺を重ねた色を明るくして増えた分だけを足すと、透けたまま青紫に光る
   if (L.glow.w > 0.0) {
     let gd = (local - L.glow.xy) / max(L.glow.z, 1.0);
-    let base = mix(glass, L.tint.rgb, L.extra.w);
+    // 紺は板の色と別に持つ。下のバーは板の色が灰色なので、それを明るくすると白く光る
+    let base = mix(glass, vec3f(1.0, 1.0, 4.0) / 255.0, L.extra.w);
     let lum = max(dot(base, LUMA), 1e-4);
     glass += base * (pow(lum, 1.0 / (1.0 + L.glow.w * exp(-dot(gd, gd)))) / lum - 1.0);
   }

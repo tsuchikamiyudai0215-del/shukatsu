@@ -109,16 +109,18 @@ pub struct Look { pub color: [f32; 3], pub tint: f32, pub blur: f32, pub line: f
 /// 押した光が青紫に見える、黒に近い紺
 const NIGHT: [f32; 3] = [1.0 / 255.0, 1.0 / 255.0, 4.0 / 255.0];
 
-/// 下のタブバー。一覧の上に浮くので、透かして見せる。真ん中は、下をくぐる会社名がタブの文字に重なって読めなくならないように曇らせ、
-/// ガラスらしさは縁の曲がりで出す。押しているあいだも後ろが見えるくらいにしか濃くしない
-pub fn tabbar() -> Plate { Plate::new(Look { color: NIGHT, tint: 0.08, blur: 0.0, line: 0.6, glow: 0.96, crisp: true, band: 0.58 }, Some(0.35)) }
+/// 溝の縁の帯の深さ。深いと縁だけがまわりの明るさを拾い、真ん中に影が落ちて見えるので、縁の線のすぐ内側だけにする
+const TRACK_BAND: f32 = 0.12;
+/// 下のタブバー。ぼかさずに、後ろを一律に暗くして文字を読ませる（iPhone のバーと同じ。後ろの明るさは約27%残る）。
+/// 地が灰色なので、光はほぼ紺だけから作る。灰色を混ぜると、青紫が白っぽくなる
+pub fn tabbar() -> Plate { Plate::new(Look { color: [22.0 / 255.0; 3], tint: 0.73, blur: 0.0, line: 0.6, glow: 0.99, crisp: true, band: TRACK_BAND }, None) }
 /// 詳細のタブ。中身が下をくぐるので、文字が重なって読めなくならないようによくぼかす
-pub fn tabs() -> Plate { Plate::new(Look { color: NIGHT, tint: 0.15, blur: 0.0, line: 0.45, glow: 0.94, crisp: false, band: 0.58 }, None) }
+pub fn tabs() -> Plate { Plate::new(Look { color: NIGHT, tint: 0.15, blur: 0.0, line: 0.45, glow: 0.94, crisp: false, band: TRACK_BAND }, None) }
 /// 部品の種類ごとの板
 pub fn plate_for(k: crate::tree::Kind) -> Plate {
     use crate::tree::Kind;
     match k {
-        Kind::Bar => Plate::new(Look { color: NIGHT, tint: 0.20, blur: 0.0, line: 0.45, glow: 0.94, crisp: false, band: 0.58 }, Some(0.35)),
+        Kind::Bar => Plate::new(Look { color: NIGHT, tint: 0.20, blur: 0.0, line: 0.45, glow: 0.94, crisp: false, band: TRACK_BAND }, Some(0.35)),
         Kind::Knob => Plate::new(Look { color: [0.95; 3], tint: 0.86, blur: 6.0, line: 0.0, glow: 0.0, crisp: false, band: 0.58 }, None),
         _ => Plate::new(Look { color: [58.0 / 255.0; 3], tint: 0.15, blur: 0.0, line: 0.42, glow: 0.0, crisp: false, band: 0.34 }, None),
     }
@@ -255,7 +257,7 @@ impl Plate {
             out.surface[3] = 0.85;
             out.depth = [64.0, 0.35, 0.35, 1.1];
             (out.rim[0], out.rim[3]) = (1.5, 0.04);
-            out.top[2] = 0.1;
+            out.top[2] = 0.0;
         }
         out
     }
@@ -279,15 +281,15 @@ pub const MENU: Haze = Haze { tint: 0.50, blur: 12.0, mix: 1.0, line: 0.8, width
 pub const TOAST: Haze = Haze { tint: 0.62, blur: 0.0, mix: 0.0, line: 0.6, width: 0.7, pull: 0.8, crisp: 0.9, curve: 6.0, bright: 1.1 };
 /// 「更新中…」の札。低いので、縁の帯は入れない
 pub const BADGE: Haze = Haze { tint: 0.72, blur: 0.0, mix: 0.0, line: 0.45, width: 0.6, pull: 0.6, crisp: 0.0, curve: 12.0, bright: 1.0 };
-/// 下のバーで選んでいる項目の楕円。ここだけ後ろを曇らせて、少し明るくする
+/// 下のバーで選んでいる項目の楕円。バーと同じくぼかさず、少しだけ明るくする
 pub fn chosen(rect: [f32; 4], s: f32) -> Glass {
     let [x, y, w, h] = rect;
     Glass {
         at: [(x + w * 0.5) * s, (y + h * 0.5) * s, s, 1.0],
         size: [w * 0.5, h * 0.5, h * 0.5, 0.0],
         bend: [0.0, 0.0, 0.0, 1.6],
-        blur: [0.0, 0.0, 7.0, 1.0],
-        tint: [0.55, 0.55, 0.55, 0.26],
+        blur: [0.0, 0.0, 0.0, 1.0],
+        tint: [0.55, 0.55, 0.55, 0.2],
         surface: [5.0 / 255.0, 5.0 / 255.0, 5.0 / 255.0, 1.0],
         depth: [12.0, 0.35, 1.0, 1.0],
         rim: [0.0, 1.0, 0.0, 0.0],
@@ -603,6 +605,16 @@ mod tests {
     }
     fn run(l: &mut Lens, t: f32) { for _ in 0..(t * 120.0) as u32 { l.step(1.0 / 120.0); } }
 
+    #[test]
+    fn 溝は真ん中と縁の明るさをそろえ下のバーはぼかさない() {
+        for mut p in [tabbar(), tabs(), plate_for(crate::tree::Kind::Bar)] {
+            p.rect = [0.0, 0.0, 320.0, 47.0];
+            let g = p.glass(1.0, Pointer { x: 0.0, y: 0.0, mix: 0.0 });
+            let deep = g.mirror[2] / g.size[1];
+            assert!(deep < 0.2, "縁の帯が深いと、真ん中に影が落ちて見える：{deep}");
+        }
+        assert_eq!(chosen([0.0, 0.0, 88.0, 37.0], 1.0).blur[2], 0.0);
+    }
     #[test]
     fn 乗せてもつまみとの隙間はどの向きも同じ() {
         let mut p = plate_for(crate::tree::Kind::Bar);
