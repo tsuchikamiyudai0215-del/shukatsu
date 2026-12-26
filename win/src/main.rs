@@ -98,6 +98,8 @@ struct App {
     shown: bool,
     /// 描くのに使う GPU
     gpu: Option<(wgpu::Instance, wgpu::Adapter)>,
+    /// 起動時に裏で進めている GPU の準備。最初の 1 回だけ受け取る
+    boot_gpu: Option<std::thread::JoinHandle<(wgpu::Instance, wgpu::Adapter, Gfx)>>,
     /// しまう前の窓の場所と大きさと、いっぱいに広げていたか
     seat: Option<(PhysicalPosition<i32>, PhysicalSize<u32>, bool)>,
     /// 最小化されているか、しまってある。描かないが、通信の返事と時間の来た処理は受け取る
@@ -250,14 +252,24 @@ impl App {
             attrs = attrs.with_fullscreen(Some(Fullscreen::Borderless(m)));
         }
         let window = Arc::new(el.create_window(attrs).expect("窓を開けません"));
+        let size = window.inner_size();
+        let s = window.scale_factor() as f32;
+        // GPU の準備を待つあいだに、実サイズでの並べ直しと文字の組み立てを済ませておく
+        self.core.owner(hwnd(&window));
+        self.core.resize((size.width as f32 / s, size.height as f32 / s), s);
+        self.core.page.borrow_mut().ready();
 
         // GPU を探すのは最初の1回だけ。開き直すたびに探すと、そのぶんのメモリが少しずつ残る
         // スリープやドライバーの更新で使えなくなっていたら、探し直す
-        let kept = self.gpu.take().and_then(|(inst, ad)| {
+        let kept = self.boot_gpu.take().and_then(|h| {
+            let (inst, ad, gfx) = h.join().ok()?;
+            let surface = inst.create_surface(window.clone()).ok()?;
+            Some((inst, ad, surface, gfx))
+        }).or_else(|| self.gpu.take().and_then(|(inst, ad)| {
             let surface = inst.create_surface(window.clone()).ok()?;
             let gfx = Gfx::new(&ad).ok()?;
             Some((inst, ad, surface, gfx))
-        });
+        }));
         let (inst, ad, surface, gfx) = kept.unwrap_or_else(|| {
             let inst = instance();
             let surface = inst.create_surface(window.clone()).expect("窓に描けません");
@@ -266,7 +278,6 @@ impl App {
             (inst, ad, surface, gfx)
         });
         self.gpu = Some((inst, ad));
-        let size = window.inner_size();
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT, format: FORMAT, width: size.width, height: size.height,
             present_mode: wgpu::PresentMode::Fifo, alpha_mode: wgpu::CompositeAlphaMode::Opaque, view_formats: vec![],
@@ -277,12 +288,9 @@ impl App {
             let hz = window.current_monitor().and_then(|m| m.refresh_rate_millihertz()).unwrap_or(0) as f32 / 1000.0;
             eprintln!("{} / {}×{} / 画面 {hz:.0}Hz / 倍率 {}", gfx.adapter, size.width, size.height, window.scale_factor());
         }
-        let s = window.scale_factor() as f32;
-        self.core.owner(hwnd(&window));
         let mut win = Win { window, surface, config, gfx, s, monitor: None, beat: 1.0 / 60.0 };
         win.tune();
         self.win = Some(win);
-        self.resized();
         // 1枚目を描いてから見せる。先に見せると、白い窓が一瞬出る
         self.draw(el);
         if let Some(w) = &self.win { w.window.set_visible(true); w.window.request_redraw(); }
@@ -618,6 +626,14 @@ fn main() {
                     Err(OpenError::Io(e)) => panic!("データを開けません：{e}"),
                 }
             };
+            // --tray（窓を出さずに始める）以外では、JS と窓を用意する裏で GPU の準備も同時に進める
+            let will_stow = demo.is_none() && mode == Some(desk::STOWED);
+            let boot_gpu = (!will_stow).then(|| std::thread::spawn(|| {
+                let inst = instance();
+                let ad = adapter(&inst, None);
+                let gfx = Gfx::new(&ad).expect("GPU を使えません");
+                (inst, ad, gfx)
+            }));
             let wake = Wake::default();
             let core = Core::new((1280.0, 820.0), 1.0, store, demo, out(&wake, demo.is_some()));
             let ev = EventLoop::new().unwrap();
@@ -628,7 +644,7 @@ fn main() {
             // 組み立て途中の試し用（debug）で開いても、始まる方を書き換えない
             if desk.is_some() && !cfg!(debug_assertions) { desk::keep_autostart(&place()); }
             let stowed = desk.is_some() && mode == Some(desk::STOWED);
-            let mut app = App { aim: None, desk, stowed, seat: None, gpu: None, shown: false, wake, hidden: false, away: None, win: None, core, scene: Scene::default(), last: None, idle: true, click: (began, 0, (0.0, 0.0)), ime: false, live, began };
+            let mut app = App { aim: None, desk, stowed, seat: None, gpu: None, boot_gpu, shown: false, wake, hidden: false, away: None, win: None, core, scene: Scene::default(), last: None, idle: true, click: (began, 0, (0.0, 0.0)), ime: false, live, began };
             ev.run_app(&mut app).unwrap();
         }
     }
