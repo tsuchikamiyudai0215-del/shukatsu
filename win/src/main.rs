@@ -160,7 +160,7 @@ impl App {
     fn pace_redraw(&mut self, el: &ActiveEventLoop) {
         if self.redraw_sent { return; }
         let Some(win) = &self.win else { return };
-        let soon = Duration::from_secs_f32(win.beat * 0.85);
+        let soon = Duration::from_secs_f32(win.beat * 0.95);
         if self.live.is_none() && let Some(t) = self.last && t.elapsed() < soon {
             el.set_control_flow(ControlFlow::WaitUntil(t + soon));
             return;
@@ -173,7 +173,7 @@ impl App {
         let Some(win) = &mut self.win else { return };
         if win.config.width == 0 || win.config.height == 0 { return; }
         // 小さい窓では画面の順番待ちが効かず、出せる数の何倍も描いてしまうことがある。前のコマから画面の1回分がたつのを自分でも待つ
-        let soon = Duration::from_secs_f32(win.beat * 0.85);
+        let soon = Duration::from_secs_f32(win.beat * 0.95);
         if self.live.is_none() && let Some(t) = self.last && t.elapsed() < soon {
             self.redraw_sent = false;
             return el.set_control_flow(ControlFlow::WaitUntil(t + soon));

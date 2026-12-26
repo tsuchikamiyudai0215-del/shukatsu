@@ -22,6 +22,7 @@ struct Glass {
   press: vec4f,    // 押している間の白い光：x, y, 半径, 濃さ
   fade: vec4f,     // 全体の濃さ, しずくの位置 x, 半径, 橋の柔らかさ
   clip: vec4f,     // 描いてよい範囲（左, 上, 右, 下。画面の点）
+  uv_off: vec4f,   // back テクスチャ内のずらし量（重なる複数ガラスを同じ back の空き領域へ並べる）
 };
 @group(0) @binding(0) var<uniform> G: Globals;
 @group(1) @binding(0) var back: texture_2d<f32>;
@@ -53,12 +54,12 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
   c += textureSampleLevel(back, samp, v.uv + t * vec2f( 1.0,  1.0), 0.0);
   return c / 8.0;
 }
-@fragment fn blit(v: V) -> @location(0) vec4f { return vec4f(textureSampleLevel(back, samp, v.uv, 0.0).rgb, 1.0); }
+@fragment fn blit(v: V) -> @location(0) vec4f { return vec4f(textureSampleLevel(back, samp, v.uv + L.uv_off.xy, 0.0).rgb, 1.0); }
 
 const LUMA = vec3f(0.2126, 0.7152, 0.0722);
 
 // ここから下の p は、ガラスの真ん中からの位置（元のシェーダーの「設計の単位」）
-fn to_uv(p: vec2f) -> vec2f { return clamp((L.at.xy + p * L.at.z) / G.size, vec2f(0.0005), vec2f(0.9995)); }
+fn to_uv(p: vec2f) -> vec2f { return clamp((L.at.xy + p * L.at.z) / G.size, vec2f(0.0005), vec2f(0.9995)) + L.uv_off.xy; }
 fn backdrop(p: vec2f, lod: f32) -> vec3f { return textureSampleLevel(back, samp, to_uv(p), max(lod, 0.0)).rgb * L.surface.w; }
 // ガラスのまわりにあるもの。spread の広さでぼかして読む
 fn around(p: vec2f, spread: f32) -> vec3f { return textureSampleLevel(near_by, samp, to_uv(p), log2(max(spread * L.at.z, 1.0))).rgb * L.surface.w; }
