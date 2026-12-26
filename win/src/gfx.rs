@@ -129,6 +129,10 @@ pub struct Gfx {
     atlas: TextAtlas,
     cache: Cache,
     layers: Vec<TextRenderer>,
+    /// 各 TextRenderer に最後に積んだ文字の並び。同じなら prepare と頂点転送を省く
+    layer_cache: Vec<Vec<Placed>>,
+    layer_meta: ((u32, u32), usize, u64),
+    since_trim: u32,
     /// アイコンの SVG を読んだもの（番号で引く）
     icons: Vec<Option<usvg::Tree>>,
     /// アイコンだけを置くときの、空の文字
@@ -240,7 +244,8 @@ impl Gfx {
             viewport,
             adapter: format!("{} ({:?})", info.name, info.backend),
             swash, target: None,
-            device, queue, globals, globals_bind, glass_buf, glass_bind, glass_layout, tex_layout, sampler, inst, atlas, cache, layers, icons: Vec::new(), empty: Some(empty),
+            device, queue, globals, globals_bind, glass_buf, glass_bind, glass_layout, tex_layout, sampler, inst, atlas, cache, layers,
+            layer_cache: Vec::new(), layer_meta: ((0, 0), 0, 0), since_trim: 0, icons: Vec::new(), empty: Some(empty),
         })
     }
 
@@ -346,6 +351,8 @@ impl Gfx {
                 self.icons.clear();
                 self.pics.clear();
                 self.layers.truncate(1);
+                self.layer_cache.clear();
+                self.since_trim = 0;
                 self.atlas = TextAtlas::with_color_mode(&self.device, &self.queue, &self.cache, FORMAT, ColorMode::Web);
                 let empty = self.empty.get_or_insert_with(|| Words::new_empty(glyphon::Metrics::new(10.0, 10.0)));
                 warm_atlas(&self.device, &self.queue, &mut self.atlas, &mut self.viewport, &mut self.layers[0], &mut self.swash, empty);
@@ -400,12 +407,26 @@ impl Gfx {
         self.viewport.update(&self.queue, Resolution { width: size.0, height: size.1 });
         while self.icons.len() < icons.len() { self.icons.push(usvg::Tree::from_str(&icons[self.icons.len()], &Default::default(), &Default::default()).ok()); }
         let empty = self.empty.get_or_insert_with(|| Words::new_empty(glyphon::Metrics::new(10.0, 10.0)));
+        let meta = (size, art.era, texts.rev);
+        if meta != self.layer_meta || self.since_trim >= 300 {
+            for c in &mut self.layer_cache { c.clear(); }
+            self.layer_meta = meta;
+        }
+        let mut any_prepared = false;
+        let mut any_skipped = false;
         let mut n = 0;
         for st in &scene.steps {
             let (Step::Draw { texts: list, .. } | Step::Lens { texts: list, .. }) = st else { continue };
             if list.is_empty() { continue; }
             if n == self.layers.len() { self.layers.push(TextRenderer::new(&mut self.atlas, &self.device, MultisampleState::default(), None)); }
+            if n == self.layer_cache.len() { self.layer_cache.push(Vec::new()); }
             let list = &scene.texts[list.clone()];
+            if self.layer_cache[n].len() == list.len() && self.layer_cache[n].iter().zip(list).all(|(a, b)| a.same(b)) {
+                any_skipped = true;
+                n += 1;
+                continue;
+            }
+            any_prepared = true;
             self.glyph_scratch.clear();
             self.glyph_scratch.extend(list.iter().map(|p| { let (id, w, h) = p.icon.unwrap_or_default(); CustomGlyph { id, left: 0.0, top: 0.0, width: w, height: h, color: None, snap_to_physical_pixel: true, metadata: 0 } }));
             let areas = list.iter().zip(&self.glyph_scratch).map(|(p, g)| TextArea {
@@ -424,8 +445,11 @@ impl Gfx {
                 }
                 Some(RasterizedCustomGlyph { data: map.data().chunks_exact(4).map(|p| p[3]).collect(), content_type: ContentType::Mask })
             }).expect("文字を用意できません");
+            self.layer_cache[n].clear();
+            self.layer_cache[n].extend_from_slice(list);
             n += 1;
         }
+        let used_layers = n;
 
         let t = self.target.as_ref().unwrap();
         let shapes = |p: &mut RenderPass, r: &Range<u32>| {
@@ -498,7 +522,16 @@ impl Gfx {
             p.draw(0..3, 0..1);
         }
         self.queue.submit([enc.finish()]);
-        self.atlas.trim();
+        if any_prepared {
+            if !any_skipped {
+                // 使われなくなった層に残っている古いキャッシュを無効化してから未使用グリフを解放する
+                for c in &mut self.layer_cache[used_layers..] { c.clear(); }
+                self.atlas.trim();
+                self.since_trim = 0;
+            } else {
+                self.since_trim += 1;
+            }
+        }
     }
 
     /// 描き終わるまで待つ（計測と画像の書き出しで使う）

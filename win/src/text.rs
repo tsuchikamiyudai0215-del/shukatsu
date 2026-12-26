@@ -21,6 +21,22 @@ pub struct Label { pub buf: Buffer, pub w: f32, pub h: f32 }
 /// 画面に置く文字1つ分。icon があれば、文字ではなくアイコン（番号と、幅・高さ）を置く
 #[derive(Clone, Copy)]
 pub struct Placed { pub id: usize, pub icon: Option<(u16, f32, f32)>, pub x: f32, pub y: f32, pub scale: f32, pub color: [f32; 4], pub clip: [f32; 4] }
+impl Placed {
+    /// TextRenderer の前コマと完全に同じ配置か（ビット単位で一致を確認する）
+    pub fn same(&self, o: &Self) -> bool {
+        self.id == o.id
+            && self.x.to_bits() == o.x.to_bits()
+            && self.y.to_bits() == o.y.to_bits()
+            && self.scale.to_bits() == o.scale.to_bits()
+            && self.color.map(f32::to_bits) == o.color.map(f32::to_bits)
+            && self.clip.map(f32::to_bits) == o.clip.map(f32::to_bits)
+            && match (self.icon, o.icon) {
+                (None, None) => true,
+                (Some((a, b, c)), Some((d, e, f))) => a == d && b.to_bits() == e.to_bits() && c.to_bits() == f.to_bits(),
+                _ => false,
+            }
+    }
+}
 
 type FontFit = ([u32; 5], u16, Face);
 pub struct Texts {
@@ -28,6 +44,8 @@ pub struct Texts {
     /// 同じ文字列のキャッシュ引きで毎回 String を確保しないよう、文字列をキーにする
     ids: HashMap<String, Vec<(FontFit, usize)>>,
     pub labels: Vec<Label>,
+    /// clear() のたびに進める世代番号。GPU 側の文字キャッシュ無効化に使う
+    pub rev: u64,
     /// 書体ごとの、文字の大きさに対する上と下の高さ
     tall: [(f32, f32); 2],
 }
@@ -48,7 +66,7 @@ impl Texts {
                 (m.ascent / m.units_per_em as f32, m.descent / m.units_per_em as f32)
             })
         });
-        Self { fonts, ids: HashMap::new(), labels: Vec::new(), tall }
+        Self { fonts, ids: HashMap::new(), labels: Vec::new(), rev: 1, tall }
     }
 
     /// line-height: normal のときの1行の高さ（CSS の px）。ブラウザは上と下を別々に丸めてから足す
@@ -102,7 +120,7 @@ impl Texts {
     }
 
     /// 打つたびに変わる文字が溜まり続けないように、画面の大きさが変わったときと、多くなりすぎたときに捨てる
-    pub fn clear(&mut self) { self.ids.clear(); self.labels.clear(); }
+    pub fn clear(&mut self) { self.ids.clear(); self.labels.clear(); self.rev += 1; }
     pub fn len(&self) -> usize { self.labels.len() }
 }
 
