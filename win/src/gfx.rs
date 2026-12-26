@@ -134,8 +134,14 @@ pub struct Gfx {
 
 impl Gfx {
     pub fn new(adapter: &Adapter) -> Result<Self, RequestDeviceError> {
+        let mut limits = Limits::default().using_resolution(adapter.limits());
+        // 既定の上限（100万個）のままだと DX12 のデスクリプタ領域だけで 200MB 近く確保される。
+        // このアプリで使うのは数百個（ロゴが増えても数千個）なので 8192 に絞る
+        limits.max_non_sampler_bindings = 8192;
         let (device, queue) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
-            required_limits: Limits::default().using_resolution(adapter.limits()),
+            required_limits: limits,
+            // 既定（Performance）は 128MB 単位で塊を取るため、省メモリ設定（8MB〜）にする
+            memory_hints: MemoryHints::MemoryUsage,
             ..Default::default()
         }))?;
         let info = adapter.get_info();
