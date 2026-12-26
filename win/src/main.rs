@@ -474,6 +474,8 @@ impl Bench {
                 self.tick(30);
                 self.core.release();
             }
+            "press" => self.core.press(1),
+            "release" => self.core.release(),
             "tick" => self.tick(v.parse().unwrap_or(0)),
             "trace" => {
                 // 1コマごとの文字の置き場所を書き出す。文字が揺れていないかを数字で調べるため

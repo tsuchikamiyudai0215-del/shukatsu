@@ -256,8 +256,8 @@ fn test(t: &Tree, id: u32, n: &Node, x: &Test) -> bool {
         Test::Hover => t.hover.contains(&id),
         Test::Active => t.active.contains(&id),
         Test::Focus => t.focus == id,
-        // 文字の欄はマウスで入っても印を出す（ブラウザと同じ）
-        Test::FocusVisible => t.focus == id && (t.keyboard || n.name == "input" || n.name == "textarea"),
+        // 文字の欄はマウスで入っても印を出す（ブラウザと同じ）。スイッチは文字の欄ではないので、キーで選んだときだけ
+        Test::FocusVisible => t.focus == id && (t.keyboard || (n.name == "input" && n.attr("type") != Some("checkbox")) || n.name == "textarea"),
         Test::Checked => n.checked,
         Test::Empty => n.kids.is_empty(),
         Test::First => kin().is_some_and(|p| elems(t, p).next() == Some(id)),
@@ -883,6 +883,16 @@ mod tests {
         // 幅が狭ければ、同じ要素でも別の規則になる
         css.resize(420.0, 820.0);
         assert_eq!(walk(&mut css, &t, &[1, 2]).display, Display::Block);
+    }
+    #[test]
+    fn 光の輪はスイッチではキーで選んだときだけ出る() {
+        let mut css = Css::new("input:focus-visible{opacity:.5}");
+        css.resize(1000.0, 500.0);
+        for (kind, keyboard, shown) in [("checkbox", false, false), ("checkbox", true, true), ("text", false, true)] {
+            let mut t = page(&format!(r#"{{"n":[{}],"g":[],"f":1,"root":1}}"#, node(1, "input", &format!(r#""type":"{kind}""#), "")));
+            t.keyboard = keyboard;
+            assert_eq!(walk(&mut css, &t, &[1]).opacity == 0.5, shown, "{kind} {keyboard}");
+        }
     }
     #[test]
     fn 式と色と動きを読める() {

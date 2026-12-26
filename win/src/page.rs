@@ -525,7 +525,8 @@ impl Page {
                 let p = self.plates.entry(id).or_insert_with(|| if low { crate::glass::tabbar() } else if seg { crate::glass::tabs() } else { crate::glass::plate_for(kind) });
                 p.rect = r;
                 busy |= p.step(over.contains(&id), dt);
-                if let Some(n) = self.tree.get(id) && n.is("actbtn") { busy |= p.droplet(!n.is("merging"), dt); }
+                // 押した瞬間にしずくを溶かす。押したまま外へずらしたら、また離す
+                if let Some(n) = self.tree.get(id) && n.is("actbtn") { busy |= p.droplet(!n.is("merging") && !(self.tree.active.contains(&id) && over.contains(&id)), dt); }
             }
             if matches!(kind, Kind::Bar | Kind::Chips) {
                 let (opts, sel, row) = self.options(id, i);

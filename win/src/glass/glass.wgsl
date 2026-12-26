@@ -175,11 +175,34 @@ fn frosted_radial(q: vec2f, dq: f32, sigma: f32) -> vec3f {
   if (L.line.z > 0.0) {
     glass = frosted_radial(local, dist, sigma * mix(1.0, L.depth.z, pow(radial_ratio(dist), 1.3)));
     if (L.blur.w < 1.0) { glass = mix(bent(local, radial_bend(local, dist), 0.0, 0.0), glass, L.blur.w); }
+    // 縁の細い帯だけ、ぼかさずに曲げて見せる。奥まで入れると、中の文字の邪魔になる
+    let near = radial_ratio(dist);
+    let band = 1.0 - smoothstep(3.0 * L.at.w, 16.0 * L.at.w, -dist);
+    if (L.blur.x > 0.0 && band > 0.0) {
+      let push = radial_bend(local, dist);
+      let squeeze = 1.0 + length(push) * L.bend.w / max(near * min(half.x, half.y) * L.depth.y / 0.35, 1e-3);
+      let lod = max(log2(squeeze / 6.0), 0.0) + 0.5;
+      // 回数に G.time（常に 0）を足すのは、10回ぶんを丸ごと展開して起動が遅くなるのを防ぐため
+      let taps = 10 + i32(G.time);
+      var clear = vec3f(0.0);
+      for (var i = 0; i < taps; i++) { clear += bent(local + dir * ((f32(i) - 4.5) * 0.12 * squeeze * device_px), push, 0.03, lod); }
+      glass = mix(glass, clear * 0.1, L.blur.x * band);
+    }
   } else {
     let magnified = local / (L.bend.y * h + 1.0);
     let bend = -dir * L.bend.x * pow(edge, L.bend.w);
     if (sigma > 0.0) {
       glass = frosted(magnified + bend, sigma * mix(1.0, L.depth.z, pow(edge, 1.3)));
+      // 縁はぼかさずに曲げる。強く縮む所は、縮む向きに細かく読んで、文字が粗い点にならないようにする
+      if (L.blur.w < 1.0 && edge > 0.0) {
+        let squeeze = 1.0 + L.bend.x * L.bend.w * pow(edge, L.bend.w - 1.0) * 1.5 / max(bevel * L.depth.y, 1e-3);
+        let lod = max(log2(squeeze / 5.0), 0.0) + log2(max(L.at.z / 2.27, 1.0)) * 0.5;
+        // 回数に G.time（常に 0）を足すのは、10回ぶんを丸ごと展開して起動が遅くなるのを防ぐため
+        let taps = 10 + i32(G.time);
+        var clear = vec3f(0.0);
+        for (var i = 0; i < taps; i++) { clear += bent(magnified + dir * ((f32(i) - 4.5) * 0.14 * squeeze * device_px), bend, L.bend.z * 0.35, lod); }
+        glass = mix(glass, clear * 0.1, (1.0 - L.blur.w) * smoothstep(0.0, 0.35, edge));
+      }
     } else {
       let lod = mix(L.blur.x, L.blur.y, pow(edge, 1.3)) + log2(max(L.at.z / 2.27, 1e-3));
       glass = bent(magnified, bend, L.bend.z * 0.35, lod);

@@ -355,7 +355,7 @@ impl Page {
             Kind::Menu => glass::pane(g.r, self.size, radius, st.squircle, s, glass::MENU),
             // 今のアプリのガラスと同じく、端は半円にする
             Kind::Toast => glass::pane(g.r, self.size, radius, false, s, glass::TOAST),
-            Kind::Badge => glass::pane(g.r, self.size, radius, st.squircle, s, glass::MENU),
+            Kind::Badge => glass::pane(g.r, self.size, radius, st.squircle, s, glass::BADGE),
             Kind::Card => glass::card(grow(g.r, swell), radius * swell, st.squircle, [fill[0], fill[1], fill[2]], s),
             _ => {
                 let Some(p) = self.plates.get(&id) else { return false };
@@ -390,7 +390,8 @@ impl Page {
             let (mx, my) = (g.r[2] * 0.5, g.r[3] * 0.5);
             let (h, x, y) = (l.row[1], g.r[0] + mx + (cx - mx) * z, g.r[1] + my + (l.row[0] - my) * z);
             let r = pen.snap([x - w * 0.5 * z, y - h * 0.5 * z, w * z, h * z], z == 1.0);
-            let sh = pen.plain(r, g.clip, fade(PICKED, a * g.alpha), h * 0.5 * z);
+            let thin = self.plates.get(&id).map_or(1.0, |p| p.picked());
+            let sh = pen.plain(r, g.clip, fade(PICKED, a * thin * g.alpha), h * 0.5 * z);
             pen.shape(sh);
         }
     }
@@ -455,13 +456,14 @@ impl Page {
             if b <= a { continue; }
             let (q, dir) = match e {
                 0 => ([r[0], r[1], b, r[3]], true),
-                1 => ([r[0], r[1], r[2], b], false),
+                // 上の端は、画面の点にそろえると細い線が1本残ることがあるので、1px 外までおおう
+                1 => ([r[0], r[1] - 1.0, r[2], b + 1.0], false),
                 2 => ([r[0] + r[2] - b, r[1], b, r[3]], true),
                 _ => ([r[0], r[1] + r[3] - b, r[2], b], false),
             };
             let near = e < 2;
             // 完全に消える所と、薄れていく所の境目
-            let k = a / b;
+            let k = if e == 1 { (a + 1.0) / (b + 1.0) } else { a / b };
             let more = if near { [k, 1.0, 0.0, dir as u8 as f32] } else { [0.0, 1.0 - k, 0.0, dir as u8 as f32] };
             let (c0, c1) = if near { (c, clear) } else { (clear, c) };
             pen.shape(Shape { c0, c1, more, ..pen.plain(pen.snap(q, true), g.clip, c, 0.0) });

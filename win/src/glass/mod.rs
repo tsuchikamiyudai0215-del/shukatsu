@@ -99,23 +99,25 @@ impl Pointer {
     }
 }
 
-/// 板のガラスの、部品ごとの違い。glow は、押した光を暗い紺の上の光として足す割合（0 なら、後ろの色をそのまま明るくする）
+/// 板のガラスの、部品ごとの違い。glow は、押した光を暗い紺の上の光として足す割合（0 なら、後ろの色をそのまま明るくする）。
+/// crisp は、真ん中だけ曇らせて、縁はぼかさずに強く曲げるか
 #[derive(Clone, Copy)]
-pub struct Look { pub color: [f32; 3], pub tint: f32, pub blur: f32, pub line: f32, pub glow: f32 }
+pub struct Look { pub color: [f32; 3], pub tint: f32, pub blur: f32, pub line: f32, pub glow: f32, pub crisp: bool }
 /// 押した光が青紫に見える、黒に近い紺
 const NIGHT: [f32; 3] = [1.0 / 255.0, 1.0 / 255.0, 4.0 / 255.0];
 
-/// 下のタブバー。一覧の上に浮くので、透かして見せる。ぼかしは、後ろの会社名とタブの文字が重なっても読める分だけかける。押しているあいだも後ろが見えるくらいにしか濃くしない
-pub fn tabbar() -> Plate { Plate::new(Look { color: NIGHT, tint: 0.12, blur: 2.4, line: 0.5, glow: 0.96 }, Some(0.35)) }
+/// 下のタブバー。一覧の上に浮くので、透かして見せる。真ん中は、下をくぐる会社名がタブの文字に重なって読めなくならないように曇らせ、
+/// ガラスらしさは縁の曲がりで出す。押しているあいだも後ろが見えるくらいにしか濃くしない
+pub fn tabbar() -> Plate { Plate::new(Look { color: NIGHT, tint: 0.08, blur: 7.0, line: 0.6, glow: 0.96, crisp: true }, Some(0.35)) }
 /// 詳細のタブ。中身が下をくぐるので、文字が重なって読めなくならないようによくぼかす
-pub fn tabs() -> Plate { Plate::new(Look { color: NIGHT, tint: 0.45, blur: 4.0, line: 0.45, glow: 0.94 }, None) }
+pub fn tabs() -> Plate { Plate::new(Look { color: NIGHT, tint: 0.45, blur: 4.0, line: 0.45, glow: 0.94, crisp: false }, None) }
 /// 部品の種類ごとの板
 pub fn plate_for(k: crate::tree::Kind) -> Plate {
     use crate::tree::Kind;
     match k {
-        Kind::Bar => Plate::new(Look { color: NIGHT, tint: 0.20, blur: 0.0, line: 0.45, glow: 0.94 }, Some(0.35)),
-        Kind::Knob => Plate::new(Look { color: [0.95; 3], tint: 0.86, blur: 6.0, line: 0.0, glow: 0.0 }, None),
-        _ => Plate::new(Look { color: [58.0 / 255.0; 3], tint: 0.40, blur: 3.0, line: 0.42, glow: 0.0 }, None),
+        Kind::Bar => Plate::new(Look { color: NIGHT, tint: 0.20, blur: 0.0, line: 0.45, glow: 0.94, crisp: false }, Some(0.35)),
+        Kind::Knob => Plate::new(Look { color: [0.95; 3], tint: 0.86, blur: 6.0, line: 0.0, glow: 0.0, crisp: false }, None),
+        _ => Plate::new(Look { color: [58.0 / 255.0; 3], tint: 0.40, blur: 3.0, line: 0.42, glow: 0.0, crisp: false }, None),
     }
 }
 
@@ -185,6 +187,8 @@ impl Plate {
     }
     /// 上に乗っている文字やつまみも、板と一緒にこの割合でふくらむ
     pub fn zoom(&self) -> f32 { self.scale.x.max(0.5) }
+    /// 選んでいる項目の平らな板の濃さ。透かして見せるバーでは、板も薄くして後ろを見せる
+    pub fn picked(&self) -> f32 { if self.look.crisp { 0.6 } else { 1.0 } }
     /// しずくを離すか、溶け込ませるか
     pub fn droplet(&mut self, apart: bool, dt: f32) -> bool {
         let d = self.drop.get_or_insert(Spring::at(if apart { 1.0 } else { 0.0 }));
@@ -219,7 +223,7 @@ impl Plate {
         let at = (w * 0.5 - h * 0.5) * k + grow * lerp(self.grow_x.x - self.grow_y.x, self.grow_x.x * 0.5, smooth(0.0, 0.15, t));
         let (hx, cx) = (hx - pull * 0.5, cx - pull * 0.5 * s);
         let fade = if t > 0.001 { [1.0, u(at + pull * 0.5), u(hy), u(bridge)] } else { [1.0, 0.0, 0.0, 0.0] };
-        Glass {
+        let mut out = Glass {
             at: [cx, cy, unit * s, u(1.0)],
             size: [u(hx), u(hy), u(hx.min(hy) - 0.5), 0.0],
             bend: [lerp(72.0, 60.0, pc), 0.0, 0.26, 1.6],
@@ -238,7 +242,16 @@ impl Plate {
             press: [u(l[0]), u(l[1]), u(l[2]), l[3]],
             fade,
             ..Default::default()
+        };
+        if self.look.crisp {
+            (out.bend[0], out.bend[2]) = (84.0, 0.3);
+            (out.blur[1], out.blur[3]) = (1.2, 0.0);
+            out.surface[3] = 1.15;
+            out.depth = [64.0, 0.35, 0.35, 1.1];
+            (out.rim[0], out.rim[3]) = (1.5, 0.04);
+            out.top[2] = 0.1;
         }
+        out
     }
 }
 
@@ -251,11 +264,15 @@ pub fn tinted(g: &mut Glass, c: [f32; 3]) {
 }
 
 /// 曇ったガラスの板（元の Dialog）の、部品ごとの違い
+/// crisp は縁の細い帯をぼかさずに見せる割合、curve は曲がりが縁に寄る強さ、bright は後ろの明るさ
 #[derive(Clone, Copy)]
-pub struct Haze { pub tint: f32, pub blur: f32, pub line: f32, pub width: f32, pub pull: f32 }
-pub const PANE: Haze = Haze { tint: 0.50, blur: 10.0, line: 0.79, width: 0.4, pull: 1.0 };
-pub const MENU: Haze = Haze { tint: 0.50, blur: 9.0, line: 0.45, width: 0.6, pull: 0.6 };
-pub const TOAST: Haze = Haze { tint: 0.40, blur: 7.0, line: 0.5, width: 0.5, pull: 0.8 };
+pub struct Haze { pub tint: f32, pub blur: f32, pub mix: f32, pub line: f32, pub width: f32, pub pull: f32, pub crisp: f32, pub curve: f32, pub bright: f32 }
+/// 中の文字が主役の板は、真ん中をよく曇らせて落ち着かせ、縁の帯だけガラスらしく見せる
+pub const PANE: Haze = Haze { tint: 0.50, blur: 12.0, mix: 1.0, line: 0.95, width: 0.9, pull: 0.7, crisp: 1.0, curve: 7.0, bright: 1.35 };
+pub const MENU: Haze = Haze { tint: 0.50, blur: 12.0, mix: 1.0, line: 0.8, width: 0.9, pull: 0.5, crisp: 1.0, curve: 7.0, bright: 1.3 };
+pub const TOAST: Haze = Haze { tint: 0.25, blur: 7.0, mix: 1.0, line: 0.6, width: 0.7, pull: 0.8, crisp: 0.9, curve: 6.0, bright: 1.3 };
+/// 「更新中…」の札。低くて、縁の帯を入れると文字までくっきりした後ろに重なるので、全体を曇らせる
+pub const BADGE: Haze = Haze { tint: 0.50, blur: 9.0, mix: 0.89, line: 0.45, width: 0.6, pull: 0.6, crisp: 0.0, curve: 12.0, bright: 1.0 };
 /// 検索・シート・確認・開いた一覧の板。よく曇らせて暗くし、縁だけ強く曲げる
 pub fn pane(rect: [f32; 4], window: (f32, f32), radius: f32, squircle: bool, s: f32, k: Haze) -> Glass {
     let [x, y, w, h] = rect;
@@ -264,10 +281,10 @@ pub fn pane(rect: [f32; 4], window: (f32, f32), radius: f32, squircle: bool, s: 
     Glass {
         at: [(x + w * 0.5) * s, (y + h * 0.5) * s, unit * s, u(1.0)],
         size: [u(w * 0.5), u(h * 0.5), u(radius), if squircle { 1.0 } else { 0.0 }],
-        bend: [0.0, 0.0, 0.0, 12.0],
-        blur: [0.0, 0.0, u(k.blur), 0.89],
+        bend: [0.0, 0.0, 0.0, k.curve],
+        blur: [k.crisp, 0.0, u(k.blur), k.mix],
         tint: [0.0, 0.0, 0.0, k.tint],
-        surface: [5.0 / 255.0, 5.0 / 255.0, 5.0 / 255.0, 1.0],
+        surface: [5.0 / 255.0, 5.0 / 255.0, 5.0 / 255.0, k.bright],
         depth: [50.4_f32.min(u(radius) * 1.2), 0.35 * 0.7, 1.15, 1.0],
         line: [u(k.width), k.line, u(0.065 * window.0 * k.pull), u(0.065 * window.1 * k.pull)],
         aim: [0.0, -1.0, 0.0, 0.0],
@@ -439,6 +456,8 @@ impl Lens {
         self.apart = true;
         self.active = true;
         self.drag = Some(x);
+        // 押し続けているあいだは、出てきたつまみ自体も灯す
+        (self.light.x, self.light.y, self.light.held) = (x - self.x.x, 0.0, true);
     }
 
     pub fn step(&mut self, dt: f32) -> bool {
@@ -573,7 +592,7 @@ mod tests {
         let mut l = lens();
         l.down(1, 140.0, 25.0);
         run(&mut l, 0.5);
-        assert!(l.apart);
+        assert!(l.apart && l.light.glow.x > 0.9, "押しているあいだは、つまみ自体も灯る");
         l.up();
         l.cancel();
         run(&mut l, 3.0);

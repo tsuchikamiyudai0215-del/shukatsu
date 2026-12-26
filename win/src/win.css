@@ -5,6 +5,8 @@
 .sw{width:70.8px;background:#303036}
 .sw::after{width:43.6px;border-radius:999px;box-shadow:none}
 .sw:checked::after{transform:translateX(23.2px)}
+/* オンの色も、今のアプリのガラスの切り替え（v2/js/glass/controls/tokens.js の accent）と同じ青 */
+.sw:checked{background:#3291FF}
 
 /* すべるつまみは、列の中の文字を描き終えてから重ねる。基準にしないと、文字より先に描く番が来てつまみが出ない */
 .chiptrack{isolation:isolate}
