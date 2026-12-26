@@ -28,7 +28,7 @@ pub struct Geo {
     /// いちばん近い「送れる箱」の上と下。貼り付く見出しの基準
     port: [f32; 2],
     /// チップを並べた箱
-    chips: bool,
+    pub chips: bool,
 }
 impl Geo {
     fn window(w: f32, h: f32) -> Self { let c = [0.0, 0.0, w, h]; Geo { r: c, k: [1.0; 2], alpha: 1.0, clip: c, rot: 0.0, map: [1.0, 1.0, 0.0, 0.0], kid_clip: c, port: [0.0, h], chips: false } }
@@ -383,15 +383,10 @@ impl Page {
                 let t = (y + h * ky * 0.5 - p.port[0]) / (p.port[1] - p.port[0]).max(1.0);
                 alpha * (t.min(1.0 - t) / 0.34).clamp(0.0, 1.0)
             } else { alpha };
-            // 横にはみ出したチップは、右端に近いほど薄くする
-            let alpha = if c.pseudo == 0 && p.chips {
-                let t = ((b.kid_clip[2] - x) / 70.0).clamp(0.0, 1.0);
-                alpha * t * t * (3.0 - 2.0 * t)
-            } else { alpha };
             let alpha = if c.pseudo == 1 && c.node == stuck && c.style.z.is_some_and(|z| z < 0) { alpha * veil } else { alpha };
             let r = [x, y, w * kx, h * ky];
             let clip = if c.base == NONE && c.parent != NONE { win.clip } else { b.kid_clip };
-            let mut g = Geo { r, k: [kx, ky], alpha: p.alpha * alpha.clamp(0.0, 1.0), clip, rot: xf.rot + p.rot, map: [kx, ky, x, y], kid_clip: clip, port: p.port, chips: c.pseudo == 0 && self.tree.get(c.node).is_some_and(|n| n.is("chiptrack")) };
+            let mut g = Geo { r, k: [kx, ky], alpha: p.alpha * alpha.clamp(0.0, 1.0), clip, rot: xf.rot + p.rot, map: [kx, ky, x, y], kid_clip: clip, port: p.port, chips: p.chips || c.pseudo == 0 && self.tree.get(c.node).is_some_and(|n| n.is("chiptrack")) };
             if i > 0 && st.over != [Flow::Visible; 2] {
                 let e = st.border;
                 let inner = [x + e[3] * kx, y + e[0] * ky, x + r[2] - e[1] * kx, y + r[3] - e[2] * ky];
@@ -524,6 +519,7 @@ impl Page {
                 let (low, seg) = self.tree.get(id).map_or((false, false), |n| (n.attr("id") == Some("tabbar"), n.is("tabseg")));
                 let p = self.plates.entry(id).or_insert_with(|| if low { crate::glass::tabbar() } else if seg { crate::glass::tabs() } else { crate::glass::plate_for(kind) });
                 p.rect = r;
+                p.still = kind == Kind::Card && !self.tree.get(id).is_some_and(|n| n.is("hero"));
                 busy |= p.step(over.contains(&id), dt);
                 // 押した瞬間にしずくを溶かす。押したまま外へずらしたら、また離す
                 if let Some(n) = self.tree.get(id) && n.is("actbtn") { busy |= p.droplet(!n.is("merging") && !(self.tree.active.contains(&id) && over.contains(&id)), dt); }

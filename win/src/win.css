@@ -16,3 +16,15 @@
 
 /* 書き出す場所を選んでいるあいだは、まだ書き終わっていないので、お知らせを出さない（win/js/dom.js の save） */
 .saving #toast{visibility:hidden}
+
+/* 2行に折り返すお知らせで、頭の点だけが1行目に取り残されないようにする */
+.glass-on #toast[data-tone][data-glass-ready]:not(.undo) .nbody{display:flex;align-items:baseline}
+
+/* 下のバーは全体を透かすので、選んでいない文字も白にする。灰色だと後ろの会社名にまぎれて読めない */
+.tabbar button{color:#fff}
+
+/* 下から出る板を閉じるとき、板は薄くせずに下へ送りきり、後ろの幕だけを薄くする。
+   板ごと薄くすると、まだ画面の途中にいるうちに一覧の文字と重なって、残像に見える */
+@media (max-width:999px){
+  .sheet.out{opacity:1;background:rgba(0,0,0,0);transition:background .16s ease .14s}
+}

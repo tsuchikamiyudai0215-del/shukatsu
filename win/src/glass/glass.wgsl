@@ -173,8 +173,8 @@ fn frosted_radial(q: vec2f, dq: f32, sigma: f32) -> vec3f {
   var glass: vec3f;
   let sigma = L.blur.z;
   if (L.line.z > 0.0) {
-    glass = frosted_radial(local, dist, sigma * mix(1.0, L.depth.z, pow(radial_ratio(dist), 1.3)));
-    if (L.blur.w < 1.0) { glass = mix(bent(local, radial_bend(local, dist), 0.0, 0.0), glass, L.blur.w); }
+    if (L.blur.w < 1.0) { glass = bent(local, radial_bend(local, dist), 0.0, 0.0); }
+    if (L.blur.w > 0.0) { glass = mix(glass, frosted_radial(local, dist, sigma * mix(1.0, L.depth.z, pow(radial_ratio(dist), 1.3))), L.blur.w); }
     // 縁の細い帯だけ、ぼかさずに曲げて見せる。奥まで入れると、中の文字の邪魔になる
     let near = radial_ratio(dist);
     let band = 1.0 - smoothstep(3.0 * L.at.w, 16.0 * L.at.w, -dist);
@@ -191,8 +191,8 @@ fn frosted_radial(q: vec2f, dq: f32, sigma: f32) -> vec3f {
   } else {
     let magnified = local / (L.bend.y * h + 1.0);
     let bend = -dir * L.bend.x * pow(edge, L.bend.w);
-    if (sigma > 0.0) {
-      glass = frosted(magnified + bend, sigma * mix(1.0, L.depth.z, pow(edge, 1.3)));
+    if (sigma > 0.0 || L.blur.w < 1.0) {
+      if (sigma > 0.0) { glass = frosted(magnified + bend, sigma * mix(1.0, L.depth.z, pow(edge, 1.3))); } else { glass = backdrop(magnified, 0.0); }
       // 縁はぼかさずに曲げる。強く縮む所は、縮む向きに細かく読んで、文字が粗い点にならないようにする
       if (L.blur.w < 1.0 && edge > 0.0) {
         let squeeze = 1.0 + L.bend.x * L.bend.w * pow(edge, L.bend.w - 1.0) * 1.5 / max(bevel * L.depth.y, 1e-3);
