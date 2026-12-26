@@ -1,5 +1,6 @@
 //! 画面（page.rs）と画面のコード（js.rs）をつなぎ、マウス・キー・時間を両方へ渡す係。窓のことは知らない。
-use crate::js::{Ask, Js, Mouse};
+use crate::files::Files;
+use crate::js::{Ask, Js, Mouse, Note};
 use crate::net::{Net, Site, Wake};
 use crate::page::{Page, utf16};
 use crate::store::Store;
@@ -15,6 +16,7 @@ pub struct Out {
     pub wake: Wake,
     /// 読んだ画像を取っておくフォルダ
     pub cache: Option<PathBuf>,
+    pub files: Files,
 }
 impl Out { fn net(&self) -> Rc<Net> { Rc::new(Net::new(self.wake.clone(), self.site.dev, self.cache.clone())) } }
 
@@ -33,6 +35,8 @@ pub struct Core {
     began: Instant,
     /// 次に画面のコードを起こすまでのミリ秒（無ければマイナス）
     next: f64,
+    /// 出してほしい通知。窓の側が受け取って出す
+    pub notes: Vec<Note>,
 }
 
 impl Core {
@@ -40,8 +44,8 @@ impl Core {
         let page = Rc::new(RefCell::new(Page::new(size, s)));
         let store = Rc::new(RefCell::new(store));
         let net = out.net();
-        let js = Js::new(page.clone(), store.clone(), net.clone(), &out.site);
-        let me = Self { page, js, store, out, net, demo, mouse: Mouse::default(), down: None, sweeping: false, began: Instant::now(), next: 0.0 };
+        let js = Js::new(page.clone(), store.clone(), net.clone(), &out.site, &out.files);
+        let me = Self { page, js, store, out, net, demo, mouse: Mouse::default(), down: None, sweeping: false, began: Instant::now(), next: 0.0, notes: Vec::new() };
         me.js.start(demo);
         me.js.flush();
         me
@@ -53,7 +57,7 @@ impl Core {
         self.page = Rc::new(RefCell::new(Page::new(size, s)));
         // 前の画面が頼んだ返事が混ざらないように、裏の係ごと入れ替える
         self.net = self.out.net();
-        self.js = Js::new(self.page.clone(), self.store.clone(), self.net.clone(), &self.out.site);
+        self.js = Js::new(self.page.clone(), self.store.clone(), self.net.clone(), &self.out.site, &self.out.files);
         self.js.start(self.demo.map(|_| 0).filter(|_| self.store.borrow().get("sk2_db").is_none()));
         self.js.flush();
     }
@@ -75,6 +79,7 @@ impl Core {
             match a {
                 Ask::Copy(t) => { let _ = arboard::Clipboard::new().and_then(|mut b| b.set_text(t)); }
                 Ask::Open(u) => open(&u),
+                Ask::Notify(n) => self.notes.push(n),
                 Ask::Reload => { self.restart(); busy = true; }
             }
         }
@@ -82,9 +87,10 @@ impl Core {
         busy
     }
     /// 何も動いていないとき、次に起きるまでの秒数
-    pub fn sleep(&self) -> Option<f32> {
+    /// shown は、窓が見えているか。しまってあるあいだは、入力の縦棒の点滅のために起きない
+    pub fn sleep(&self, shown: bool) -> Option<f32> {
         let p = self.page.borrow();
-        let blink = p.editing().then(|| 0.53 - p.blink % 0.53);
+        let blink = (shown && p.editing()).then(|| 0.53 - p.blink % 0.53);
         let next = (self.next >= 0.0).then_some(self.next as f32 / 1000.0);
         match (blink, next) { (Some(a), Some(b)) => Some(a.min(b)), (a, b) => a.or(b) }
     }
@@ -235,6 +241,15 @@ impl Core {
         let s = p.s;
         Some(([x * s + p.texts.labels[label].x_at(at), (r[1] + 6.0) * s], [2.0, (r[3] - 12.0).max(16.0) * s]))
     }
+    /// ファイルを選ぶ窓を、この窓の上に出す
+    pub fn owner(&self, window: isize) { self.out.files.owner.store(window, std::sync::atomic::Ordering::Relaxed); }
+    /// 次に開くはずのファイルの窓への答え（試し用）
+    pub fn answer(&self, f: PathBuf) { if let Some(s) = &self.out.files.script { s.lock().unwrap().push_back(f); } }
+    /// 通知を切ってあるか
+    pub fn quiet(&self) -> bool { self.store.borrow().get("win_quiet").is_some() }
+    pub fn set_quiet(&self, on: bool) { let mut s = self.store.borrow_mut(); if on { s.set("win_quiet".into(), "1".into()); } else { s.del("win_quiet"); } }
+    /// 通知で知らせた会社を開く
+    pub fn show(&mut self, company: &str) { self.js.eval(&format!("__show({})", serde_json::Value::from(company)), "通知"); self.js.flush(); }
     pub fn visible(&mut self, on: bool) { self.js.visible(on); self.js.flush(); }
     /// 閉じる。まだ送っていない変更があれば、少しだけ待って送り切る。
     /// 待ちきれなくても変更は端末に残っていて、次に開いたときに送る

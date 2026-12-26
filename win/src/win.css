@@ -11,3 +11,6 @@
 
 /* 秒は毎秒変わる。この PC の書体には数字の幅をそろえる仕組み（tabular-nums）が無く、「11」と「55」で横の s が動くので、いちばん広い2桁の幅を取っておく */
 .cd b[data-u=s]{min-width:1.065em}
+
+/* 書き出す場所を選んでいるあいだは、まだ書き終わっていないので、お知らせを出さない（win/js/dom.js の save） */
+.saving #toast{visibility:hidden}

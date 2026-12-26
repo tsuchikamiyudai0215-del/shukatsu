@@ -1,6 +1,7 @@
 //! 就活ボードの Windows 版（試作）。窓を開き、マウスとキーと日本語変換を受けて、core へ渡す。
 //!
 //!   cargo run --release                     窓を開く（データは %LOCALAPPDATA%\shukatsu-win。環境変数 SHUKATSU_DATA で変えられる）
+//!   cargo run --release -- --tray           窓を出さずに、右下のアイコンだけで始める（「Windows と一緒に始める」で使う）
 //!   cargo run --release -- --demo           作り物の会社で開く（何も保存しない）
 //!   cargo run --release -- --run 手順…      窓を開かずに、作り物の画面を操作して書き出す（手順は fn act にある。- と書くと、1行ずつ受け取りながら動く）
 //!   cargo run --release -- --bench          窓を開かずに、1コマを描く時間を測る
@@ -12,7 +13,9 @@
 mod core;
 mod crypt;
 mod css;
+mod desk;
 mod field;
+mod files;
 mod gfx;
 mod glass;
 mod js;
@@ -28,6 +31,7 @@ mod tree;
 use crate::core::{Core, Out};
 use net::{Site, Wake};
 use css::Cursor;
+use desk::{Desk, Event};
 use gfx::{FORMAT, Gfx, Scene};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -54,7 +58,23 @@ fn adapter(inst: &wgpu::Instance, surface: Option<&wgpu::Surface>) -> wgpu::Adap
         .expect("DirectX 12 で使える GPU がありません")
 }
 
-struct Win { window: Arc<Window>, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, gfx: Gfx, s: f32 }
+struct Win { window: Arc<Window>, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, gfx: Gfx, s: f32,
+    /// 窓のある画面と、その画面が1コマに使う秒数
+    monitor: Option<winit::monitor::MonitorHandle>, beat: f32 }
+impl Win {
+    /// 窓がほかの画面へ移ったら、その画面の速さに合わせる
+    fn tune(&mut self) {
+        let m = self.window.current_monitor();
+        if m.is_none() || m == self.monitor { return; }
+        self.beat = 1000.0 / m.as_ref().and_then(|m| m.refresh_rate_millihertz()).unwrap_or(60_000).max(30_000) as f32;
+        self.monitor = m;
+    }
+}
+
+enum Aim { At(f32, f32), Out }
+fn settle(core: &mut Core, aim: &mut Option<Aim>) {
+    match aim.take() { Some(Aim::At(x, y)) => core.moved(x, y), Some(Aim::Out) => core.left(), None => {} }
+}
 
 struct App {
     win: Option<Win>,
@@ -68,7 +88,19 @@ struct App {
     live: Option<Live>,
     began: Instant,
     wake: Wake,
-    /// 最小化されている。描かないが、通信の返事と時間の来た処理は受け取る
+    /// まだ当てていないマウスの位置（窓の外へ出たら Out）。速いマウスは1秒に1000回知らせてくるので、最後の1つだけを1コマに1回当てる
+    aim: Option<Aim>,
+    /// 右下のアイコン。あれば、窓を閉じてもしまうだけにする。試しの画面では置かない
+    desk: Option<Desk>,
+    /// 窓を出さずに始める
+    stowed: bool,
+    /// 1枚目を見せたか（起動の速さを書き出すのは1回だけ）
+    shown: bool,
+    /// 描くのに使う GPU
+    gpu: Option<(wgpu::Instance, wgpu::Adapter)>,
+    /// しまう前の窓の場所と大きさと、いっぱいに広げていたか
+    seat: Option<(PhysicalPosition<i32>, PhysicalSize<u32>, bool)>,
+    /// 最小化されているか、しまってある。描かないが、通信の返事と時間の来た処理は受け取る
     hidden: bool,
     /// ほかの窓へ移った時刻
     away: Option<Instant>,
@@ -78,9 +110,18 @@ struct Live { until: Option<Instant>, gaps: Vec<f32>, work: Vec<f32> }
 impl App {
     /// 時間が来たか、裏の係から返事が来た
     fn woken(&mut self, el: &ActiveEventLoop) {
+        for e in self.desk.as_ref().map(Desk::take).unwrap_or_default() {
+            match e {
+                Event::Open => self.front(el),
+                Event::Show(id) => { self.front(el); self.core.show(&id); }
+                Event::Quiet(on) => self.core.set_quiet(on),
+                Event::Quit => return el.exit(),
+            }
+        }
         if !self.hidden { return self.redraw(); }
         self.core.step(0.0, 0.0);
-        let next = self.core.sleep().map_or(3600.0, |t| t.clamp(0.02, 3600.0));
+        self.tell();
+        let next = self.core.sleep(false).map_or(3600.0, |t| t.clamp(0.02, 3600.0));
         el.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_secs_f32(next)));
     }
     /// 最小化した・戻した。今のアプリでタブを隠したときと同じ知らせを出す（隠すときに送り、戻ったら取りに行く）
@@ -90,17 +131,42 @@ impl App {
         self.core.visible(!on);
         if on { self.woken(el); }
     }
+    /// 締切などの通知を出す
+    fn tell(&mut self) { for n in self.core.notes.drain(..) { if let Some(d) = &mut self.desk { d.notify(&n); } } }
+    /// 窓を片付けて、右下のアイコンだけにする。GPU の場所も返すので、メモリをあまり使わない
+    fn stow(&mut self, el: &ActiveEventLoop) {
+        if let Some(w) = self.win.take() {
+            // 描き終わるのを待ってから手放す。途中だと、GPU の場所がすぐには返らない
+            let _ = w.gfx.device.poll(wgpu::PollType::wait_indefinitely());
+            let full = w.window.is_maximized();
+            if !w.window.is_minimized().unwrap_or(false) && let Ok(at) = w.window.outer_position() { self.seat = Some((at, w.window.inner_size(), full)); }
+        }
+        (self.last, self.idle, self.ime) = (None, true, false);
+        self.away = None;
+        self.hide(true, el);
+        self.woken(el);
+    }
+    /// 窓を手前に出す。しまってあれば作り直す
+    fn front(&mut self, el: &ActiveEventLoop) {
+        if let Some(w) = &self.win { w.window.set_minimized(false); } else { self.hide(false, el); self.open(el); }
+        if let Some(w) = &self.win { w.window.focus_window(); w.window.request_redraw(); }
+    }
     fn redraw(&self) { if let Some(w) = &self.win { w.window.request_redraw(); } }
 
     fn draw(&mut self, el: &ActiveEventLoop) {
         let Some(win) = &mut self.win else { return };
         if win.config.width == 0 || win.config.height == 0 { return; }
+        // 小さい窓では画面の順番待ちが効かず、出せる数の何倍も描いてしまうことがある。前のコマから画面の1回分がたつのを自分でも待つ
+        let soon = Duration::from_secs_f32(win.beat * 0.85);
+        if self.live.is_none() && let Some(t) = self.last && t.elapsed() < soon { return el.set_control_flow(ControlFlow::WaitUntil(t + soon)); }
         // 先に画面の順番を待つ。待ったあとに動きを進めると、出る直前の位置で描ける
         let frame = match win.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(f) | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
             wgpu::CurrentSurfaceTexture::Occluded | wgpu::CurrentSurfaceTexture::Timeout => return,
             _ => { win.surface.configure(&win.gfx.device, &win.config); win.window.request_redraw(); return; }
         };
+        // 描けると決まってから当てる。窓が隠れているときは順番待ちが無いので、先に当てると知らせの数だけ仕事をしてしまう
+        settle(&mut self.core, &mut self.aim);
         let now = Instant::now();
         let dt = self.last.map_or(0.0, |t| (now - t).as_secs_f32());
         if let Some(live) = &mut self.live {
@@ -121,7 +187,7 @@ impl App {
         win.window.pre_present_notify();
         win.gfx.queue.present(frame);
         if let Some(live) = &mut self.live { live.work.push(now.elapsed().as_secs_f32() * 1000.0); }
-        if self.last.is_none() && self.live.is_none() { eprintln!("起動から最初の1枚まで {} ms / {}", self.began.elapsed().as_millis(), win.gfx.adapter); }
+        if !std::mem::replace(&mut self.shown, true) && self.live.is_none() { eprintln!("起動から最初の1枚まで {} ms / {}", self.began.elapsed().as_millis(), win.gfx.adapter); }
 
         // 止まっているあいだは描かない（電池と熱のため）
         self.last = Some(now);
@@ -130,11 +196,12 @@ impl App {
             win.window.request_redraw();
             el.set_control_flow(ControlFlow::Wait);
         } else {
-            match self.core.sleep() {
+            match self.core.sleep(true) {
                 Some(t) => el.set_control_flow(ControlFlow::WaitUntil(now + Duration::from_secs_f32(t.min(3600.0) + 0.002))),
                 None => el.set_control_flow(ControlFlow::Wait),
             }
         }
+        self.tell();
         self.after();
     }
     /// 操作のあとに、カーソルの形と変換の窓の場所を合わせる
@@ -153,6 +220,11 @@ impl App {
         self.redraw();
     }
 }
+/// Windows の窓の番号
+fn hwnd(w: &Window) -> isize {
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match w.window_handle().map(|h| h.as_raw()) { Ok(RawWindowHandle::Win32(h)) => h.hwnd.get(), _ => 0 }
+}
 /// winit のキーの名前を、画面のコードが使う名前に直す
 fn key_name(k: &Key) -> Option<String> {
     Some(match k {
@@ -167,21 +239,33 @@ fn key_name(k: &Key) -> Option<String> {
     })
 }
 
-impl ApplicationHandler for App {
-    fn resumed(&mut self, el: &ActiveEventLoop) {
-        if self.win.is_some() { return; }
-        let mut attrs = Window::default_attributes().with_title("就活").with_theme(Some(Theme::Dark)).with_visible(false)
+impl App {
+    /// 窓を作って、1枚目を描いてから見せる
+    fn open(&mut self, el: &ActiveEventLoop) {
+        let mut attrs = Window::default_attributes().with_title("就活").with_theme(Some(Theme::Dark)).with_visible(false).with_window_icon(badge())
             .with_inner_size(LogicalSize::new(1280.0, 820.0)).with_min_inner_size(LogicalSize::new(360.0, 480.0));
+        if let Some((at, size, full)) = self.seat { attrs = attrs.with_position(at).with_inner_size(size).with_maximized(full); }
         if self.live.is_some() {
             let m = el.available_monitors().max_by_key(|m| m.size().width);
             attrs = attrs.with_fullscreen(Some(Fullscreen::Borderless(m)));
         }
         let window = Arc::new(el.create_window(attrs).expect("窓を開けません"));
 
-        let inst = instance();
-        let surface = inst.create_surface(window.clone()).expect("窓に描けません");
-        let ad = adapter(&inst, Some(&surface));
-        let gfx = Gfx::new(&ad);
+        // GPU を探すのは最初の1回だけ。開き直すたびに探すと、そのぶんのメモリが少しずつ残る
+        // スリープやドライバーの更新で使えなくなっていたら、探し直す
+        let kept = self.gpu.take().and_then(|(inst, ad)| {
+            let surface = inst.create_surface(window.clone()).ok()?;
+            let gfx = Gfx::new(&ad).ok()?;
+            Some((inst, ad, surface, gfx))
+        });
+        let (inst, ad, surface, gfx) = kept.unwrap_or_else(|| {
+            let inst = instance();
+            let surface = inst.create_surface(window.clone()).expect("窓に描けません");
+            let ad = adapter(&inst, Some(&surface));
+            let gfx = Gfx::new(&ad).expect("GPU を使えません");
+            (inst, ad, surface, gfx)
+        });
+        self.gpu = Some((inst, ad));
         let size = window.inner_size();
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT, format: FORMAT, width: size.width, height: size.height,
@@ -194,11 +278,27 @@ impl ApplicationHandler for App {
             eprintln!("{} / {}×{} / 画面 {hz:.0}Hz / 倍率 {}", gfx.adapter, size.width, size.height, window.scale_factor());
         }
         let s = window.scale_factor() as f32;
-        self.win = Some(Win { window, surface, config, gfx, s });
+        self.core.owner(hwnd(&window));
+        let mut win = Win { window, surface, config, gfx, s, monitor: None, beat: 1.0 / 60.0 };
+        win.tune();
+        self.win = Some(win);
         self.resized();
         // 1枚目を描いてから見せる。先に見せると、白い窓が一瞬出る
         self.draw(el);
         if let Some(w) = &self.win { w.window.set_visible(true); w.window.request_redraw(); }
+    }
+}
+/// 窓とタスクバーに出る印
+fn badge() -> Option<winit::window::Icon> {
+    let i = image::load_from_memory(include_bytes!("../../v2/icons/icon-192.png")).ok()?.into_rgba8();
+    let (w, h) = i.dimensions();
+    winit::window::Icon::from_rgba(i.into_raw(), w, h).ok()
+}
+
+impl ApplicationHandler for App {
+    fn resumed(&mut self, el: &ActiveEventLoop) {
+        if self.win.is_some() { return; }
+        if self.stowed { self.stowed = false; self.stow(el); } else if !self.hidden { self.open(el); }
     }
 
     fn new_events(&mut self, el: &ActiveEventLoop, cause: winit::event::StartCause) {
@@ -210,12 +310,16 @@ impl ApplicationHandler for App {
         if let Some(w) = &self.win { w.window.set_visible(false); }
         self.core.close();
         *self.wake.lock().unwrap() = None;
+        // 右下のアイコンを片付ける
+        self.desk = None;
     }
 
     fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, ev: WindowEvent) {
         let s = self.win.as_ref().map_or(1.0, |w| w.s);
+        // 押す・回すなどの前に、覚えておいた位置を当てる。順番が変わると、違う所を押したことになる
+        if !matches!(ev, WindowEvent::CursorMoved { .. } | WindowEvent::CursorLeft { .. } | WindowEvent::RedrawRequested) { settle(&mut self.core, &mut self.aim); }
         match ev {
-            WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::CloseRequested => return if self.desk.is_some() { self.stow(el) } else { el.exit() },
             WindowEvent::RedrawRequested => return self.draw(el),
             WindowEvent::Resized(size) => {
                 let Some(win) = &mut self.win else { return };
@@ -225,6 +329,7 @@ impl ApplicationHandler for App {
                 self.hide(false, el);
                 return self.resized();
             }
+            WindowEvent::Moved(_) => { if let Some(w) = &mut self.win { w.tune(); } return; }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 if let Some(w) = &mut self.win { w.s = scale_factor as f32; }
                 return self.resized();
@@ -243,8 +348,8 @@ impl ApplicationHandler for App {
                 MouseScrollDelta::LineDelta(x, y) => self.core.wheel(-x * 110.0, -y * 110.0, false),
                 MouseScrollDelta::PixelDelta(p) => self.core.wheel(-p.x as f32 / s, -p.y as f32 / s, true),
             },
-            WindowEvent::CursorMoved { position, .. } => self.core.moved(position.x as f32 / s, position.y as f32 / s),
-            WindowEvent::CursorLeft { .. } => self.core.left(),
+            WindowEvent::CursorMoved { position, .. } => { self.aim = Some(Aim::At(position.x as f32 / s, position.y as f32 / s)); return self.redraw(); }
+            WindowEvent::CursorLeft { .. } => { self.aim = Some(Aim::Out); return self.redraw(); }
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
                 if state == ElementState::Pressed {
                     let at = self.core.page.borrow().mouse;
@@ -283,13 +388,15 @@ fn report(name: &str, v: &mut [f32]) {
 struct Bench { core: Core, scene: Scene, gfx: Gfx, tex: wgpu::Texture, size: (u32, u32), s: f32 }
 impl Bench {
     fn new(size: (u32, u32), s: f32, more: u32) -> Self {
-        let gfx = Gfx::new(&adapter(&instance(), None));
+        let gfx = Gfx::new(&adapter(&instance(), None)).expect("GPU を使えません");
         let tex = gfx.offscreen(size);
         // SHUKATSU_DATA を決めてあるときは、そこに保存しながら動かす（閉じて開き直しても残るかを確かめるため）
         let store = if std::env::var("SHUKATSU_DATA").is_ok_and(|p| !p.is_empty()) { Store::open(&folder()).expect("データを開けません") } else { Store::memory() };
         // 手元のサーバーとの同期を試すときは、作り物の会社を入れず、はじめて開いた所から始める
         let demo = (store.get("sk2_db").is_none() && std::env::var_os("SHUKATSU_DEV").is_none()).then_some(more);
-        Self { core: Core::new((size.0 as f32 / s, size.1 as f32 / s), s, store, demo, out(&Wake::default(), true)), scene: Scene::default(), gfx, tex, size, s }
+        // 試しでは、ファイルを選ぶ窓を出さずに、手順の file= で決めた場所を使う
+        let out = Out { files: files::Files::trial(), ..out(&Wake::default(), true) };
+        Self { core: Core::new((size.0 as f32 / s, size.1 as f32 / s), s, store, demo, out), scene: Scene::default(), gfx, tex, size, s }
     }
     fn run(&mut self, ms: u64) {
         let t = Instant::now();
@@ -329,7 +436,7 @@ impl Bench {
         let r = p.rect(id);
         ((r[0] + r[2] * 0.5) as f32, (r[1] + r[3] * 0.5) as f32)
     }
-    /// 手順：click=選び方 / hover=選び方 / down=選び方 / up= / wheel=送る量 / type=文字 / key=キーの名前 / js=コード / wait=ミリ秒 / tap=選び方 / tick=ミリ秒 / trace=出力:ミリ秒 / shot=出力.png / until=式（本当になるまで待つ） / drag=選び方:引く量 / seen=0か1（最小化・戻す） / dump=出力.txt:選び方 / ask=式
+    /// 手順：click=選び方 / hover=選び方 / down=選び方 / up= / wheel=送る量 / type=文字 / key=キーの名前 / js=コード / wait=ミリ秒 / tap=選び方 / tick=ミリ秒 / trace=出力:ミリ秒 / shot=出力.png / until=式（本当になるまで待つ） / drag=選び方:引く量（横 または 横,縦） / seen=0か1（最小化・戻す） / file=場所（次のファイルの窓の答え） / notes=（出た通知を書き出す） / show=会社の id（通知を押した） / dump=出力.txt:選び方 / ask=式
     fn script(&mut self, steps: &[String]) {
         self.run(700);
         for st in steps { self.act(st); }
@@ -388,7 +495,8 @@ impl Bench {
             "wheel" => { self.core.wheel(0.0, v.parse().unwrap_or(0.0), false); self.run(700); }
             "type" => { self.core.insert(v); self.run(300); }
             "ime" => { self.core.compose(v.into(), Some((0, v.len()))); self.run(60); }
-            "key" => { self.core.key(true, v, None, false); self.core.key(false, v, None, false); self.run(500); }
+            // Control+ を頭に付けると、押しながらになる
+            "key" => { let (ctrl, v) = v.strip_prefix("Control+").map_or((false, v), |k| (true, k)); self.core.keys(ctrl, false, false); self.core.key(true, v, None, false); self.core.key(false, v, None, false); self.core.keys(false, false, false); self.run(500); }
             "js" => { self.core.js.eval(v, "手順"); self.run(600); }
             // 式が本当になるまで待つ。30秒たってもならなければ、そう書き出して先へ進む
             "until" => {
@@ -401,13 +509,20 @@ impl Bench {
             // つまんで右へ引く
             "drag" => {
                 let (sel, by) = v.rsplit_once(':').expect("drag=選び方:引く量");
-                let ((x, y), by) = (self.find(sel), by.parse::<f32>().unwrap_or(0.0));
+                let (dx, dy) = by.split_once(',').unwrap_or((by, "0"));
+                let ((x, y), dx, dy) = (self.find(sel), dx.parse::<f32>().unwrap_or(0.0), dy.parse::<f32>().unwrap_or(0.0));
                 self.core.moved(x, y);
                 self.core.press(1);
-                for i in 1..=20 { self.core.moved(x + by * i as f32 / 20.0, y); self.run(16); }
+                for i in 1..=20 { self.core.moved(x + dx * i as f32 / 20.0, y + dy * i as f32 / 20.0); self.run(16); }
                 self.core.release();
                 self.run(700);
             }
+            // 出た通知を書き出す（1つを1行）
+            "notes" => println!("{}", serde_json::json!(self.core.notes.drain(..).map(|n| [n.key, n.company, n.title, n.body]).collect::<Vec<_>>())),
+            // 通知を押したことにする
+            "show" => { self.core.show(v); self.run(700); }
+            // 次に開くファイルの窓で、この場所を選んだことにする
+            "file" => self.core.answer(v.into()),
             // 最小化した（0）・戻した（1）
             "seen" => { self.core.visible(v == "1"); self.run(300); }
             "wait" => self.run(v.parse().unwrap_or(0)),
@@ -437,7 +552,14 @@ fn out(wake: &Wake, trial: bool) -> Out {
     // 手元のサーバーの試しで、本物のデータを開いたり送ったりしない
     assert!(dev.is_none() || own || trial, "SHUKATSU_DEV を使うときは、SHUKATSU_DATA で試し用の置き場所も決めてください");
     let site = match dev { Some(u) => Site::dev(&u).expect("SHUKATSU_DEV は http://localhost:〜 の形です"), None if trial => Site::dev("http://localhost:8788/v2/").unwrap(), None => Site::real() };
-    Out { site, wake: wake.clone(), cache: (own || !trial).then(|| folder().join("pictures")) }
+    Out { site, wake: wake.clone(), cache: (own || !trial).then(|| folder().join("pictures")), files: Default::default() }
+}
+/// 右下のアイコンや通知の名前。試しのものが本物と混ざらないように、置き場所が違えば名前も分ける
+fn place() -> desk::Place {
+    let dir = folder();
+    let own = std::env::var("SHUKATSU_DATA").is_ok_and(|p| !p.is_empty());
+    let mark: String = if own { crypt::sha256(dir.to_string_lossy().as_bytes()).iter().take(4).map(|b| format!("{b:02x}")).collect() } else { String::new() };
+    desk::Place { name: if own { format!("shukatsu-win-trial-{mark}") } else { "shukatsu-win".into() }, dir }
 }
 /// 本物のデータの置き場所
 fn folder() -> std::path::PathBuf {
@@ -492,7 +614,7 @@ fn main() {
                 match Store::open(&folder()) {
                     Ok(s) => s,
                     // 同じデータを2つの窓で書くと、あとの方が前の変更を消してしまう。先に開いた窓に任せる
-                    Err(OpenError::Running) => { eprintln!("もう開いています。"); return; }
+                    Err(OpenError::Running) => { if !desk::call(&place()) { eprintln!("もう開いています。"); } return; }
                     Err(OpenError::Io(e)) => panic!("データを開けません：{e}"),
                 }
             };
@@ -502,7 +624,11 @@ fn main() {
             // 休んでいるあいだに通信の返事が来たら、起きて受け取る
             let proxy = ev.create_proxy();
             *wake.lock().unwrap() = Some(Box::new(move || { let _ = proxy.send_event(()); }));
-            let mut app = App { wake, hidden: false, away: None, win: None, core, scene: Scene::default(), last: None, idle: true, click: (began, 0, (0.0, 0.0)), ime: false, live, began };
+            let desk = if demo.is_some() { None } else { Desk::new(wake.clone(), place(), core.quiet()) };
+            // 組み立て途中の試し用（debug）で開いても、始まる方を書き換えない
+            if desk.is_some() && !cfg!(debug_assertions) { desk::keep_autostart(&place()); }
+            let stowed = desk.is_some() && mode == Some(desk::STOWED);
+            let mut app = App { aim: None, desk, stowed, seat: None, gpu: None, shown: false, wake, hidden: false, away: None, win: None, core, scene: Scene::default(), last: None, idle: true, click: (began, 0, (0.0, 0.0)), ime: false, live, began };
             ev.run_app(&mut app).unwrap();
         }
     }

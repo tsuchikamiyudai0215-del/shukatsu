@@ -1,5 +1,5 @@
 //! 画面（page.rs）を、GPU が描ける四角・文字・ガラスの列に直す係。
-use crate::css::{Align, Paint, Rgba, Style, White, over};
+use crate::css::{Align, Flow, Paint, Rgba, Style, White, over};
 use crate::gfx::{Glass, Pic, Scene, Shape, Step};
 use crate::glass;
 use crate::layout::What;
@@ -19,6 +19,11 @@ const SIDE: Rgba = [8.0 / 255.0, 8.0 / 255.0, 8.0 / 255.0, 1.0];
 
 /// 主役のカードの色。元の GlassCard の #262626・濃さ 0.62 を、画面の地に重ねたもの
 const CARD: Rgba = [25.5 / 255.0, 25.5 / 255.0, 25.5 / 255.0, 1.0];
+
+/// ガラスの色の濃さ（元の GlassCard）。残りは後ろの地が透ける
+const CARD_TINT: f32 = 0.62;
+/// 記録のカードの縁。面が広く数も多いので、一覧の行より控えめにする（今のアプリと同じ濃さ）
+const STAT_LINE: Rgba = [1.0, 1.0, 1.0, 0.07];
 
 /// 重ねた塗りを、地の上で平らな1色にまとめる。元のカードと同じく、面の中に濃淡を付けない
 fn flat(bg: &[Paint]) -> Rgba {
@@ -66,9 +71,13 @@ impl Pen<'_> {
         self.out.steps.push(Step::Glass(n..n + 1));
     }
     /// 止まっているカード（元の GlassCard を、黒い地の上で計算した結果）。平らな色に、縁の線を1本だけ引く
-    fn card(&mut self, base: Shape, color: Rgba, glow: [f32; 4]) {
-        let e = glass::card_edge();
+    fn card(&mut self, base: Shape, color: Rgba, e: Rgba, glow: [f32; 4]) {
         self.shape(Shape { c0: color, c1: color, shadow: [0.0, 0.0, 0.0, (glass::CARD_LINE.0 * self.s).max(1.0)], edge: fade(e, color[3]), glow, ..base });
+    }
+    /// 角の丸い箱からはみ出す所を切り落とす。同じ形を箱の大きさで描き、子の四角で切り抜くと、丸い角がそのまま残る
+    fn inside(base: Shape, host: Shape) -> Shape {
+        let r = base.rect;
+        Shape { rect: host.rect, shape: host.shape, clip: clip_of(base.clip, [r[0], r[1], r[0] + r[2], r[1] + r[3]]), ..base }
     }
     /// 画面の点にそろえた四角。文字の横の細い線がにじまないようにする
     fn snap(&self, r: [f32; 4], whole: bool) -> [f32; 4] {
@@ -213,14 +222,20 @@ impl Page {
         let radius = (st.radius.of(c.r[2].min(c.r[3])) * g.k[0]).min(g.r[2].min(g.r[3]) * 0.5) * s;
         let n = if st.squircle { 4.0 } else { 2.0 };
         let row = c.pseudo == 0 && self.tree.get(c.node).is_some_and(|n| n.is("row"));
-        let base = Shape { rect, clip, shape: [radius, n, 0.0, 0.0], more: [0.0, 1.0, 0.0, 0.0], ..blank() };
+        let mut base = Shape { rect, clip, shape: [radius, n, 0.0, 0.0], more: [0.0, 1.0, 0.0, 0.0], ..blank() };
+        // 棒グラフのように、角の丸い箱の中を塗り分けるとき
+        if radius == 0.0 && let Some(up) = self.l.cells.get(c.parent) && up.style.over == [Flow::Clip; 2] && look.bg.iter().all(|p| matches!(p, Paint::Color(_))) {
+            let h = &self.geo[c.parent];
+            let round = up.style.radius.of(up.r[2].min(up.r[3])) * h.k[0];
+            if round > 0.0 && h.rot == 0.0 { base = Pen::inside(base, Shape { rect: pen.snap(h.r, h.k == [1.0; 2]), shape: [round.min(h.r[2].min(h.r[3]) * 0.5) * s, if up.style.squircle { 4.0 } else { 2.0 }, 0.0, 0.0], ..base }); }
+        }
         let a = g.alpha;
         // 会社を選ぶ前の右の板も、選んだあとと同じカードにする
         let empty = c.pseudo == 0 && self.tree.get(c.node).is_some_and(|n| n.attr("id") == Some("side") && !n.kids.iter().any(|k| self.tree.get(*k).is_some_and(|k| k.is("card"))));
         if row || empty {
             let glow = self.glow(c.node, rect);
             let f = if empty { SIDE } else { flat(&look.bg) };
-            pen.card(base, fade(f, a), glow);
+            pen.card(base, fade(f, a), glass::card_edge(), glow);
             return self.outline(pen, st, rect, radius, n, clip, a);
         }
         let on = self.tree.get(c.node).is_some_and(|n| n.is("on"));
@@ -325,11 +340,12 @@ impl Page {
         let plate = self.plates.get(&id).filter(|_| k == Kind::Card);
         let swell = plate.map_or(1.0, |p| p.zoom());
         // 色の付いたカード（記録の選考中・合格など）は、その色のガラスにする
+        let record = self.tree.get(id).is_some_and(|n| n.is("pcard"));
         let stat = st.vars.contains_key("--glass-tint") && st.vars.contains_key("--stat") && look.color[3] > 0.0;
-        let fill = match look.bg.first() { Some(Paint::Linear(_, p)) if stat => over(p[0].1, PAGE), _ => CARD };
+        let fill = match look.bg.first() { Some(Paint::Linear(_, p)) if stat => over(fade(p[p.len() - 1].1, CARD_TINT), PAGE), _ => CARD };
         if side || (k == Kind::Card && !plate.is_some_and(|p| p.stirred())) {
             let base = Shape { rect: whole, clip: g.clip.map(|v| v * s), shape: [radius * s, n, 0.0, 0.0], more: [0.0, 1.0, 0.0, 0.0], ..blank() };
-            pen.card(base, fade(if side { SIDE } else { fill }, g.alpha), [0.0; 4]);
+            pen.card(base, fade(if side { SIDE } else { fill }, g.alpha), if record { STAT_LINE } else { glass::card_edge() }, [0.0; 4]);
             self.outline(pen, st, whole, radius * s, n, base.clip, g.alpha);
             return true;
         }
@@ -349,6 +365,7 @@ impl Page {
                 o
             }
         };
+        if record { gl.line[1] = STAT_LINE[3]; gl.extra[1] = 0.0; }
         if let Some(p) = plate { p.light(&mut gl); }
         gl.fade[0] = g.alpha;
         gl.clip = g.clip.map(|v| v * s);

@@ -1,6 +1,7 @@
 //! 画面のコード（v2/js）を動かすエンジン。
 //! ファイルは v2 のものをそのまま読む。書き写すと、計算や操作の決まりが2か所になってしまうため。
 //! 差し替えるのは、ガラスのように Rust が自分で描くものだけ（win/js/ui）。
+use crate::files::{Files, Saved};
 use crate::net::{self, Net, Reply, Site};
 use crate::store::Store;
 use rquickjs::loader::{ImportAttributes, Loader, Resolver};
@@ -23,12 +24,14 @@ const OURS: &[(&str, &str)] = &[
     ("js/ui/liquid.js", include_str!("../js/ui/liquid.js")),
     ("js/ui/glow.js", include_str!("../js/ui/glow.js")),
     ("js/demo.js", include_str!("../js/demo.js")),
+    ("js/plan.js", include_str!("../js/plan.js")),
+    ("js/notify.js", include_str!("../js/notify.js")),
 ];
 const DOMAIN: &str = include_str!("../../v2/shared/domain.js");
 const INDEX: &str = include_str!("../../v2/index.html");
 
-struct Files;
-impl Resolver for Files {
+struct Bundle;
+impl Resolver for Bundle {
     fn resolve<'js>(&mut self, _: &Ctx<'js>, base: &str, name: &str, _: Option<ImportAttributes<'js>>) -> rquickjs::Result<String> {
         if !name.starts_with('.') { return Ok(name.into()); }
         let mut at: Vec<&str> = base.split('/').collect();
@@ -37,7 +40,7 @@ impl Resolver for Files {
         Ok(at.join("/"))
     }
 }
-impl Loader for Files {
+impl Loader for Bundle {
     fn load<'js>(&mut self, cx: &Ctx<'js>, name: &str, _: Option<ImportAttributes<'js>>) -> rquickjs::Result<Module<'js, Declared>> {
         let (_, src) = OURS.iter().chain(FILES).find(|f| f.0 == name).ok_or_else(|| rquickjs::Error::new_loading(name))?;
         Module::declare(cx.clone(), name, *src)
@@ -76,7 +79,10 @@ fn encode<'js>(c: Ctx<'js>, s: String) -> rquickjs::Result<Bytes<'js>> { TypedAr
 
 /// 窓の側でやってもらうこと
 #[derive(Debug, PartialEq)]
-pub enum Ask { Open(String), Copy(String), Reload }
+pub enum Ask { Open(String), Copy(String), Reload, Notify(Note) }
+/// 締切や予定の通知。company は、押したときに開く会社の id
+#[derive(Clone, Debug, PartialEq)]
+pub struct Note { pub key: String, pub company: String, pub title: String, pub body: String }
 
 pub struct Js {
     cx: Context,
@@ -90,9 +96,9 @@ pub struct Js {
 pub struct Mouse { pub x: f32, pub y: f32, pub dx: f32, pub dy: f32, pub button: i32, pub buttons: u32, pub ctrl: bool, pub shift: bool, pub alt: bool, pub n: u32 }
 
 impl Js {
-    pub fn new(host: Rc<RefCell<dyn Host>>, store: Rc<RefCell<Store>>, net: Rc<Net>, site: &Site) -> Self {
+    pub fn new(host: Rc<RefCell<dyn Host>>, store: Rc<RefCell<Store>>, net: Rc<Net>, site: &Site, files: &Files) -> Self {
         let rt = Runtime::new().expect("JS を動かせません");
-        rt.set_loader(Files, Files);
+        rt.set_loader(Bundle, Bundle);
         // 60社ぶんの HTML を組むときに、深い入れ子でも足りるだけ取る
         rt.set_max_stack_size(4 << 20);
         rt.set_gc_threshold(16 << 20);
@@ -121,6 +127,10 @@ impl Js {
             });
             let w = net.clone(); f!("stop", move |id: u32| w.stop(id));
             let w = net.clone(); f!("picture", move |url: String| w.picture(url));
+            let (w, d) = (net.clone(), files.clone()); f!("pick", move |id: u32, json: bool| { let d = d.clone(); w.later(move || Reply::Picked(id, d.pick(json))) });
+            let (w, d) = (net.clone(), files.clone()); f!("save", move |name: String, body: String| { let d = d.clone(); w.later(move || Reply::Saved(d.save(&name, body.as_bytes()))) });
+            f!("base64", |b: Bytes| crate::picture::base64(&raw(&b)));
+            f!("thumb", |url: String, w: u32, h: u32, at: Vec<f64>| crate::picture::thumb(&url, (w, h), &at));
             f!("paste", || arboard::Clipboard::new().and_then(|mut b| b.get_text()).ok());
             n.set("site", site.url.as_str())?;
             let s = store.clone(); f!("get", move |k: String| s.borrow().get(&k).cloned());
@@ -129,6 +139,7 @@ impl Js {
             let s = store.clone(); f!("keys", move || s.borrow().keys());
             let a = me.asks.clone(); f!("open", move |u: String| a.borrow_mut().push(Ask::Open(u)));
             let a = me.asks.clone(); f!("copy", move |t: String| a.borrow_mut().push(Ask::Copy(t)));
+            let a = me.asks.clone(); f!("notify", move |key: String, company: String, title: String, body: String| a.borrow_mut().push(Ask::Notify(Note { key, company, title, body })));
             let a = me.asks.clone(); f!("reload", move || a.borrow_mut().push(Ask::Reload));
             let e = me.errors.clone();
             f!("log", move |kind: String, msg: String| {
@@ -153,6 +164,7 @@ impl Js {
         let fill = demo.map_or(String::new(), |n| format!("import {{ route }} from './js/local/backend.js'; import {{ fill }} from './js/demo.js'; fill(route, {n});"));
         self.module(&format!("import './js/main.js'; {fill}"));
         self.module("import { start } from './js/main.js'; globalThis.__app = start();");
+        self.module("import { start, open } from './js/notify.js'; globalThis.__show = open; start();");
     }
 
     fn fail(&self, at: &str, e: String) {
@@ -203,6 +215,13 @@ impl Js {
                 if let Some(i) = i { self.host.borrow_mut().picture(url.clone(), i); }
                 self.page::<()>("picture", |_, f| f.call((url, w, h)));
             }
+            Reply::Picked(id, p) => self.page::<()>("picked", |_, f| {
+                let Some(p) = p else { return f.call((id,)) };
+                let body = Bytes::new(f.ctx().clone(), p.body)?;
+                f.call((id, p.name, p.size as f64, body))
+            }),
+            // 「書き出しました」は、本当に書き終わってから出す
+            Reply::Saved(s) => self.module(&format!("import {{ toast }} from './js/ui/notice.js'; __page.saved(toast, {});", match s { Saved::Done => 1, Saved::Quit => 0, Saved::Failed => -1 })),
             Reply::Online(on) => self.page::<()>("online", |_, f| f.call((on,))),
         }
     }
@@ -249,7 +268,7 @@ mod tests {
 
     fn blind(store: Rc<RefCell<Store>>) -> (Js, Rc<Net>) {
         let net = Rc::new(Net::new(Default::default(), true, None));
-        (Js::new(Rc::new(RefCell::new(Blind)), store, net.clone(), &Site::dev("http://localhost:8788/v2/").unwrap()), net)
+        (Js::new(Rc::new(RefCell::new(Blind)), store, net.clone(), &Site::dev("http://localhost:8788/v2/").unwrap(), &Files::trial()), net)
     }
     /// 約束の答えが globalThis.out に入るまで待つ
     fn answer(js: &Js, net: &Net, src: &str) -> String {
@@ -288,7 +307,7 @@ mod tests {
     #[ignore]
     fn 会社名の候補とロゴを本物の相手から取る() {
         let net = Rc::new(Net::new(Default::default(), false, None));
-        let js = Js::new(Rc::new(RefCell::new(Blind)), Rc::new(RefCell::new(Store::memory())), net.clone(), &Site::real());
+        let js = Js::new(Rc::new(RefCell::new(Blind)), Rc::new(RefCell::new(Store::memory())), net.clone(), &Site::real(), &Default::default());
         // 外部サービスが OFF の間は、どこにも聞かない
         assert_eq!(answer(&js, &net, "return (await import('./js/logo.js')).wdSuggest('トヨタ自動車').then((l) => l.length)"), "0");
         js.eval("localStorage.setItem('sk2_ext', '1')", "外部サービスを ON");

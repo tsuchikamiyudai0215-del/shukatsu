@@ -15,6 +15,10 @@ pub enum Reply {
     Http(u32, Option<Http>),
     /// 画像の URL と、読めた画像
     Picture(String, Option<image::RgbaImage>),
+    /// 選んだファイル。やめたときは None
+    Picked(u32, Option<crate::files::Picked>),
+    /// ファイルへの保存が終わった
+    Saved(crate::files::Saved),
     /// ネットにつながった（true）・切れた（false）
     Online(bool),
 }
@@ -222,6 +226,11 @@ impl Net {
     pub fn work(&self, id: u32, f: impl FnOnce() -> Option<Vec<u8>> + Send + 'static) {
         let post = self.post.clone();
         std::thread::spawn(move || post.send(Reply::Bytes(id, f())));
+    }
+    /// 答えを待つあいだ画面を止めない仕事（ファイルを選ぶ窓など）
+    pub fn later(&self, f: impl FnOnce() -> Reply + Send + 'static) {
+        let post = self.post.clone();
+        std::thread::spawn(move || post.send(f()));
     }
     pub fn picture(&self, url: String) { let _ = self.pictures.send(url); }
 }

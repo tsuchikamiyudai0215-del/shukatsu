@@ -43,6 +43,8 @@ class Win {
   fill(s, t) { return this.do('click=' + s, `js=document.querySelector(${JSON.stringify(s)}).value=''`, 'type=' + t); }
   js(c) { return this.do('js=' + c); }
   async until(e) { this.do('until=' + e); await this.ask('1'); }
+  /* 前に聞いてから出た通知 */
+  async notes() { this.do('notes='); return JSON.parse(await new Promise((r) => this.wait.push(r))); }
   /* ほかの端末の変更を取りに行かせる */
   pull() { return this.do('seen=0', 'seen=1', 'wait=500'); }
   async close() { this.p.stdin.end(); await this.end; }
@@ -175,6 +177,66 @@ const GROUPS = {
     await x.pull(); await x.nap(1500);
     t.check('ほかの端末も止まり、どちらの端末のデータも残る', (await x.ask("localStorage.getItem('sk2_sync_key')")) === 'null' && JSON.parse(await x.ask(DB)).length === 2 && JSON.parse(await w.ask(DB)).length === 2);
     await w.close(); await x.close();
+  },
+  async ファイル(t, d) {
+    const [w, e] = await d.pair();
+    /* 縦横の違う画像。縮めて真ん中に置くところまで、今のアプリと同じになるはず */
+    const png = path.join(TMP, 'logo.png'), json = (n) => path.join(TMP, n + '.json');
+    fs.writeFileSync(png, Buffer.from((await e.p.evaluate(() => { const c = document.createElement('canvas'); c.width = 300; c.height = 150; const x = c.getContext('2d'); x.fillStyle = '#c03020'; x.fillRect(0, 0, 150, 150); x.fillStyle = '#2050c0'; x.fillRect(150, 0, 150, 150); return c.toDataURL('image/png'); })).split(',')[1], 'base64'));
+    for (const a of [w, e]) { await d.row(a, '元の会社'); await a.nap(600); await a.js("document.getElementById('setwrap').open=true"); }
+    await w.do('file=' + png); await w.js("document.querySelector('[data-change=logo-file]').click()"); await w.nap(800);
+    await e.p.setInputFiles('[data-change=logo-file]', png); await e.nap(800);
+    const dot = "(async(u)=>{const i=new Image();i.src=u;await i.decode();const c=document.createElement('canvas');c.width=c.height=96;const x=c.getContext('2d');x.drawImage(i,0,0);return JSON.stringify([i.naturalWidth,i.naturalHeight,...[[20,48],[76,48],[48,10],[20,30]].map(([a,b])=>[...x.getImageData(a,b,1,1).data])])})";
+    const logo = "Object.values(JSON.parse(localStorage.getItem('sk2_file_logos')||'{}'))[0]";
+    const [a, b] = [await e.ask(`${dot}(${JSON.stringify(await w.ask(logo))})`), await e.ask(`${dot}(${logo})`)];
+    t.check('選んだ画像が、今のアプリと同じロゴになる', a === b, [a, b]);
+    await d.account(w); await d.account(e);
+    const toast = "document.getElementById('toast').textContent";
+    await w.js("document.querySelector('[data-act=d-export]').click()"); await w.nap(500);
+    t.check('書き出しをやめたら、そう知らせる', (await w.ask(toast)) === '書き出しをやめました。');
+    await w.do('file=' + json('w')); await w.js("document.querySelector('[data-act=d-export]').click()"); await w.nap(500);
+    t.check('書き出すと知らせる', (await w.ask(toast)) === '1社を書き出しました。');
+    const [file] = await Promise.all([e.p.waitForEvent('download'), e.js("document.querySelector('[data-act=d-export]').click()")]);
+    await file.saveAs(json('e'));
+    const plain = (n) => { const o = JSON.parse(fs.readFileSync(json(n), 'utf8')); return JSON.stringify(o, (k, v) => (/^(exportedAt|exported_at|date)$/.test(k) ? 0 : v)); };
+    t.check('書き出した中身が今のアプリと同じ', plain('w') === plain('e'), [plain('w'), plain('e')]);
+    /* まっさらな端末で、相手のファイルを読み込む */
+    const w2 = new Win(t, 'c'), e2 = await Web.open(t);
+    for (const a of [w2, e2]) { await a.until("document.querySelector('.welcome')"); await a.click('[data-act=w-skip]'); await a.nap(700); await d.account(a); }
+    await w2.do('file=' + json('e')); await w2.js("document.querySelector('[data-act=d-import]').click()"); await w2.nap(700);
+    await e2.p.setInputFiles('#dFile', json('w')); await e2.nap(700);
+    for (const a of [w2, e2]) { if ((await a.ask("!!document.querySelector('.dlg-ok')")) === 'true') await a.click('.dlg-ok'); await a.nap(900); }
+    const main = "JSON.stringify(Object.values(JSON.parse(localStorage.getItem('sk2_db')||'{}').recs||{}).map(r=>[r.data.name,r.data.url,r.data.loginId,r.data.stage]).sort())";
+    const [x, y, z] = [await w2.ask(main), await e2.ask(main), await w.ask(main)];
+    t.check('どちらのファイルも、もう片方で読み込める', x === y && x === z && x.includes('元の会社'), [x, y, z]);
+    await w.close(); await w2.close();
+  },
+  async 通知(t, d) {
+    const [w, e] = await d.pair();
+    const wall = (ms) => new Date(ms + 9 * 3600000).toISOString().slice(0, 16), HOUR = 3600000;
+    /* 次の分の変わり目に、締切の2日前と、予定の1時間前が来るようにする */
+    const at = Math.ceil((Date.now() + 20000) / 60000) * 60000;
+    const back = (code) => e.js(`(async()=>{const B=await import('/v2/js/local/backend.js'),S=await import('/v2/js/sync/engine.js');const list=()=>B.route('getData',{}).companies,op=(n,op)=>{const c=list().find(x=>x.name===n);const r=B.route('mutate',{id:c.id,op,args:{},updatedAt:c.updatedAt});if(!r.ok)throw new Error(r.error);};${code};await S.syncNow('試し')})()`);
+    await back(`for(const name of ['出る会社','見送る会社','終えた会社'])B.route('addCompany',{name,term:'インターン',dueAt:'${wall(at + 48 * HOUR)}',dueHasTime:true});const c=B.route('addCompany',{name:'面接の会社',term:'インターン'}).company;B.route('addEvent',{companyId:c.id,kind:'面接',startAt:'${wall(at + HOUR)}',endAt:'',allDay:false,replaceDue:false})`);
+    await w.pull(); await w.nap(1500);
+    const early = await w.notes(), seen = await w.ask(DB);
+    t.check('決まった時刻の前は出ない', early.length === 0 && ['出る会社', '見送る会社', '終えた会社', '面接の会社'].every((n) => seen.includes(n)), [JSON.stringify(early), seen]);
+    /* Windows 版に知らせずに、ほかの端末で見送りと完了にする */
+    await back("op('見送る会社','skip');op('終えた会社','done')");
+    await nap(Math.max(0, at - Date.now()) - 1500);
+    t.check('1分前でも出ない', (await w.notes()).length === 0);
+    await nap(5000);
+    const got = await w.notes(), names = got.map((n) => n[2] + '｜' + n[3]).sort();
+    t.check('時刻になったら、見送りと完了を除いて出る', names.length === 2 && names[0].includes('面接の会社') && names[0].includes('今日') && names[1].includes('出る会社') && names[1].includes('あさって'), names);
+    await w.nap(2000);
+    const again = await w.notes();
+    await w.close();
+    const next = new Win(t, 'a');
+    await next.until("document.querySelector('#app .row')"); await next.nap(2500);
+    t.check('同じものは二度出ない。開き直しても出ない', again.length + (await next.notes()).length === 0);
+    await next.do('show=' + got.find((n) => n[2].includes('出る会社'))[1]); await next.nap(300);
+    t.check('押すと、その会社の詳細が開く', (await next.ask("document.querySelector('#side').textContent.includes('出る会社')")) === 'true');
+    await next.close();
   },
   async ログアウト(t, d) {
     const w = new Win(t, 'a');

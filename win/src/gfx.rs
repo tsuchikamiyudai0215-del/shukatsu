@@ -133,11 +133,11 @@ pub struct Gfx {
 }
 
 impl Gfx {
-    pub fn new(adapter: &Adapter) -> Self {
+    pub fn new(adapter: &Adapter) -> Result<Self, RequestDeviceError> {
         let (device, queue) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
             required_limits: Limits::default().using_resolution(adapter.limits()),
             ..Default::default()
-        })).expect("GPU を使えません");
+        }))?;
         let info = adapter.get_info();
 
         let uniform = |binding, vis| BindGroupLayoutEntry {
@@ -191,7 +191,7 @@ impl Gfx {
         let pre = Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING);
         let cache = Cache::new(&device);
         let atlas = TextAtlas::with_color_mode(&device, &queue, &cache, FORMAT, ColorMode::Web);
-        Self {
+        Ok(Self {
             shape: make(&m_shape, &l_shape, "vs", "fs", pre),
             picture: make(&m_pic, &l_pic, "vs", "fs", pre), pic_buf, pics: Vec::new(), era: 0,
             down: make(&m_glass, &l_glass, "full", "down", None),
@@ -201,7 +201,7 @@ impl Gfx {
             adapter: format!("{} ({:?})", info.name, info.backend),
             swash: SwashCache::new(), target: None,
             device, queue, globals, globals_bind, glass_buf, glass_bind, glass_layout, tex_layout, sampler, inst, atlas, cache, layers: Vec::new(), icons: Vec::new(), empty: None,
-        }
+        })
     }
 
     fn fit(&mut self, size: (u32, u32)) {

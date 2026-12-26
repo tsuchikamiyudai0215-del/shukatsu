@@ -1,5 +1,6 @@
 //! 会社のロゴなどの画像を読む。読んだものは端末に取っておき、開くたびに相手のサイトへ聞きに行かない。
 use image::RgbaImage;
+use image::{DynamicImage, ImageDecoder};
 use resvg::{tiny_skia, usvg};
 use std::io::Cursor;
 use std::path::Path;
@@ -55,13 +56,41 @@ fn unescape(s: &str) -> Vec<u8> {
 
 /// 読めない・大きすぎるものは None。中身はよそのサイトが決めるので、広げたあとの大きさにも上限を付ける
 fn decode(raw: &[u8]) -> Option<RgbaImage> {
+    let i = open(raw)?;
+    Some(if i.width().max(i.height()) > SIDE { i.resize(SIDE, SIDE, image::imageops::FilterType::CatmullRom) } else { i }.into_rgba8())
+}
+fn open(raw: &[u8]) -> Option<DynamicImage> {
     let Ok(mut r) = image::ImageReader::new(Cursor::new(raw)).with_guessed_format() else { return None };
-    if r.format().is_none() { return svg(raw); }
+    if r.format().is_none() { return svg(raw).map(Into::into); }
     let mut most = image::Limits::default();
     (most.max_image_width, most.max_image_height, most.max_alloc) = (Some(6000), Some(6000), Some(160 << 20));
     r.limits(most);
-    let i = r.decode().ok()?;
-    Some(if i.width().max(i.height()) > SIDE { i.resize(SIDE, SIDE, image::imageops::FilterType::CatmullRom) } else { i }.into_rgba8())
+    // スマホで撮った写真は、向きが別に書いてあることがある。ブラウザと同じく、その向きに直して読む
+    let mut d = r.into_decoder().ok()?;
+    let turn = d.orientation().ok();
+    let mut i = DynamicImage::from_decoder(d).ok()?;
+    if let Some(t) = turn { i.apply_orientation(t); }
+    Some(i)
+}
+/// 選んだ画像を、w×h の透明な地の at（左・上・幅・高さ）に縮めて置き、PNG の data: にする
+pub fn thumb(url: &str, (w, h): (u32, u32), at: &[f64]) -> Option<String> {
+    let &[x, y, iw, ih] = at else { return None };
+    if w.max(h) > 1024 || iw < 1.0 || ih < 1.0 || iw.max(ih) > 1024.0 { return None; }
+    let i = open(&inline(url)?)?.resize_exact(iw as u32, ih as u32, image::imageops::FilterType::CatmullRom).into_rgba8();
+    let mut out = RgbaImage::new(w, h);
+    image::imageops::overlay(&mut out, &i, x as i64, y as i64);
+    let mut png = Vec::new();
+    out.write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png).ok()?;
+    Some(format!("data:image/png;base64,{}", base64(&png)))
+}
+pub fn base64(b: &[u8]) -> String {
+    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(b.len().div_ceil(3) * 4);
+    for c in b.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        for k in 0..4 { out.push(if k <= c.len() { ABC[(n >> (18 - 6 * k) & 63) as usize] as char } else { '=' }); }
+    }
+    out
 }
 fn svg(raw: &[u8]) -> Option<RgbaImage> {
     let text = std::str::from_utf8(raw).ok()?;
@@ -107,5 +136,12 @@ mod tests {
         let i = read("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==", None, none);
         assert_eq!(i.unwrap().dimensions(), (1, 1));
         assert!(read("data:image/png;base64,!!", None, none).is_none());
+        // 横長の画像を、96px の四角の真ん中に縮めて置く
+        let mut png = Vec::new();
+        RgbaImage::from_pixel(600, 300, image::Rgba([10, 20, 30, 255])).write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        let t = thumb(&format!("data:image/png;base64,{}", base64(&png)), (96, 96), &[0.0, 24.0, 96.0, 48.0]).unwrap();
+        let i = read(&t, None, none).unwrap();
+        assert_eq!((i.dimensions(), i.get_pixel(48, 48).0, i.get_pixel(48, 10).0[3]), ((96, 96), [10, 20, 30, 255], 0));
+        assert_eq!(["", "a", "ab", "abc"].map(|s| base64(s.as_bytes())), ["", "YQ==", "YWI=", "YWJj"]);
     }
 }

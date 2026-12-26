@@ -338,7 +338,7 @@
     get type() { return this._tag === 'textarea' ? 'textarea' : (this._attrs.type || 'text'); }
     set type(v) { this.setAttribute('type', v); }
     get value() { return this._value !== undefined ? this._value : (this.type === 'checkbox' ? this._attrs.value || 'on' : this._attrs.value || (this._tag === 'textarea' ? this.textContent : '')); }
-    set value(v) { v = String(v == null ? '' : v); if (v === this.value && this._value !== undefined) return; this._value = v; this._sel = [v.length, v.length]; mark(this); }
+    set value(v) { v = String(v == null ? '' : v); if (this.type === 'file') { this._files = []; return; } if (v === this.value && this._value !== undefined) return; this._value = v; this._sel = [v.length, v.length]; mark(this); }
     get defaultValue() { return this._attrs.value || ''; }
     get checked() { return this._checked === undefined ? 'checked' in this._attrs : this._checked; }
     set checked(v) { this._checked = !!v; mark(this); }
@@ -348,6 +348,7 @@
     select() { this.setSelectionRange(0, this.value.length); }
     get labels() { return this.id ? doc.querySelectorAll('label[for="' + this.id + '"]').concat(this.closest('label') || []) : [].concat(this.closest('label') || []); }
     get form() { return this.closest('form'); }
+    get files() { return this._files || []; }
   }
   class Select extends Element {
     get options() { return this.querySelectorAll('option'); }
@@ -414,7 +415,12 @@
     /* 待っている間に別の画像へ替わっていたら、何も知らせない */
     _tell(u, p) { if (this.src === u) this.dispatchEvent(new Event(p.w ? 'load' : 'error')); }
   }
-  const KIND = { img: Img, input: Input, textarea: Input, select: Select, option: Option, button: Button, details: Details, form: Form };
+  /* 選んだ画像を縮めるときだけ使う。描くのは1枚だけで、縮めるのは取り出すときに Rust がする */
+  class Canvas extends Element {
+    getContext() { return { drawImage: (img, x, y, w, h) => { this._draw = [img.src, [x, y, w, h]]; } }; }
+    toDataURL() { const u = this._draw && N.thumb(this._draw[0], this.width, this.height, this._draw[1]); if (!u) throw new Error('画像を変換できませんでした。'); return u; }
+  }
+  const KIND = { canvas: Canvas, img: Img, input: Input, textarea: Input, select: Select, option: Option, button: Button, details: Details, form: Form };
   const make = (tag) => new (KIND[tag] || Element)(tag);
 
   // ---------- HTML を読む・書く ----------
@@ -603,10 +609,29 @@
     }
     const a = el.closest('a[href],button,summary,label,input');
     if (!a || a._off) return;
-    if (a._tag === 'a') { if (/^(https?|mailto):/i.test(a.href)) N.open(a.href); }
+    if (a._tag === 'a') { if (blobs.has(a.href)) save(a.download, blobs.get(a.href)); else if (/^(https?|mailto):/i.test(a.href)) N.open(a.href); }
+    else if (a._tag === 'input' && a.type === 'file') { const id = job++; jobs.set(id, (f) => { if (!f || !a.isConnected) return; a._files = [f]; a.dispatchEvent(new Event('change', { bubbles: true })); }); N.pick(id, /json/.test(a.accept || a.getAttribute('accept'))); }
     else if (a._tag === 'summary') { const d = a.parentNode; if (d && d._tag === 'details') d.open = !d.open; }
     else if (a._tag === 'label') { const t = a.htmlFor ? doc.getElementById(a.htmlFor) : a.querySelector('input,select,textarea'); if (t && t !== el) { t.focus(); press(t, {}); } }
     else if (a._tag === 'button' && a.type === 'submit' && a.form) a.form.requestSubmit();
+  }
+
+  // ---------- ファイル ----------
+  /* 書き出しは文字だけ、読み込みは選んだ1つだけを扱う */
+  class Blob {
+    constructor(parts, o) { this._b = (parts || []).length === 1 && parts[0] instanceof Uint8Array ? parts[0] : N.encode((parts || []).map(String).join('').toWellFormed()); this.size = this._b.length; this.type = (o && o.type) || ''; }
+    text() { return Promise.resolve(N.decode(this._b).replace(/^\uFEFF/, '')); }
+  }
+  const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp', ico: 'image/x-icon', svg: 'image/svg+xml', json: 'application/json' };
+  class File extends Blob { constructor(name, size, b) { super([b], { type: MIME[name.split('.').pop().toLowerCase()] || '' }); this.name = name; this.size = size; } }
+  class FileReader { readAsDataURL(f) { Promise.resolve().then(() => { this.result = 'data:' + (f.type || 'application/octet-stream') + ';base64,' + N.base64(f._b); if (this.onload) this.onload(); }); } }
+  const blobs = new Map();
+  let said = '';
+  /* 画面のコードは、頼んだらすぐ「書き出しました」と出す。ここでは場所を選ぶ窓が先に開くので、書き終わるまでお知らせを隠しておく */
+  function save(name, blob) {
+    doc.documentElement.classList.add('saving');
+    after(() => { const t = doc.getElementById('toast'); said = t ? t.textContent : ''; }, 0);
+    N.save(name || 'shukatsu', N.decode(blob._b));
   }
 
   // ---------- 時間 ----------
@@ -713,6 +738,7 @@
     },
     navigator: { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) shukatsu-win', platform: 'Win32', maxTouchPoints: 0, onLine: true, language: 'ja', languages: ['ja'], clipboard: { writeText: (t) => { N.copy(String(t)); return Promise.resolve(); }, readText: async () => { const t = N.paste(); if (t == null) throw oops('NotAllowedError', '読めませんでした。'); return t; } } },
     performance: { now: () => N.now(), mark() {}, measure() {}, getEntriesByType: () => [] },
+    Blob, File, FileReader, URL: { createObjectURL(b) { const u = 'blob:' + job++; blobs.set(u, b); return u; }, revokeObjectURL(u) { blobs.delete(u); } },
     CryptoKey, Image: function Image() { return make('img'); }, HTMLImageElement: Img,
     crypto: {
       subtle,
@@ -803,6 +829,11 @@
     visible(on) { if (doc.hidden === !on) return; doc.hidden = !on; doc.dispatchEvent(new Event('visibilitychange', { bubbles: true })); if (on) G.dispatchEvent(new Event('focus')); },
     /* 裏の係に頼んだ仕事の返事 */
     reply(id, b) { const f = jobs.get(id); jobs.delete(id); if (f) f(b); },
+    picked(id, name, size, b) { const f = jobs.get(id); jobs.delete(id); if (f) f(name === undefined ? null : new File(name, size, b)); },
+    saved(toast, how) {
+      doc.documentElement.classList.remove('saving');
+      if (how > 0) toast(said, true); else toast(how ? '書き出せませんでした。別の場所を選んでください。' : '書き出しをやめました。');
+    },
     answer(id, status, body) { const f = jobs.get(id); jobs.delete(id); if (f) f(status, body); },
     picture(u, w, h) {
       const p = pics.get(u);
@@ -830,7 +861,8 @@
       timers.forEach((t) => { const d = Math.max(0, t.at - now); if (next < 0 || d < next) next = d; });
       return next;
     },
-    text: () => doc.body.textContent
+    text: () => doc.body.textContent,
+    notify: (key, id, title, body) => N.notify(key, id, title, body)
   };
 
   function tab(back) {
