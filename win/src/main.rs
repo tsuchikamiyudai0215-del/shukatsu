@@ -60,7 +60,7 @@ fn adapter(inst: &wgpu::Instance, surface: Option<&wgpu::Surface>) -> wgpu::Adap
 
 struct Win { window: Arc<Window>, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, gfx: Gfx, s: f32,
     /// 窓のある画面と、その画面が1コマに使う秒数
-    monitor: Option<winit::monitor::MonitorHandle>, beat: f32 }
+    monitor: Option<winit::monitor::MonitorHandle>, beat: f32, cursor: Cursor }
 impl Win {
     /// 窓がほかの画面へ移ったら、その画面の速さに合わせる
     fn tune(&mut self) {
@@ -83,6 +83,8 @@ struct App {
     last: Option<Instant>,
     /// 前のコマのあと、何も動いていなかった
     idle: bool,
+    /// request_redraw() を発行済みで次の draw() 待ちか（1000Hz のマウス移動で連打しないため）
+    redraw_sent: bool,
     click: (Instant, u32, (f32, f32)),
     ime: bool,
     live: Option<Live>,
@@ -143,7 +145,7 @@ impl App {
             let full = w.window.is_maximized();
             if !w.window.is_minimized().unwrap_or(false) && let Ok(at) = w.window.outer_position() { self.seat = Some((at, w.window.inner_size(), full)); }
         }
-        (self.last, self.idle, self.ime) = (None, true, false);
+        (self.last, self.idle, self.ime, self.redraw_sent) = (None, true, false, false);
         self.away = None;
         self.hide(true, el);
         self.woken(el);
@@ -153,19 +155,35 @@ impl App {
         if let Some(w) = &self.win { w.window.set_minimized(false); } else { self.hide(false, el); self.open(el); }
         if let Some(w) = &self.win { w.window.focus_window(); w.window.request_redraw(); }
     }
-    fn redraw(&self) { if let Some(w) = &self.win { w.window.request_redraw(); } }
+    fn redraw(&mut self) { if let Some(w) = &self.win { self.redraw_sent = true; w.window.request_redraw(); } }
+    /// マウス移動など高頻度の通知用。すでに request_redraw 済みか次コマ前なら連打せず時刻待ちにする
+    fn pace_redraw(&mut self, el: &ActiveEventLoop) {
+        if self.redraw_sent { return; }
+        let Some(win) = &self.win else { return };
+        let soon = Duration::from_secs_f32(win.beat * 0.85);
+        if self.live.is_none() && let Some(t) = self.last && t.elapsed() < soon {
+            el.set_control_flow(ControlFlow::WaitUntil(t + soon));
+            return;
+        }
+        self.redraw_sent = true;
+        win.window.request_redraw();
+    }
 
     fn draw(&mut self, el: &ActiveEventLoop) {
         let Some(win) = &mut self.win else { return };
         if win.config.width == 0 || win.config.height == 0 { return; }
         // 小さい窓では画面の順番待ちが効かず、出せる数の何倍も描いてしまうことがある。前のコマから画面の1回分がたつのを自分でも待つ
         let soon = Duration::from_secs_f32(win.beat * 0.85);
-        if self.live.is_none() && let Some(t) = self.last && t.elapsed() < soon { return el.set_control_flow(ControlFlow::WaitUntil(t + soon)); }
+        if self.live.is_none() && let Some(t) = self.last && t.elapsed() < soon {
+            self.redraw_sent = false;
+            return el.set_control_flow(ControlFlow::WaitUntil(t + soon));
+        }
+        self.redraw_sent = false;
         // 先に画面の順番を待つ。待ったあとに動きを進めると、出る直前の位置で描ける
         let frame = match win.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(f) | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
             wgpu::CurrentSurfaceTexture::Occluded | wgpu::CurrentSurfaceTexture::Timeout => return,
-            _ => { win.surface.configure(&win.gfx.device, &win.config); win.window.request_redraw(); return; }
+            _ => { win.surface.configure(&win.gfx.device, &win.config); self.redraw_sent = true; win.window.request_redraw(); return; }
         };
         // 描けると決まってから当てる。窓が隠れているときは順番待ちが無いので、先に当てると知らせの数だけ仕事をしてしまう
         settle(&mut self.core, &mut self.aim);
@@ -195,8 +213,13 @@ impl App {
         self.last = Some(now);
         self.idle = !busy;
         if busy {
-            win.window.request_redraw();
-            el.set_control_flow(ControlFlow::Wait);
+            if self.live.is_some() || now.elapsed() >= soon {
+                self.redraw_sent = true;
+                win.window.request_redraw();
+                el.set_control_flow(ControlFlow::Wait);
+            } else {
+                el.set_control_flow(ControlFlow::WaitUntil(now + soon));
+            }
         } else {
             match self.core.sleep(true) {
                 Some(t) => el.set_control_flow(ControlFlow::WaitUntil(now + Duration::from_secs_f32(t.min(3600.0) + 0.002))),
@@ -208,10 +231,14 @@ impl App {
     }
     /// 操作のあとに、カーソルの形と変換の窓の場所を合わせる
     fn after(&mut self) {
-        let Some(win) = &self.win else { return };
-        win.window.set_cursor(match self.core.page.borrow().cursor() {
-            Cursor::Text => CursorIcon::Text, Cursor::Pointer => CursorIcon::Pointer, Cursor::Grab => CursorIcon::Grab, Cursor::Grabbing => CursorIcon::Grabbing, Cursor::Default => CursorIcon::Default,
-        });
+        let Some(win) = &mut self.win else { return };
+        let cur = self.core.page.borrow().cursor();
+        if cur != win.cursor {
+            win.cursor = cur;
+            win.window.set_cursor(match cur {
+                Cursor::Text => CursorIcon::Text, Cursor::Pointer => CursorIcon::Pointer, Cursor::Grab => CursorIcon::Grab, Cursor::Grabbing => CursorIcon::Grabbing, Cursor::Default => CursorIcon::Default,
+            });
+        }
         let area = self.core.ime_area();
         if area.is_some() != self.ime { self.ime = area.is_some(); win.window.set_ime_allowed(self.ime); }
         if let Some((p, s)) = area { win.window.set_ime_cursor_area(PhysicalPosition::new(p[0], p[1]), PhysicalSize::new(s[0], s[1])); }
@@ -288,12 +315,13 @@ impl App {
             let hz = window.current_monitor().and_then(|m| m.refresh_rate_millihertz()).unwrap_or(0) as f32 / 1000.0;
             eprintln!("{} / {}×{} / 画面 {hz:.0}Hz / 倍率 {}", gfx.adapter, size.width, size.height, window.scale_factor());
         }
-        let mut win = Win { window, surface, config, gfx, s, monitor: None, beat: 1.0 / 60.0 };
+        let mut win = Win { window, surface, config, gfx, s, monitor: None, beat: 1.0 / 60.0, cursor: Cursor::Default };
         win.tune();
         self.win = Some(win);
+        self.redraw_sent = false;
         // 1枚目を描いてから見せる。先に見せると、白い窓が一瞬出る
         self.draw(el);
-        if let Some(w) = &self.win { w.window.set_visible(true); w.window.request_redraw(); }
+        if let Some(w) = &self.win { w.window.set_visible(true); w.window.request_redraw(); self.redraw_sent = true; }
     }
 }
 /// 窓とタスクバーに出る印
@@ -356,8 +384,8 @@ impl ApplicationHandler for App {
                 MouseScrollDelta::LineDelta(x, y) => self.core.wheel(-x * 110.0, -y * 110.0, false),
                 MouseScrollDelta::PixelDelta(p) => self.core.wheel(-p.x as f32 / s, -p.y as f32 / s, true),
             },
-            WindowEvent::CursorMoved { position, .. } => { self.aim = Some(Aim::At(position.x as f32 / s, position.y as f32 / s)); return self.redraw(); }
-            WindowEvent::CursorLeft { .. } => { self.aim = Some(Aim::Out); return self.redraw(); }
+            WindowEvent::CursorMoved { position, .. } => { self.aim = Some(Aim::At(position.x as f32 / s, position.y as f32 / s)); return self.pace_redraw(el); }
+            WindowEvent::CursorLeft { .. } => { self.aim = Some(Aim::Out); return self.pace_redraw(el); }
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
                 if state == ElementState::Pressed {
                     let at = self.core.page.borrow().mouse;
@@ -644,7 +672,7 @@ fn main() {
             // 組み立て途中の試し用（debug）で開いても、始まる方を書き換えない
             if desk.is_some() && !cfg!(debug_assertions) { desk::keep_autostart(&place()); }
             let stowed = desk.is_some() && mode == Some(desk::STOWED);
-            let mut app = App { aim: None, desk, stowed, seat: None, gpu: None, boot_gpu, shown: false, wake, hidden: false, away: None, win: None, core, scene: Scene::default(), last: None, idle: true, click: (began, 0, (0.0, 0.0)), ime: false, live, began };
+            let mut app = App { aim: None, desk, stowed, seat: None, gpu: None, boot_gpu, shown: false, wake, hidden: false, away: None, win: None, core, scene: Scene::default(), last: None, idle: true, redraw_sent: false, click: (began, 0, (0.0, 0.0)), ime: false, live, began };
             ev.run_app(&mut app).unwrap();
         }
     }

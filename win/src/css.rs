@@ -121,6 +121,23 @@ impl Style {
     pub fn stacks(&self) -> bool { self.pos == Pos::Fixed || self.pos == Pos::Sticky || self.z.is_some() }
 }
 
+/// 子へ受け継ぐ値（と子に影響する親の display・radius）が同じか
+pub fn same_inherit(a: &Style, b: &Style) -> bool {
+    a.display == b.display && a.radius == b.radius && a.color == b.color && a.mono == b.mono && a.size == b.size
+        && a.weight == b.weight && a.lh == b.lh && a.track == b.track && a.text_align == b.text_align
+        && a.white == b.white && a.any_break == b.any_break && a.cursor == b.cursor && a.hits == b.hits
+        && a.shown == b.shown && a.text_shadow == b.text_shadow
+        && (Rc::ptr_eq(&a.vars, &b.vars) || a.vars == b.vars)
+}
+
+fn test_has_state(x: &Test) -> bool {
+    match x {
+        Test::Hover | Test::Active => true,
+        Test::Is(l) | Test::Not(l) | Test::Has(l) => l.iter().any(|s| s.iter().any(|(_, ts)| ts.iter().any(test_has_state))),
+        _ => false,
+    }
+}
+
 // ---------- 選び方 ----------
 #[derive(Clone, Debug)]
 enum Test {
@@ -307,8 +324,14 @@ type Frames = Rc<Vec<(f32, Rc<Vec<Decl>>)>>;
 
 pub struct Css {
     rules: Vec<Rule>,
-    by_key: HashMap<Atom, Vec<u32>>,
-    loose: Vec<u32>,
+    /// 擬似要素（0: 本体, 1: ::before, 2: ::after）ごとに分けて引く
+    by_key: [HashMap<Atom, Vec<u32>>; 3],
+    loose: [Vec<u32>; 3],
+    /// 先祖に :hover / :active を持つ規則（例: .row:hover .sub）が1つでもあるか
+    pub has_ancestor_state: bool,
+    /// background: inherit を使う規則の対象キー（その子だけ親の背景変化を伝播する）
+    bg_inherit_keys: Vec<Atom>,
+    bg_inherit_loose: bool,
     media: Vec<String>,
     on: Vec<bool>,
     frames: HashMap<String, Frames>,
@@ -369,20 +392,28 @@ fn supports(q: &str) -> bool {
 
 impl Css {
     pub fn new(src: &str) -> Self {
-        let mut c = Css { rules: Vec::new(), by_key: HashMap::new(), loose: Vec::new(), media: Vec::new(), on: Vec::new(), frames: HashMap::new(), view: (0.0, 0.0), cache: HashMap::new(),
+        let mut c = Css { rules: Vec::new(), by_key: Default::default(), loose: Default::default(), has_ancestor_state: false, bg_inherit_keys: Vec::new(), bg_inherit_loose: false, media: Vec::new(), on: Vec::new(), frames: HashMap::new(), view: (0.0, 0.0), cache: HashMap::new(),
             #[cfg(test)]
             lost: Vec::new() };
         c.read(BASE, None);
         for r in &mut c.rules { r.spec = 0; }
         c.read(&strip(src), None);
         for (i, r) in c.rules.iter().enumerate() {
+            if r.sel.len() > 1 && r.sel[1..].iter().any(|(_, ts)| ts.iter().any(test_has_state)) { c.has_ancestor_state = true; }
+            let p = r.pseudo as usize;
             let last = &r.sel[0].1;
             let key = last.iter().find_map(|t| if let Test::Id(a) = t { Some(*a) } else { None })
                 .or_else(|| last.iter().find_map(|t| if let Test::Class(a) = t { Some(*a) } else { None }))
                 .or_else(|| last.iter().find_map(|t| if let Test::Tag(a) = t { Some(*a) } else { None }));
-            match key { Some(k) => c.by_key.entry(k).or_default().push(i as u32), None => c.loose.push(i as u32) }
+            if r.decls.iter().any(|d| d.name == "background" && d.value == "inherit") {
+                match key { Some(k) if !c.bg_inherit_keys.contains(&k) => c.bg_inherit_keys.push(k), Some(_) => {} None => c.bg_inherit_loose = true }
+            }
+            match key { Some(k) => c.by_key[p].entry(k).or_default().push(i as u32), None => c.loose[p].push(i as u32) }
         }
         c
+    }
+    pub fn may_inherit_bg(&self, n: &Node) -> bool {
+        self.bg_inherit_loose || self.bg_inherit_keys.iter().any(|k| n.id == *k || n.tag == *k || n.classes.contains(k))
     }
     fn read(&mut self, mut s: &str, media: Option<usize>) {
         loop {
@@ -438,11 +469,13 @@ impl Css {
     /// 要素の見た目。親の見た目と当たる規則の組が同じなら、前に計算したものを使い回す
     pub fn style(&mut self, t: &Tree, id: u32, pseudo: u8, parent: &Rc<Style>) -> Option<Rc<Style>> {
         let n = t.get(id)?;
+        let p = pseudo as usize;
         let mut hits: Vec<u32> = Vec::with_capacity(16);
-        let lists = std::iter::once(&n.id).chain(&n.classes).chain(std::iter::once(&n.tag)).filter_map(|a| self.by_key.get(a)).chain(std::iter::once(&self.loose));
+        let by = &self.by_key[p];
+        let lists = std::iter::once(&n.id).chain(&n.classes).chain(std::iter::once(&n.tag)).filter_map(|a| by.get(a)).chain(std::iter::once(&self.loose[p]));
         for l in lists { for &i in l {
             let r = &self.rules[i as usize];
-            if r.pseudo == pseudo && r.media.is_none_or(|m| self.on[m]) && hit(t, id, &r.sel, 0) { hits.push(i); }
+            if r.media.is_none_or(|m| self.on[m]) && hit(t, id, &r.sel, 0) { hits.push(i); }
         } }
         if pseudo > 0 && hits.is_empty() { return None; }
         hits.sort_by_key(|&i| (self.rules[i as usize].spec, i));

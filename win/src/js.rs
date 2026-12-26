@@ -8,7 +8,7 @@ use rquickjs::loader::{ImportAttributes, Loader, Resolver};
 use rquickjs::module::Declared;
 use rquickjs::prelude::Opt;
 use rquickjs::{CatchResultExt, Context, Ctx, Function, Module, Object, Runtime, TypedArray};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -90,6 +90,10 @@ pub struct Js {
     pub asks: Rc<RefCell<Vec<Ask>>>,
     /// 画面のコードで起きた失敗。試験ではこれが空かを見る
     pub errors: Rc<RefCell<Vec<String>>>,
+    /// JS 側に pointermove 等のリスナーが1件以上登録されているか
+    move_watch: Rc<Cell<bool>>,
+    /// 直前の tick/frame 以降に JS を実行したか（未実行かつタイマー未到達なら毎コマの JS 往復を省く）
+    pub dirty: Cell<bool>,
 }
 
 #[derive(Clone, Copy, Default, Debug)]
@@ -103,12 +107,14 @@ impl Js {
         rt.set_max_stack_size(4 << 20);
         rt.set_gc_threshold(16 << 20);
         let cx = Context::full(&rt).expect("JS を動かせません");
-        let me = Self { cx, host: host.clone(), asks: Default::default(), errors: Default::default() };
+        let move_watch = Rc::new(Cell::new(false));
+        let me = Self { cx, host: host.clone(), asks: Default::default(), errors: Default::default(), move_watch: move_watch.clone(), dirty: Cell::new(true) };
         let began = Instant::now();
         me.cx.with(|c| -> rquickjs::Result<()> {
             let n = Object::new(c.clone())?;
             macro_rules! f { ($name:literal, $body:expr) => { n.set($name, Function::new(c.clone(), $body)?)?; } }
             let h = host.clone(); f!("commit", move |s: String| h.borrow_mut().commit(&s));
+            let w = move_watch.clone(); f!("watch", move |on: bool| w.set(on));
             let h = host.clone(); f!("box", move |id: u32| h.borrow_mut().rect(id).to_vec());
             let h = host.clone(); f!("scroll", move |id: u32, x: f64, y: f64, smooth: bool| h.borrow_mut().scroll(id, x, y, smooth));
             let h = host.clone(); f!("reveal", move |id: u32, smooth: bool| h.borrow_mut().reveal(id, smooth));
@@ -172,16 +178,19 @@ impl Js {
         self.errors.borrow_mut().push(format!("{at}: {e}"));
     }
     pub fn eval(&self, src: &str, name: &str) {
+        self.dirty.set(true);
         self.cx.with(|c| if let Err(e) = c.eval::<(), _>(src).catch(&c) { self.fail(name, e.to_string()); });
         self.jobs();
     }
     /// 値を文字で受け取る（画像の書き出しと試験で使う）
     pub fn ask(&self, src: &str) -> String {
+        self.dirty.set(true);
         let out = self.cx.with(|c| c.eval::<rquickjs::Coerced<String>, _>(src).catch(&c).map(|s| s.0).unwrap_or_else(|e| format!("失敗：{e}")));
         self.jobs();
         out
     }
     pub fn module(&self, src: &str) {
+        self.dirty.set(true);
         self.cx.with(|c| {
             let r = Module::evaluate(c.clone(), "start.js", src).catch(&c).map_err(|e| e.to_string());
             match r { Err(e) => self.fail("module", e), Ok(p) => if let Err(e) = p.finish::<()>().catch(&c) { self.fail("module", e.to_string()); } }
@@ -207,6 +216,7 @@ impl Js {
     }
     /// 裏の係からの返事を、待っている処理に渡す
     pub fn reply(&self, r: Reply) {
+        self.dirty.set(true);
         match r {
             Reply::Bytes(id, v) => self.page::<()>("reply", |_, f| { let b = give(f.ctx().clone(), v)?; f.call((id, b)) }),
             Reply::Http(id, r) => { let (status, body) = r.map_or((0, String::new()), |r| (r.status, String::from_utf8_lossy(&r.body).into_owned())); self.page::<()>("answer", |_, f| f.call((id, status, body))) }
@@ -226,24 +236,28 @@ impl Js {
         }
     }
     pub fn flush(&self) { self.page::<()>("flush", |_, f| f.call(())); }
+    pub fn watching_move(&self) -> bool { self.move_watch.get() }
     /// 止められたら true
-    pub fn pointer(&self, kind: &str, id: u32, m: Mouse) -> bool { self.page("pointer", |_, f| { let o = Self::mouse(f.ctx(), m)?; f.call((kind, id, o)) }) }
+    pub fn pointer(&self, kind: &str, id: u32, m: Mouse) -> bool { self.dirty.set(true); self.page("pointer", |_, f| { let o = Self::mouse(f.ctx(), m)?; f.call((kind, id, o)) }) }
     pub fn captured(&self) -> bool { self.page("captured", |_, f| f.call(())) }
-    pub fn click(&self, id: u32, m: Mouse) { self.page::<()>("click", |_, f| { let o = Self::mouse(f.ctx(), m)?; f.call((id, o)) }) }
-    pub fn wheel(&self, id: u32, dx: f32, dy: f32, m: Mouse) -> bool { self.page("wheel", |_, f| { let o = Self::mouse(f.ctx(), m)?; f.call((id, dx, dy, o)) }) }
+    pub fn click(&self, id: u32, m: Mouse) { self.dirty.set(true); self.page::<()>("click", |_, f| { let o = Self::mouse(f.ctx(), m)?; f.call((id, o)) }) }
+    pub fn wheel(&self, id: u32, dx: f32, dy: f32, m: Mouse) -> bool { self.dirty.set(true); self.page("wheel", |_, f| { let o = Self::mouse(f.ctx(), m)?; f.call((id, dx, dy, o)) }) }
     pub fn key(&self, down: bool, key: &str, m: Mouse, repeat: bool, ime: bool) -> bool {
+        self.dirty.set(true);
         self.page("key", |_, f| { let o = Self::mouse(f.ctx(), m)?; o.set("key", key)?; o.set("rep", repeat)?; o.set("ime", ime)?; f.call((if down { "keydown" } else { "keyup" }, o)) })
     }
-    pub fn input(&self, id: u32, v: &str, from: usize, to: usize) { self.page::<()>("input", |_, f| f.call((id, v, from, to))) }
-    pub fn scrolled(&self, id: u32) { self.page::<()>("scroll", |_, f| f.call((id,))) }
-    pub fn ended(&self, id: u32, kind: &str, name: &str) { self.page::<()>("ended", |_, f| f.call((id, kind, name))) }
-    pub fn resized(&self) { self.page::<()>("resize", |_, f| f.call(())) }
-    pub fn visible(&self, on: bool) { self.page::<()>("visible", |_, f| f.call((on,))) }
-    pub fn close(&self) { self.page::<()>("close", |_, f| f.call(())) }
+    pub fn input(&self, id: u32, v: &str, from: usize, to: usize) { self.dirty.set(true); self.page::<()>("input", |_, f| f.call((id, v, from, to))) }
+    pub fn scrolled(&self, id: u32) { self.dirty.set(true); self.page::<()>("scroll", |_, f| f.call((id,))) }
+    pub fn ended(&self, id: u32, kind: &str, name: &str) { self.dirty.set(true); self.page::<()>("ended", |_, f| f.call((id, kind, name))) }
+    pub fn resized(&self) { self.dirty.set(true); self.page::<()>("resize", |_, f| f.call(())) }
+    pub fn visible(&self, on: bool) { self.dirty.set(true); self.page::<()>("visible", |_, f| f.call((on,))) }
+    pub fn close(&self) { self.dirty.set(true); self.page::<()>("close", |_, f| f.call(())) }
     /// 次のコマを待っていた処理を動かす
     pub fn frame(&self, ms: f64) -> bool { self.page("frame", |_, f| f.call((ms, Opt(None::<bool>)))) }
     /// 時間が来た処理を動かし、次に起きるまでのミリ秒を返す（無ければマイナス）
     pub fn tick(&self) -> f64 { self.page("tick", |_, f| f.call(())) }
+    /// frame の中で増えたタイマーも含め、次に起きるまでのミリ秒を返す（無ければマイナス）
+    pub fn next_timer(&self) -> f64 { self.page("next", |_, f| f.call(())) }
 }
 
 #[cfg(test)]
