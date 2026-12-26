@@ -104,9 +104,13 @@ pub struct Scene {
     /// 画像の番号と置き場所
     pub pics: Vec<(u16, Pic)>,
     pub steps: Vec<Step>,
+    /// 直前の paint と同じ Scene に対し、ガラスの光の向き（aim）だけを更新したか
+    pub aim_only: bool,
+    /// この Scene を組み立てたときの版番号（別の Scene との取り違えを防ぐ）
+    pub ver: u64,
 }
 impl Scene {
-    pub fn clear(&mut self) { self.shapes.clear(); self.texts.clear(); self.boxes.clear(); self.glasses.clear(); self.pics.clear(); self.steps.clear(); }
+    pub fn clear(&mut self) { self.shapes.clear(); self.texts.clear(); self.boxes.clear(); self.glasses.clear(); self.pics.clear(); self.steps.clear(); self.aim_only = false; }
 }
 
 /// 描いた絵と、そのだんだん小さい写し。binds[i] は i 段目だけ、all は全部の段を読む
@@ -116,6 +120,9 @@ struct Target { scene: Picture, back: Picture, back_all: TextureView, front: Opt
 
 #[derive(Clone, PartialEq, Eq)]
 enum StepSig { Draw(Range<u32>, Range<u32>, Range<usize>), Glass(Range<usize>) }
+
+/// 各ガラス領域に重なって描き直す必要がある上層 Draw（事前計算済み）
+struct Overlay { step_idx: usize, draw_shapes: bool, draw_pics: bool, text_layer: Option<usize> }
 
 /// 重ならない複数のガラスがある通常画面で、t.scene と t.back（ミップ込み）を使い回すための控え
 #[derive(Default)]
@@ -131,6 +138,10 @@ struct BgCache {
     glasses: Vec<([u32; 4], usize)>,
     /// t.scene 作成時に描かれたガラスの生バイト（これと完全一致するガラスは再描画すら省ける）
     scene_glasses: Vec<Glass>,
+    /// 各ガラスの UV オフセット（aim_only 時に pack_glass_slots を省く）
+    uv_offs: Vec<[f32; 4]>,
+    /// 各ガラスの quad_bounds 上に重なる上層ステップ一覧（毎コマの交差走査を省く）
+    overlays: Vec<Vec<Overlay>>,
 }
 
 pub struct Gfx {
@@ -160,6 +171,7 @@ pub struct Gfx {
     last_pics: Vec<u8>,
     last_glasses: Vec<u8>,
     glass_scratch: Vec<Glass>,
+    redrew_scratch: Vec<[f32; 4]>,
     bg_cache: BgCache,
     era: usize,
     target: Option<Target>,
@@ -277,7 +289,7 @@ impl Gfx {
         Ok(Self {
             shape: make(SRC_SHAPE, LayoutKind::Shape, &l_shape, "vs", "fs", pre),
             picture: make(SRC_PIC, LayoutKind::Pic, &l_pic, "vs", "fs", pre), pic_buf, pics: Vec::new(), pic_scratch: Vec::new(), glyph_scratch: Vec::new(),
-            last_globals: [0; 4], last_shapes: Vec::new(), last_pics: Vec::new(), last_glasses: Vec::new(), glass_scratch: Vec::new(), bg_cache: BgCache::default(), era: 0,
+            last_globals: [0; 4], last_shapes: Vec::new(), last_pics: Vec::new(), last_glasses: Vec::new(), glass_scratch: Vec::new(), redrew_scratch: Vec::new(), bg_cache: BgCache::default(), era: 0,
             down: make(SRC_GLASS, LayoutKind::Glass, &l_glass, "full", "down", None),
             blit: make(SRC_GLASS, LayoutKind::Glass, &l_glass, "full", "blit", None),
             glass: make(SRC_GLASS, LayoutKind::Glass, &l_glass, "quad", "glass", pre),
@@ -417,13 +429,20 @@ impl Gfx {
             self.queue.write_buffer(&self.globals, 0, bytemuck::cast_slice(&globals_data));
             self.last_globals = globals_bits;
         }
+        let bg_meta = (size, art.era, texts.rev, self.pics.len());
+        let fast_aim = scene.aim_only && !has_lens && self.bg_cache.valid && self.bg_cache.meta == bg_meta && self.bg_cache.uv_offs.len() == scene.glasses.len();
+
         // 重なる複数ガラスを back 内の 64px 揃えの空き領域へずらして配置できるか試す（追加 VRAM ゼロで全ガラスのミップを保持）
         self.glass_scratch.clear();
         self.glass_scratch.extend_from_slice(&scene.glasses);
-        let packed_glasses = !has_lens && !self.glass_scratch.is_empty() && pack_glass_slots(&mut self.glass_scratch, size);
-        if !packed_glasses {
-            for g in &mut self.glass_scratch { g.uv_off = [0.0; 4]; }
-        }
+        let packed_glasses = if fast_aim {
+            for (g, off) in self.glass_scratch.iter_mut().zip(&self.bg_cache.uv_offs) { g.uv_off = *off; }
+            true
+        } else {
+            let ok = !has_lens && !self.glass_scratch.is_empty() && pack_glass_slots(&mut self.glass_scratch, size);
+            if !ok { for g in &mut self.glass_scratch { g.uv_off = [0.0; 4]; } }
+            ok
+        };
         if !self.glass_scratch.is_empty() {
             let bytes: &[u8] = bytemuck::cast_slice(&self.glass_scratch);
             let need = bytes.len() as u64;
@@ -441,7 +460,7 @@ impl Gfx {
         // つまみの下地塗り（画面全体ではなく読む範囲だけ塗る）を末尾 1 件に置けるよう余裕を見る
         let extra_shape = if has_lens { 1 } else { 0 };
         let shape_count = scene.shapes.len() + extra_shape;
-        if shape_count > 0 {
+        if shape_count > 0 && !fast_aim {
             let need = (shape_count * size_of::<Shape>()) as u64;
             if need > self.inst.size() {
                 self.inst = self.device.create_buffer(&BufferDescriptor { label: None, size: need * 2, usage: BufferUsages::VERTEX | BufferUsages::COPY_DST, mapped_at_creation: false });
@@ -471,69 +490,74 @@ impl Gfx {
             }
         }
 
-        self.pic_scratch.clear();
-        if !scene.pics.is_empty() {
-            let need = (scene.pics.len() * size_of::<Pic>()) as u64;
-            if need > self.pic_buf.size() {
-                self.pic_buf = self.device.create_buffer(&BufferDescriptor { label: None, size: need * 2, usage: BufferUsages::VERTEX | BufferUsages::COPY_DST, mapped_at_creation: false });
-                self.last_pics.clear();
-            }
-            self.pic_scratch.extend(scene.pics.iter().map(|p| p.1));
-            let bytes: &[u8] = bytemuck::cast_slice(&self.pic_scratch);
-            if self.last_pics.as_slice() != bytes {
-                self.queue.write_buffer(&self.pic_buf, 0, bytes);
-                self.last_pics.clear();
-                self.last_pics.extend_from_slice(bytes);
+        if !fast_aim {
+            self.pic_scratch.clear();
+            if !scene.pics.is_empty() {
+                let need = (scene.pics.len() * size_of::<Pic>()) as u64;
+                if need > self.pic_buf.size() {
+                    self.pic_buf = self.device.create_buffer(&BufferDescriptor { label: None, size: need * 2, usage: BufferUsages::VERTEX | BufferUsages::COPY_DST, mapped_at_creation: false });
+                    self.last_pics.clear();
+                }
+                self.pic_scratch.extend(scene.pics.iter().map(|p| p.1));
+                let bytes: &[u8] = bytemuck::cast_slice(&self.pic_scratch);
+                if self.last_pics.as_slice() != bytes {
+                    self.queue.write_buffer(&self.pic_buf, 0, bytes);
+                    self.last_pics.clear();
+                    self.last_pics.extend_from_slice(bytes);
+                }
             }
         }
 
         // 文字は段ごとに分けて用意する。間にガラスが入るので、まとめて1回では描けない
-        self.viewport.update(&self.queue, Resolution { width: size.0, height: size.1 });
-        while self.icons.len() < icons.len() { self.icons.push(usvg::Tree::from_str(&icons[self.icons.len()], &Default::default(), &Default::default()).ok()); }
-        let empty = self.empty.get_or_insert_with(|| Words::new_empty(glyphon::Metrics::new(10.0, 10.0)));
-        let meta = (size, art.era, texts.rev);
-        if meta != self.layer_meta || self.since_trim >= 300 {
-            for c in &mut self.layer_cache { c.clear(); }
-            self.layer_meta = meta;
-        }
         let mut any_prepared = false;
         let mut any_skipped = false;
-        let mut n = 0;
-        for st in &scene.steps {
-            let (Step::Draw { texts: list, .. } | Step::Lens { texts: list, .. }) = st else { continue };
-            if list.is_empty() { continue; }
-            if n == self.layers.len() { self.layers.push(TextRenderer::new(&mut self.atlas, &self.device, MultisampleState::default(), None)); }
-            if n == self.layer_cache.len() { self.layer_cache.push(Vec::new()); }
-            let list = &scene.texts[list.clone()];
-            if self.layer_cache[n].len() == list.len() && self.layer_cache[n].iter().zip(list).all(|(a, b)| a.same(b)) {
-                any_skipped = true;
-                n += 1;
-                continue;
+        let mut used_layers = 0usize;
+        if !fast_aim {
+            self.viewport.update(&self.queue, Resolution { width: size.0, height: size.1 });
+            while self.icons.len() < icons.len() { self.icons.push(usvg::Tree::from_str(&icons[self.icons.len()], &Default::default(), &Default::default()).ok()); }
+            let empty = self.empty.get_or_insert_with(|| Words::new_empty(glyphon::Metrics::new(10.0, 10.0)));
+            let meta = (size, art.era, texts.rev);
+            if meta != self.layer_meta || self.since_trim >= 300 {
+                for c in &mut self.layer_cache { c.clear(); }
+                self.layer_meta = meta;
             }
-            any_prepared = true;
-            self.glyph_scratch.clear();
-            self.glyph_scratch.extend(list.iter().map(|p| { let (id, w, h) = p.icon.unwrap_or_default(); CustomGlyph { id, left: 0.0, top: 0.0, width: w, height: h, color: None, snap_to_physical_pixel: true, metadata: 0 } }));
-            let areas = list.iter().zip(&self.glyph_scratch).map(|(p, g)| TextArea {
-                buffer: if p.icon.is_some() { &*empty } else { &texts.labels[p.id].buf },
-                left: p.x, top: p.y, scale: p.scale, default_color: color(p.color), custom_glyphs: if p.icon.is_some() { std::slice::from_ref(g) } else { &[] },
-                bounds: TextBounds { left: p.clip[0] as i32, top: p.clip[1] as i32, right: p.clip[2] as i32, bottom: p.clip[3] as i32 },
-            });
-            let trees = &self.icons;
-            self.layers[n].prepare_with_custom(&self.device, &self.queue, &mut texts.fonts, &mut self.atlas, &self.viewport, areas, &mut self.swash, |q| {
-                if q.id == u16::MAX { return Some(RasterizedCustomGlyph { data: vec![0u8; q.width as usize * q.height as usize], content_type: ContentType::Mask }); }
-                let mut map = tiny_skia::Pixmap::new(q.width as u32, q.height as u32)?;
-                if let Some(Some(t)) = trees.get(q.id as usize) {
-                    let k = (q.width as f32 / t.size().width()).min(q.height as f32 / t.size().height());
-                    let (dx, dy) = ((q.width as f32 - t.size().width() * k) * 0.5, (q.height as f32 - t.size().height() * k) * 0.5);
-                    resvg::render(t, tiny_skia::Transform::from_scale(k, k).post_translate(dx, dy), &mut map.as_mut());
+            let mut n = 0;
+            for st in &scene.steps {
+                let (Step::Draw { texts: list, .. } | Step::Lens { texts: list, .. }) = st else { continue };
+                if list.is_empty() { continue; }
+                if n == self.layers.len() { self.layers.push(TextRenderer::new(&mut self.atlas, &self.device, MultisampleState::default(), None)); }
+                if n == self.layer_cache.len() { self.layer_cache.push(Vec::new()); }
+                let list = &scene.texts[list.clone()];
+                if self.layer_cache[n].len() == list.len() && self.layer_cache[n].iter().zip(list).all(|(a, b)| a.same(b)) {
+                    any_skipped = true;
+                    n += 1;
+                    continue;
                 }
-                Some(RasterizedCustomGlyph { data: map.data().chunks_exact(4).map(|p| p[3]).collect(), content_type: ContentType::Mask })
-            }).expect("文字を用意できません");
-            self.layer_cache[n].clear();
-            self.layer_cache[n].extend_from_slice(list);
-            n += 1;
+                any_prepared = true;
+                self.glyph_scratch.clear();
+                self.glyph_scratch.extend(list.iter().map(|p| { let (id, w, h) = p.icon.unwrap_or_default(); CustomGlyph { id, left: 0.0, top: 0.0, width: w, height: h, color: None, snap_to_physical_pixel: true, metadata: 0 } }));
+                let areas = list.iter().zip(&self.glyph_scratch).map(|(p, g)| TextArea {
+                    buffer: if p.icon.is_some() { &*empty } else { &texts.labels[p.id].buf },
+                    left: p.x, top: p.y, scale: p.scale, default_color: color(p.color), custom_glyphs: if p.icon.is_some() { std::slice::from_ref(g) } else { &[] },
+                    bounds: TextBounds { left: p.clip[0] as i32, top: p.clip[1] as i32, right: p.clip[2] as i32, bottom: p.clip[3] as i32 },
+                });
+                let trees = &self.icons;
+                self.layers[n].prepare_with_custom(&self.device, &self.queue, &mut texts.fonts, &mut self.atlas, &self.viewport, areas, &mut self.swash, |q| {
+                    if q.id == u16::MAX { return Some(RasterizedCustomGlyph { data: vec![0u8; q.width as usize * q.height as usize], content_type: ContentType::Mask }); }
+                    let mut map = tiny_skia::Pixmap::new(q.width as u32, q.height as u32)?;
+                    if let Some(Some(t)) = trees.get(q.id as usize) {
+                        let k = (q.width as f32 / t.size().width()).min(q.height as f32 / t.size().height());
+                        let (dx, dy) = ((q.width as f32 - t.size().width() * k) * 0.5, (q.height as f32 - t.size().height() * k) * 0.5);
+                        resvg::render(t, tiny_skia::Transform::from_scale(k, k).post_translate(dx, dy), &mut map.as_mut());
+                    }
+                    Some(RasterizedCustomGlyph { data: map.data().chunks_exact(4).map(|p| p[3]).collect(), content_type: ContentType::Mask })
+                }).expect("文字を用意できません");
+                self.layer_cache[n].clear();
+                self.layer_cache[n].extend_from_slice(list);
+                n += 1;
+            }
+            used_layers = n;
         }
-        let used_layers = n;
 
         let t = self.target.as_ref().unwrap();
         let shapes = |p: &mut RenderPass, r: &Range<u32>| {
@@ -564,10 +588,9 @@ impl Gfx {
         let mut n = 0;
         let text = |p: &mut RenderPass, r: &Range<usize>, n: &mut usize| if !r.is_empty() { self.layers[*n].render(&self.atlas, &self.viewport, p).unwrap(); *n += 1; };
 
-        let bg_meta = (size, art.era, texts.rev, self.pics.len());
         let shapes_bytes: &[u8] = bytemuck::cast_slice(&scene.shapes);
         let pics_bytes: &[u8] = bytemuck::cast_slice(&self.pic_scratch);
-        let cache_hit = packed_glasses
+        let cache_hit = fast_aim || (packed_glasses
             && self.bg_cache.valid
             && self.bg_cache.meta == bg_meta
             && self.bg_cache.steps.len() == scene.steps.len()
@@ -583,73 +606,54 @@ impl Gfx {
             && self.bg_cache.texts.len() == scene.texts.len()
             && self.bg_cache.texts.iter().zip(&scene.texts).all(|(a, b)| a.same(b))
             && self.bg_cache.glasses.len() == self.glass_scratch.len()
-            && self.bg_cache.glasses.iter().zip(&self.glass_scratch).all(|(c, g)| c.0 == g.copy_rect().map(f32::to_bits) && c.1 == g.steps());
+            && self.bg_cache.glasses.iter().zip(&self.glass_scratch).all(|(c, g)| c.0 == g.copy_rect().map(f32::to_bits) && c.1 == g.steps()));
 
         if cache_hit {
-            // 各 Step::Draw が使う TextRenderer の層番号を対応付けておく
-            let mut layer_of: Vec<Option<usize>> = Vec::with_capacity(scene.steps.len());
-            let mut li = 0usize;
-            for st in &scene.steps {
-                match st {
-                    Step::Draw { texts: b, .. } if !b.is_empty() => { layer_of.push(Some(li)); li += 1; }
-                    _ => layer_of.push(None),
-                }
-            }
-            let mut p = pass(&mut enc, out, LoadOp::DontCare(unsafe { LoadOpDontCare::enabled() }));
-            p.set_pipeline(&self.blit);
-            p.set_bind_group(0, &self.globals_bind, &[]);
-            p.set_bind_group(1, &t.scene.binds[0], &[]);
-            // 0 番目のガラスは必ず uv_off == 0 のため、blit(t.scene) はオフセット 0 で等倍コピーになる
-            p.set_bind_group(2, &self.glass_bind, &[0]);
-            p.draw(0..3, 0..1);
+            let mut redrew = std::mem::take(&mut self.redrew_scratch);
+            redrew.clear();
+            {
+                let mut p = pass(&mut enc, out, LoadOp::DontCare(unsafe { LoadOpDontCare::enabled() }));
+                p.set_pipeline(&self.blit);
+                p.set_bind_group(0, &self.globals_bind, &[]);
+                p.set_bind_group(1, &t.scene.binds[0], &[]);
+                // 0 番目のガラスは必ず uv_off == 0 のため、blit(t.scene) はオフセット 0 で等倍コピーになる
+                p.set_bind_group(2, &self.glass_bind, &[0]);
+                p.draw(0..3, 0..1);
 
-            let mut redrew: Vec<[f32; 4]> = Vec::new();
-            for (idx, st) in scene.steps.iter().enumerate() {
-                let Step::Glass(r) = st else { continue };
-                for gi in r.clone() {
-                    let g = &self.glass_scratch[gi];
-                    let q = g.quad_bounds();
-                    let changed = bytemuck::bytes_of(g) != bytemuck::bytes_of(&self.bg_cache.scene_glasses[gi]);
-                    let overlapped = redrew.iter().any(|p| p[0] < q[2] && p[2] > q[0] && p[1] < q[3] && p[3] > q[1]);
-                    if !changed && !overlapped { continue; }
-                    redrew.push(q);
-                    let x0 = (q[0].floor().clamp(0.0, size.0 as f32) as u32).min(size.0.saturating_sub(1));
-                    let y0 = (q[1].floor().clamp(0.0, size.1 as f32) as u32).min(size.1.saturating_sub(1));
-                    let x1 = (q[2].ceil().clamp(0.0, size.0 as f32) as u32).clamp(x0 + 1, size.0);
-                    let y1 = (q[3].ceil().clamp(0.0, size.1 as f32) as u32).clamp(y0 + 1, size.1);
-                    p.set_scissor_rect(x0, y0, x1 - x0, y1 - y0);
-                    // t.back の 0 段目（uv_off のずらし込み）からガラスの下の背景を戻し、新しいガラスと重なる上層だけ描き直す
-                    p.set_pipeline(&self.blit);
-                    p.set_bind_group(0, &self.globals_bind, &[]);
-                    p.set_bind_group(1, &t.back.binds[0], &[]);
-                    p.set_bind_group(2, &self.glass_bind, &[(gi * size_of::<Glass>()) as u32]);
-                    p.draw(0..3, 0..1);
-                    glass(&mut p, &t.plate, gi..gi + 1);
-                    for j in (idx + 1)..scene.steps.len() {
-                        if let Step::Draw { shapes: a, pics: c, texts: b } = &scene.steps[j] {
-                            let hit_s = !a.is_empty() && scene.shapes[a.start as usize..a.end as usize].iter().any(|s| {
-                                let pad = if s.shadow[0] > 0.0 { s.shadow[0] * 3.0 + s.shadow[1].abs() } else { 0.0 };
-                                let sx0 = (s.rect[0] - pad).max(s.clip[0]);
-                                let sy0 = (s.rect[1] - pad).max(s.clip[1]);
-                                let sx1 = (s.rect[0] + s.rect[2] + pad).min(s.clip[2]);
-                                let sy1 = (s.rect[1] + s.rect[3] + pad).min(s.clip[3]);
-                                sx1 > q[0] && sx0 < q[2] && sy1 > q[1] && sy0 < q[3]
-                            });
-                            if hit_s { shapes(&mut p, a); }
-                            let hit_p = !c.is_empty() && scene.pics[c.start as usize..c.end as usize].iter().any(|(_, pic)| {
-                                pic.rect[0] + pic.rect[2] > q[0] && pic.rect[0] < q[2] && pic.rect[1] + pic.rect[3] > q[1] && pic.rect[1] < q[3]
-                            });
-                            if hit_p { pics(&mut p, c); }
-                            if let Some(k) = layer_of[j] {
-                                let hit_t = scene.boxes[b.clone()].iter().zip(&scene.texts[b.clone()]).any(|(bx, tx)| {
-                                    bx[2].min(tx.clip[2]) > q[0] && bx[0].max(tx.clip[0]) < q[2] && bx[3].min(tx.clip[3]) > q[1] && bx[1].max(tx.clip[1]) < q[3]
-                                });
-                                if hit_t { self.layers[k].render(&self.atlas, &self.viewport, &mut p).unwrap(); }
+                for st in &scene.steps {
+                    let Step::Glass(r) = st else { continue };
+                    for gi in r.clone() {
+                        let g = &self.glass_scratch[gi];
+                        let q = g.quad_bounds();
+                        let changed = bytemuck::bytes_of(g) != bytemuck::bytes_of(&self.bg_cache.scene_glasses[gi]);
+                        let overlapped = redrew.iter().any(|p| p[0] < q[2] && p[2] > q[0] && p[1] < q[3] && p[3] > q[1]);
+                        if !changed && !overlapped { continue; }
+                        redrew.push(q);
+                        let x0 = (q[0].floor().clamp(0.0, size.0 as f32) as u32).min(size.0.saturating_sub(1));
+                        let y0 = (q[1].floor().clamp(0.0, size.1 as f32) as u32).min(size.1.saturating_sub(1));
+                        let x1 = (q[2].ceil().clamp(0.0, size.0 as f32) as u32).clamp(x0 + 1, size.0);
+                        let y1 = (q[3].ceil().clamp(0.0, size.1 as f32) as u32).clamp(y0 + 1, size.1);
+                        p.set_scissor_rect(x0, y0, x1 - x0, y1 - y0);
+                        // t.back の 0 段目（uv_off のずらし込み）からガラスの下の背景を戻し、新しいガラスと事前計算した上層だけ描き直す
+                        p.set_pipeline(&self.blit);
+                        p.set_bind_group(0, &self.globals_bind, &[]);
+                        p.set_bind_group(1, &t.back.binds[0], &[]);
+                        p.set_bind_group(2, &self.glass_bind, &[(gi * size_of::<Glass>()) as u32]);
+                        p.draw(0..3, 0..1);
+                        glass(&mut p, &t.plate, gi..gi + 1);
+                        for ov in &self.bg_cache.overlays[gi] {
+                            if let Step::Draw { shapes: a, pics: c, .. } = &scene.steps[ov.step_idx] {
+                                if ov.draw_shapes { shapes(&mut p, a); }
+                                if ov.draw_pics { pics(&mut p, c); }
+                                if let Some(k) = ov.text_layer {
+                                    self.layers[k].render(&self.atlas, &self.viewport, &mut p).unwrap();
+                                }
                             }
                         }
                     }
                 }
             }
+            self.redrew_scratch = redrew;
         } else {
             // 続けて描ける段は、1つの「描く区切り」にまとめる。区切りを開け閉めするたびに GPU が待つため
             let mut at = 0;
@@ -715,6 +719,49 @@ impl Gfx {
                 self.bg_cache.glasses.extend(self.glass_scratch.iter().map(|g| (g.copy_rect().map(f32::to_bits), g.steps())));
                 self.bg_cache.scene_glasses.clear();
                 self.bg_cache.scene_glasses.extend_from_slice(&self.glass_scratch);
+                self.bg_cache.uv_offs.clear();
+                self.bg_cache.uv_offs.extend(self.glass_scratch.iter().map(|g| g.uv_off));
+                // 各ガラス領域に重なる上層ステップだけ事前に洗い出しておく
+                let mut layer_of: Vec<Option<usize>> = Vec::with_capacity(scene.steps.len());
+                let mut li = 0usize;
+                for st in &scene.steps {
+                    match st {
+                        Step::Draw { texts: b, .. } if !b.is_empty() => { layer_of.push(Some(li)); li += 1; }
+                        _ => layer_of.push(None),
+                    }
+                }
+                self.bg_cache.overlays.clear();
+                self.bg_cache.overlays.resize_with(self.glass_scratch.len(), Vec::new);
+                for (idx, st) in scene.steps.iter().enumerate() {
+                    let Step::Glass(r) = st else { continue };
+                    for gi in r.clone() {
+                        let q = self.glass_scratch[gi].quad_bounds();
+                        let ovs = &mut self.bg_cache.overlays[gi];
+                        for j in (idx + 1)..scene.steps.len() {
+                            if let Step::Draw { shapes: a, pics: c, texts: b } = &scene.steps[j] {
+                                let draw_shapes = !a.is_empty() && scene.shapes[a.start as usize..a.end as usize].iter().any(|s| {
+                                    let pad = if s.shadow[0] > 0.0 { s.shadow[0] * 3.0 + s.shadow[1].abs() } else { 0.0 };
+                                    let sx0 = (s.rect[0] - pad).max(s.clip[0]);
+                                    let sy0 = (s.rect[1] - pad).max(s.clip[1]);
+                                    let sx1 = (s.rect[0] + s.rect[2] + pad).min(s.clip[2]);
+                                    let sy1 = (s.rect[1] + s.rect[3] + pad).min(s.clip[3]);
+                                    sx1 > q[0] && sx0 < q[2] && sy1 > q[1] && sy0 < q[3]
+                                });
+                                let draw_pics = !c.is_empty() && scene.pics[c.start as usize..c.end as usize].iter().any(|(_, pic)| {
+                                    pic.rect[0] + pic.rect[2] > q[0] && pic.rect[0] < q[2] && pic.rect[1] + pic.rect[3] > q[1] && pic.rect[1] < q[3]
+                                });
+                                let text_layer = layer_of[j].filter(|_| {
+                                    scene.boxes[b.clone()].iter().zip(&scene.texts[b.clone()]).any(|(bx, tx)| {
+                                        bx[2].min(tx.clip[2]) > q[0] && bx[0].max(tx.clip[0]) < q[2] && bx[3].min(tx.clip[3]) > q[1] && bx[1].max(tx.clip[1]) < q[3]
+                                    })
+                                });
+                                if draw_shapes || draw_pics || text_layer.is_some() {
+                                    ovs.push(Overlay { step_idx: j, draw_shapes, draw_pics, text_layer });
+                                }
+                            }
+                        }
+                    }
+                }
                 self.bg_cache.valid = true;
             } else {
                 self.bg_cache.valid = false;

@@ -87,6 +87,12 @@ pub struct Page {
     dirty: bool,
     /// resolve() をやり直す必要があるか（位置・動き・スクロールが変わったときだけ立てる）
     need_resolve: bool,
+    /// Scene を最初から組み立て直す必要があるか（マウスの光向きだけの変化なら既存の Scene を更新する）
+    pub scene_dirty: bool,
+    was_glass_busy: bool,
+    pub scene_ver: u64,
+    /// 前回の paint() でポインタの向き（aim）に反応するガラスの番号一覧
+    pub aim_slots: Vec<usize>,
     changed: Vec<u32>,
     walk: Vec<usize>,
     pub order: Vec<Op>,
@@ -151,7 +157,7 @@ impl Page {
         let mut css = Css::new(concat!(include_str!("../../v2/css/app.css"), include_str!("win.css")));
         css.resize(size.0, size.1);
         Page {
-            tree: Tree::default(), css, l: Layout::new(), texts: Texts::new(), size, s, dirty: true, need_resolve: true, changed: Vec::new(), walk: Vec::new(), order: Vec::new(), geo: Vec::new(),
+            tree: Tree::default(), css, l: Layout::new(), texts: Texts::new(), size, s, dirty: true, need_resolve: true, scene_dirty: true, was_glass_busy: false, scene_ver: 0, aim_slots: Vec::new(), changed: Vec::new(), walk: Vec::new(), order: Vec::new(), geo: Vec::new(),
             rolls: Map::default(), rolled: Vec::new(), seen: Map::default(), anims: Map::default(), ended: Vec::new(), plates: Map::default(), knobs: Map::default(), lenses: Map::default(),
             sw_cells: Vec::new(), plate_cells: Vec::new(), lens_cells: Vec::new(), lens_ids: Vec::new(), press: Vec::new(),
             mouse: (-1e4, -1e4), inside: false, mix: 0.0, field: Field::default(), field_of: 0, blink: 0.0, shift: 0.0, settle_later: false, art: Art { era: ERA.fetch_add(1, Ordering::Relaxed), icons: Vec::new(), pics: Vec::new() }, pic_ids: HashMap::new(), icon_ids: HashMap::new(), icon_of: Map::default(),
@@ -163,6 +169,7 @@ impl Page {
         self.texts.clear();
         self.dirty = true;
         self.need_resolve = true;
+        self.scene_dirty = true;
     }
     pub fn cell(&self, id: u32) -> Option<usize> { self.l.of.get(&id).copied() }
     pub fn rect_of(&self, id: u32) -> Option<[f32; 4]> { self.cell(id).map(|i| self.geo[i].r) }
@@ -176,11 +183,13 @@ impl Page {
         let words = std::mem::take(&mut self.changed);
         let retext = if self.dirty { Retext::Rebuild } else { self.l.retext(&self.tree, &mut self.texts, &words) };
         match retext {
-            Retext::SameLayout => return,
+            Retext::SameLayout => { self.scene_dirty = true; return; }
             Retext::Solved => {
+                self.scene_dirty = true;
                 self.refresh_lenses();
             }
             Retext::Rebuild => {
+                self.scene_dirty = true;
                 self.css.trim();
                 self.l.build(&self.tree, &mut self.css, &mut self.texts, self.size, self.s);
                 self.dirty = false;
@@ -431,6 +440,7 @@ impl Page {
         for (key, st) in keys { self.notice_one(key, &st); }
         self.play(0.0);
         self.need_resolve = true;
+        self.scene_dirty = true;
     }
     fn chains(&mut self, hover: Option<Vec<u32>>, active: Option<Vec<u32>>) {
         let mut ids = Vec::new();
@@ -514,6 +524,7 @@ impl Page {
             self.geo[i] = g;
         }
         self.need_resolve = false;
+        self.scene_dirty = true;
     }
 
     // ---------- 送る ----------
@@ -606,47 +617,63 @@ impl Page {
             }
             if moved { any_rolled = true; self.rolled.push(if id == root { 0 } else { id }); }
         }
+        let had_press = !self.press.is_empty();
         for p in &mut self.press { p.3 += dt; }
         self.press.retain(|p| p.3 < 0.72);
         busy |= !self.press.is_empty();
+        if had_press { self.scene_dirty = true; }
         let to = if self.inside { 1.0 } else { 0.0 };
         self.mix += (to - self.mix) * (dt * 6.0).min(1.0);
         if (self.mix - to).abs() < 0.002 { self.mix = to; } else { busy = true; }
         self.blink += real;
+        if self.editing() { self.scene_dirty = true; }
         if self.need_resolve || had_anims || !self.anims.is_empty() || any_rolled || self.geo.len() != self.l.cells.len() {
             self.resolve();
         }
         // ガラスの板とつまみ（構築時に集めた該当セルだけを更新する）
         let later = std::mem::take(&mut self.settle_later);
+        let mut glass_changed = false;
         for &i in &self.sw_cells {
             let id = self.l.cells[i].node;
             let x = self.geo[i].r[0] - self.l.of.get(&id).map_or(0.0, |&j| self.geo[j].r[0]);
             let held = self.tree.active.contains(&id);
             let k = self.knobs.entry(id).or_insert((Spring::default(), x));
+            let was_x = k.0.x;
             let on = held || (x - k.1).abs() > 0.2;
             k.1 = x;
-            busy |= k.0.step(if on { 1.0 } else { 0.0 }, (16.0, 0.6), dt);
+            let b = k.0.step(if on { 1.0 } else { 0.0 }, (16.0, 0.6), dt);
+            busy |= b;
+            if b || k.0.x != was_x { glass_changed = true; }
         }
         for &(i, kind) in &self.plate_cells {
             let c = &self.l.cells[i];
             let (id, r, flags) = (c.node, self.geo[i].r, c.node_flags);
+            let is_new = !self.plates.contains_key(&id);
             let p = self.plates.entry(id).or_insert_with(|| {
                 if flags & F_TABBAR != 0 { crate::glass::tabbar() }
                 else if flags & F_TABSEG != 0 { crate::glass::tabs() }
                 else { crate::glass::plate_for(kind) }
             });
-            p.rect = r;
-            busy |= p.step(self.tree.hover.contains(&id), dt);
-            if flags & F_ACTBTN != 0 { busy |= p.droplet(flags & F_MERGING == 0, dt); }
+            let was_stirred = p.stirred();
+            if p.rect != r { p.rect = r; glass_changed = true; }
+            let mut b = p.step(self.tree.hover.contains(&id), dt);
+            if flags & F_ACTBTN != 0 { b |= p.droplet(flags & F_MERGING == 0, dt); }
+            busy |= b;
+            if is_new || b || was_stirred || p.stirred() { glass_changed = true; }
         }
         for &id in &self.lens_ids {
             if let Some(l) = self.lenses.get_mut(&id) {
+                let was_mov = l.moving();
                 l.settle();
                 // 選ぶ処理が終わったあと、何も選ばれなかったつまみは戻す
                 if later { l.cancel(); }
-                busy |= l.step(dt);
+                let b = l.step(dt);
+                busy |= b;
+                if b || was_mov || l.moving() { glass_changed = true; }
             }
         }
+        if glass_changed || self.was_glass_busy { self.scene_dirty = true; }
+        self.was_glass_busy = glass_changed;
         busy
     }
     /// 項目（タブ・チップ）の要素
@@ -709,6 +736,7 @@ impl Page {
     }
     /// 押し始め。ガラスの光と、行の光を灯す
     pub fn down(&mut self, id: u32) {
+        self.scene_dirty = true;
         let chain = self.tree.chain(id);
         let (x, y) = self.mouse;
         for &n in &chain {
@@ -722,12 +750,14 @@ impl Page {
         self.chains(None, Some(chain));
     }
     pub fn drag(&mut self) {
+        self.scene_dirty = true;
         let x = self.mouse.0;
         let ids: Vec<u32> = self.lenses.keys().copied().collect();
         for id in ids { if let Some(r) = self.rect_of(id) { self.lenses.get_mut(&id).unwrap().drag_to(x - r[0]); } }
     }
     /// 離した。つまみを引いて選んだときは、その項目を返す
     pub fn up(&mut self) -> Option<u32> {
+        self.scene_dirty = true;
         for p in self.plates.values_mut() { p.up(); }
         let mut pick = None;
         let ids: Vec<u32> = self.lenses.keys().copied().collect();
@@ -737,6 +767,7 @@ impl Page {
     }
     /// 計測用。つまみを、端から端までの割合 x の所へ引く
     pub fn pose(&mut self, id: u32, x: f32) {
+        self.scene_dirty = true;
         let Some(l) = self.lenses.get_mut(&id) else { return };
         let (Some(a), Some(b)) = (l.opts.first().map(|o| o[0]), l.opts.last().map(|o| o[0])) else { return };
         if !l.moving() { let sel = l.sel; l.down(sel, a, l.row[0]); }
@@ -746,6 +777,7 @@ impl Page {
     // ---------- 入力欄 ----------
     pub fn editing(&self) -> bool { self.field_of != 0 }
     fn focus(&mut self) {
+        self.scene_dirty = true;
         let id = self.tree.focus;
         let now = self.tree.get(id).filter(|n| text_input(n)).map(|n| n.value.clone().unwrap_or_default());
         self.blink = 0.0;
@@ -823,7 +855,7 @@ impl Page {
     /// 読めた画像を、番号で引けるようにする
     pub fn picture(&mut self, url: String, i: image::RgbaImage) {
         let n = self.art.pics.len() as u16;
-        if let std::collections::hash_map::Entry::Vacant(e) = self.pic_ids.entry(url) { e.insert(n); self.art.pics.push(Arc::new(i)); }
+        if let std::collections::hash_map::Entry::Vacant(e) = self.pic_ids.entry(url) { e.insert(n); self.art.pics.push(Arc::new(i)); self.scene_dirty = true; }
     }
     /// QR の絵を、描く大きさちょうどの画像にする
     pub fn code(&mut self, id: u32, w: u32, h: u32) -> Option<u16> {
@@ -932,6 +964,7 @@ impl Host for Page {
     fn size(&self) -> [f64; 3] { [self.size.0 as f64, self.size.1 as f64, self.s as f64] }
     fn select(&mut self, id: u32, from: usize, to: usize) {
         if id != self.field_of { return; }
+        self.scene_dirty = true;
         let (a, b) = (bytes(&self.field.text, from), bytes(&self.field.text, to));
         self.field.anchor = a;
         self.field.caret = b;

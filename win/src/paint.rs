@@ -146,7 +146,28 @@ impl Page {
     /// いまの画面を組み立てる
     pub fn paint(&mut self, scene: &mut Scene) {
         self.ready();
+        // 位置・見た目・動きが変わらずポインタ座標だけが変わったコマは、ガラスの光の向き（aim）だけを差し替えて Scene 全体を再利用する
+        if !self.scene_dirty && self.scene_ver != 0 && scene.ver == self.scene_ver {
+            let ptr = self.pointer();
+            for &gi in &self.aim_slots {
+                let g = &mut scene.glasses[gi];
+                let (dx, dy) = (ptr.x - g.at[0], ptr.y - g.at[1]);
+                let d = dx.hypot(dy);
+                if ptr.mix > 0.0 && d > 0.5 {
+                    g.aim[0] = dx / d;
+                    g.aim[1] = dy / d;
+                    g.aim[2] = ptr.mix;
+                } else {
+                    g.aim[0] = 0.0;
+                    g.aim[1] = -1.0;
+                    g.aim[2] = ptr.mix;
+                }
+            }
+            scene.aim_only = true;
+            return;
+        }
         scene.clear();
+        self.aim_slots.clear();
         let mut pen = Pen { out: scene, s: self.s, from: (0, 0, 0), text_bb: EMPTY_BB, pic_bb: EMPTY_BB, layers: Vec::new(), rings: Vec::new() };
         let mut tracks: Vec<Track> = Vec::new();
         let order = std::mem::take(&mut self.order);
@@ -220,6 +241,9 @@ impl Page {
         }
         self.order = order;
         pen.cut();
+        self.scene_ver += 1;
+        scene.ver = self.scene_ver;
+        self.scene_dirty = false;
     }
 
     /// 文字
@@ -261,7 +285,7 @@ impl Page {
             let mut gl = glass::knob(q, k, self.s, self.pointer());
             gl.fade[0] = g.alpha;
             gl.clip = g.clip.map(|v| v * self.s);
-            return pen.glass(gl);
+            return { let idx = pen.out.glasses.len(); pen.glass(gl); self.aim_slots.push(idx); };
         }
         if g.r[2] <= 0.0 || g.r[3] <= 0.0 { return; }
         let s = self.s;
@@ -422,7 +446,10 @@ impl Page {
         if let Some(p) = plate { p.light(&mut gl); }
         gl.fade[0] = g.alpha;
         gl.clip = g.clip.map(|v| v * s);
+        let uses_aim = !matches!(k, Kind::Chips | Kind::Pane | Kind::Menu | Kind::Toast | Kind::Badge | Kind::Card);
+        let gl_idx = pen.out.glasses.len();
         pen.glass(gl);
+        if uses_aim { self.aim_slots.push(gl_idx); }
         self.outline(pen, st, whole, radius * s, n, g.clip.map(|v| v * s), g.alpha);
         true
     }
