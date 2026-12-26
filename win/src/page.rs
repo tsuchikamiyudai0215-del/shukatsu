@@ -5,9 +5,9 @@ use crate::field::Field;
 use crate::gfx::Art;
 use crate::glass::{Lens, Plate, Pointer, Spring};
 use crate::js::Host;
-use crate::layout::{Layout, NONE, What};
+use crate::layout::{Layout, NONE, Retext, What};
 use crate::text::{Fit, Texts};
-use crate::tree::{Kind, Map, Node, Tree, atom, kind};
+use crate::tree::{F_ACTBTN, F_CHIPTRACK, F_COROW, F_DLGWRAP, F_GMENU, F_MERGING, F_ON, F_ROW, F_SHEET, F_SIDE, F_STRIPITEM, F_SW, F_TABBAR, F_TABSEG, F_TAB_OR_RADIO, F_WI, Kind, Map, Node, Tree, atom};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -100,6 +100,11 @@ pub struct Page {
     /// 切り替えのつまみの、ガラスになっている割合と、前のコマの左端
     pub knobs: Map<u32, (Spring, f32)>,
     pub lenses: Map<u32, Lens>,
+    /// 毎コマ全セルを走査しなくて済むよう、ガラス部品・つまみ・スイッチの箱番号だけ控えておく
+    sw_cells: Vec<usize>,
+    plate_cells: Vec<(usize, Kind)>,
+    lens_cells: Vec<(usize, Kind)>,
+    lens_ids: Vec<u32>,
     /// 押した光：行, 行の左上からの x, y, 経った時間
     pub press: Vec<(u32, f32, f32, f32)>,
     pub mouse: (f32, f32),
@@ -130,7 +135,7 @@ fn text_input(n: &Node) -> bool { n.name == "input" && !matches!(n.attr("type"),
 fn same_box(a: &Style, b: &Style) -> bool {
     a.display == b.display && a.pos == b.pos && a.inset == b.inset && a.w == b.w && a.h == b.h && a.min_w == b.min_w && a.min_h == b.min_h && a.max_w == b.max_w && a.max_h == b.max_h
         && a.margin == b.margin && a.pad == b.pad && a.border == b.border && a.over == b.over && a.size == b.size && a.weight == b.weight && a.lh == b.lh && a.track == b.track && a.mono == b.mono
-        && a.white == b.white && a.content == b.content && a.gap == b.gap && a.grow == b.grow && a.z == b.z
+        && a.white == b.white && a.text_align == b.text_align && a.dots == b.dots && a.content == b.content && a.gap == b.gap && a.grow == b.grow && a.z == b.z
 }
 pub fn utf16(s: &str, at: usize) -> usize { s[..at].encode_utf16().count() }
 fn bytes(s: &str, at: usize) -> usize {
@@ -145,7 +150,8 @@ impl Page {
         css.resize(size.0, size.1);
         Page {
             tree: Tree::default(), css, l: Layout::new(), texts: Texts::new(), size, s, dirty: true, changed: Vec::new(), walk: Vec::new(), order: Vec::new(), geo: Vec::new(),
-            rolls: Map::default(), rolled: Vec::new(), seen: Map::default(), anims: Map::default(), ended: Vec::new(), plates: Map::default(), knobs: Map::default(), lenses: Map::default(), press: Vec::new(),
+            rolls: Map::default(), rolled: Vec::new(), seen: Map::default(), anims: Map::default(), ended: Vec::new(), plates: Map::default(), knobs: Map::default(), lenses: Map::default(),
+            sw_cells: Vec::new(), plate_cells: Vec::new(), lens_cells: Vec::new(), lens_ids: Vec::new(), press: Vec::new(),
             mouse: (-1e4, -1e4), inside: false, mix: 0.0, field: Field::default(), field_of: 0, blink: 0.0, shift: 0.0, settle_later: false, art: Art { era: ERA.fetch_add(1, Ordering::Relaxed), icons: Vec::new(), pics: Vec::new() }, pic_ids: HashMap::new(), icon_ids: HashMap::new(), icon_of: Map::default(),
         }
     }
@@ -165,20 +171,43 @@ impl Page {
         // 覚えた文字は、並べる前にだけ捨てる。途中で捨てると、箱が持っている番号がずれる
         if self.texts.len() > 6000 { self.texts.clear(); self.dirty = true; }
         let words = std::mem::take(&mut self.changed);
-        if self.dirty || !self.l.retext(&self.tree, &mut self.texts, &words) {
-            self.css.trim();
-            self.l.build(&self.tree, &mut self.css, &mut self.texts, self.size, self.s);
-            self.dirty = false;
-            self.icon_of.clear();
-            self.sort();
-            self.notice();
-            let t = &self.tree;
-            self.plates.retain(|k, _| t.get(*k).is_some());
-            self.lenses.retain(|k, _| t.get(*k).is_some());
-            self.rolls.retain(|k, _| t.get(*k).is_some());
+        let retext = if self.dirty { Retext::Rebuild } else { self.l.retext(&self.tree, &mut self.texts, &words) };
+        match retext {
+            Retext::SameLayout => return,
+            Retext::Solved => {
+                self.refresh_lenses();
+            }
+            Retext::Rebuild => {
+                self.css.trim();
+                self.l.build(&self.tree, &mut self.css, &mut self.texts, self.size, self.s);
+                self.dirty = false;
+                self.icon_of.clear();
+                self.sort();
+                self.notice();
+                let t = &self.tree;
+                self.plates.retain(|k, _| t.get(*k).is_some());
+                self.lenses.retain(|k, _| t.get(*k).is_some());
+                self.rolls.retain(|k, _| t.get(*k).is_some());
+                self.refresh_lenses();
+            }
         }
         self.resolve();
         self.limit();
+    }
+    /// レンズ（タブ・チップ）の項目位置と選択を、レイアウト更新時だけ同期しておく
+    fn refresh_lenses(&mut self) {
+        self.lens_ids.clear();
+        for &(i, kind) in &self.lens_cells {
+            let id = self.l.cells[i].node;
+            let (opts, sel, row) = self.options(id, i);
+            let framed = (kind == Kind::Bar).then_some(([self.l.cells[i].r[2], self.l.cells[i].r[3]], 2.0));
+            let first = !self.lenses.contains_key(&id);
+            let l = self.lenses.entry(id).or_insert_with(|| Lens::new([42.0 / 255.0; 3]));
+            (l.opts, l.row, l.frame) = (opts, row, framed);
+            if first { l.sel = sel; } else { l.select(sel); }
+            l.settle();
+            self.lens_ids.push(id);
+        }
     }
     /// 描く順番を決める。CSS の重なりの決まり（z-index と、位置の決まった箱は後）に合わせる
     fn sort(&mut self) {
@@ -211,6 +240,19 @@ impl Page {
         self.walk.clear();
         let mut stack = if self.l.cells.is_empty() { Vec::new() } else { vec![0] };
         while let Some(i) = stack.pop() { self.walk.push(i); stack.extend(self.l.cells[i].kids.iter().rev()); }
+        self.sw_cells.clear();
+        self.plate_cells.clear();
+        self.lens_cells.clear();
+        for (i, c) in self.l.cells.iter().enumerate() {
+            if c.pseudo == 2 && c.node_flags & F_SW != 0 {
+                self.sw_cells.push(i);
+                continue;
+            }
+            if c.pseudo != 0 { continue; }
+            let Some(kind) = c.node_kind else { continue };
+            if !matches!(kind, Kind::Chips | Kind::Badge | Kind::Pane | Kind::Menu) { self.plate_cells.push((i, kind)); }
+            if matches!(kind, Kind::Bar | Kind::Chips) { self.lens_cells.push((i, kind)); }
+        }
     }
 
     /// 見た目が変わった要素に、動きを付け始める
@@ -341,18 +383,21 @@ impl Page {
     /// すべての箱の、窓の中での位置を計算する
     pub fn resolve(&mut self) {
         let win = Geo::window(self.size.0, self.size.1);
-        self.geo.clear();
-        self.geo.resize(self.l.cells.len(), win);
+        let n = self.l.cells.len();
+        if self.geo.len() != n { self.geo.resize(n, win); }
+        let has_anims = !self.anims.is_empty();
+        let has_rolls = !self.rolls.is_empty();
         let (mut veil, mut stuck) = (1.0f32, 0u32);
         for &i in &self.walk {
             let c = &self.l.cells[i];
             let b = if c.base == NONE { win } else { self.geo[c.base] };
             let p = if c.parent == NONE { win } else { self.geo[c.parent] };
             let st = &c.style;
-            let look = if c.pseudo == 9 { None } else { self.anims.get(&(c.node, c.pseudo)).map(|a| &a.now) };
+            let look = if !has_anims || c.pseudo == 9 { None } else { self.anims.get(&(c.node, c.pseudo)).map(|a| &a.now) };
             let [mut kx, mut ky, tx, ty] = b.map;
             let (mut x, mut y, w, h) = (c.r[0] * kx + tx, c.r[1] * ky + ty, c.r[2], c.r[3]);
-            let roll = if c.pseudo == 0 { self.rolls.get(&c.node).map_or([0.0; 2], |r| r.now) } else { [0.0; 2] };
+            let need_roll = has_rolls && c.pseudo == 0 && (i == 0 || st.over != [Flow::Visible; 2]);
+            let roll = if need_roll { self.rolls.get(&c.node).map_or([0.0; 2], |r| r.now) } else { [0.0; 2] };
             if i == 0 { y -= (roll[1] * self.s).round() / self.s; }
             if st.pos == Pos::Sticky {
                 // 親の箱から出ない範囲で、画面の端に付いていく
@@ -379,7 +424,7 @@ impl Page {
                 ky *= sy;
             }
             // 日時のリールは、真ん中から離れた行ほど薄くする
-            let alpha = if c.pseudo == 0 && self.tree.get(c.node).is_some_and(|n| n.is("wi")) {
+            let alpha = if c.pseudo == 0 && c.node_flags & F_WI != 0 {
                 let t = (y + h * ky * 0.5 - p.port[0]) / (p.port[1] - p.port[0]).max(1.0);
                 alpha * (t.min(1.0 - t) / 0.34).clamp(0.0, 1.0)
             } else { alpha };
@@ -391,7 +436,7 @@ impl Page {
             let alpha = if c.pseudo == 1 && c.node == stuck && c.style.z.is_some_and(|z| z < 0) { alpha * veil } else { alpha };
             let r = [x, y, w * kx, h * ky];
             let clip = if c.base == NONE && c.parent != NONE { win.clip } else { b.kid_clip };
-            let mut g = Geo { r, k: [kx, ky], alpha: p.alpha * alpha.clamp(0.0, 1.0), clip, rot: xf.rot + p.rot, map: [kx, ky, x, y], kid_clip: clip, port: p.port, chips: c.pseudo == 0 && self.tree.get(c.node).is_some_and(|n| n.is("chiptrack")) };
+            let mut g = Geo { r, k: [kx, ky], alpha: p.alpha * alpha.clamp(0.0, 1.0), clip, rot: xf.rot + p.rot, map: [kx, ky, x, y], kid_clip: clip, port: p.port, chips: c.pseudo == 0 && c.node_flags & F_CHIPTRACK != 0 };
             if i > 0 && st.over != [Flow::Visible; 2] {
                 let e = st.border;
                 let inner = [x + e[3] * kx, y + e[0] * ky, x + r[2] - e[1] * kx, y + r[3] - e[2] * ky];
@@ -445,7 +490,7 @@ impl Page {
             if self.wheel_box(n, d, smooth) { return; }
             // 詳細や追加などの板の上では、板の中だけを送る。端まで来ても、送る所の無い見出しの上でも、後ろの一覧は動かさない
             let Some(x) = self.tree.get(n) else { continue };
-            let panel = (x.attr("id") == Some("side") && x.attr("data-id").is_some_and(|v| !v.is_empty())) || ["sheet", "gmenu", "dlgwrap"].iter().any(|c| x.is(c));
+            let panel = (x.has_flag(F_SIDE) && x.attr("data-id").is_some_and(|v| !v.is_empty())) || x.has_flag(F_SHEET | F_GMENU | F_DLGWRAP);
             if !panel { continue; }
             let inner = self.l.cells.iter().map(|c| c.node).find(|&k| k != n && self.cell(k).is_some_and(|i| self.l.cells[i].style.over[1] == Flow::Scroll && !self.l.cells[i].style.snap && self.most(i)[1] > 0.0) && self.tree.within(k, n));
             if let Some(k) = inner { self.wheel_box(k, d, smooth); }
@@ -483,18 +528,18 @@ impl Page {
         self.ready();
         let mut busy = self.play(dt);
         let k = 1.0 - (-dt * 18.0).exp();
-        let mut rolled = Vec::new();
         let root = self.tree.root;
         for (&id, r) in &mut self.rolls {
+            let mut moved = false;
             for a in 0..2 {
                 let gap = r.to[a] - r.now[a];
                 if gap == 0.0 { continue; }
                 r.now[a] = if gap.abs() < 0.3 { r.to[a] } else { r.now[a] + gap * k };
                 busy = true;
-                if rolled.last() != Some(&id) { rolled.push(id); }
+                moved = true;
             }
+            if moved { self.rolled.push(if id == root { 0 } else { id }); }
         }
-        self.rolled.extend(rolled.into_iter().map(|i| if i == root { 0 } else { i }));
         for p in &mut self.press { p.3 += dt; }
         self.press.retain(|p| p.3 < 0.72);
         busy |= !self.press.is_empty();
@@ -503,37 +548,31 @@ impl Page {
         if (self.mix - to).abs() < 0.002 { self.mix = to; } else { busy = true; }
         self.blink += real;
         self.resolve();
-        // ガラスの板とつまみ
-        let over: Vec<u32> = self.tree.hover.clone();
+        // ガラスの板とつまみ（構築時に集めた該当セルだけを更新する）
         let later = std::mem::take(&mut self.settle_later);
-        for i in 0..self.l.cells.len() {
+        for &i in &self.sw_cells {
+            let id = self.l.cells[i].node;
+            let x = self.geo[i].r[0] - self.l.of.get(&id).map_or(0.0, |&j| self.geo[j].r[0]);
+            let held = self.tree.active.contains(&id);
+            let k = self.knobs.entry(id).or_insert((Spring::default(), x));
+            let on = held || (x - k.1).abs() > 0.2;
+            k.1 = x;
+            busy |= k.0.step(if on { 1.0 } else { 0.0 }, (16.0, 0.6), dt);
+        }
+        for &(i, kind) in &self.plate_cells {
             let c = &self.l.cells[i];
-            if c.pseudo == 2 && self.tree.get(c.node).is_some_and(|n| n.is("sw")) {
-                let x = self.geo[i].r[0] - self.cell(c.node).map_or(0.0, |j| self.geo[j].r[0]);
-                let held = self.tree.active.contains(&c.node);
-                let k = self.knobs.entry(c.node).or_insert((Spring::default(), x));
-                let on = held || (x - k.1).abs() > 0.2;
-                k.1 = x;
-                busy |= k.0.step(if on { 1.0 } else { 0.0 }, (16.0, 0.6), dt);
-                continue;
-            }
-            if c.pseudo != 0 { continue; }
-            let Some(kind) = self.tree.get(c.node).and_then(kind) else { continue };
-            let (id, r) = (c.node, self.geo[i].r);
-            if kind != Kind::Chips && kind != Kind::Badge && kind != Kind::Pane && kind != Kind::Menu {
-                let (low, seg) = self.tree.get(id).map_or((false, false), |n| (n.attr("id") == Some("tabbar"), n.is("tabseg")));
-                let p = self.plates.entry(id).or_insert_with(|| if low { crate::glass::tabbar() } else if seg { crate::glass::tabs() } else { crate::glass::plate_for(kind) });
-                p.rect = r;
-                busy |= p.step(over.contains(&id), dt);
-                if let Some(n) = self.tree.get(id) && n.is("actbtn") { busy |= p.droplet(!n.is("merging"), dt); }
-            }
-            if matches!(kind, Kind::Bar | Kind::Chips) {
-                let (opts, sel, row) = self.options(id, i);
-                let framed = (kind == Kind::Bar).then_some(([self.l.cells[i].r[2], self.l.cells[i].r[3]], 2.0));
-                let first = !self.lenses.contains_key(&id);
-                let l = self.lenses.entry(id).or_insert_with(|| Lens::new([42.0 / 255.0; 3]));
-                (l.opts, l.row, l.frame) = (opts, row, framed);
-                if first { l.sel = sel; } else { l.select(sel); }
+            let (id, r, flags) = (c.node, self.geo[i].r, c.node_flags);
+            let p = self.plates.entry(id).or_insert_with(|| {
+                if flags & F_TABBAR != 0 { crate::glass::tabbar() }
+                else if flags & F_TABSEG != 0 { crate::glass::tabs() }
+                else { crate::glass::plate_for(kind) }
+            });
+            p.rect = r;
+            busy |= p.step(self.tree.hover.contains(&id), dt);
+            if flags & F_ACTBTN != 0 { busy |= p.droplet(flags & F_MERGING == 0, dt); }
+        }
+        for &id in &self.lens_ids {
+            if let Some(l) = self.lenses.get_mut(&id) {
                 l.settle();
                 // 選ぶ処理が終わったあと、何も選ばれなかったつまみは戻す
                 if later { l.cancel(); }
@@ -548,7 +587,7 @@ impl Page {
             let Some(n) = t.get(id) else { return };
             for &k in &n.kids {
                 let Some(c) = t.get(k) else { continue };
-                if matches!(c.attr("role"), Some("tab" | "radio")) { out.push(k); } else { walk(t, k, out); }
+                if c.has_flag(F_TAB_OR_RADIO) { out.push(k); } else { walk(t, k, out); }
             }
         }
         let mut out = Vec::new();
@@ -566,7 +605,7 @@ impl Page {
             let r = self.l.cells[i].r;
             opts.push([x + r[2] * 0.5, r[2]]);
             row = [y + r[3] * 0.5, r[3]];
-            if self.tree.get(k).is_some_and(|n| n.is("on")) { sel = n; }
+            if self.tree.get(k).is_some_and(|n| n.has_flag(F_ON)) { sel = n; }
         }
         (opts, sel, row)
     }
@@ -590,8 +629,10 @@ impl Page {
         self.inside = p.is_some();
         if let Some(p) = p { self.mouse = p; }
         let id = p.map_or(0, |p| self.at(p));
-        let chain = self.tree.chain(id);
-        if chain != self.tree.hover { self.chains(Some(chain), None); }
+        if !self.tree.same_chain(id, &self.tree.hover) {
+            let chain = self.tree.chain(id);
+            self.chains(Some(chain), None);
+        }
         id
     }
     pub fn cursor(&self) -> Cursor {
@@ -605,7 +646,7 @@ impl Page {
         for &n in &chain {
             let Some(r) = self.rect_of(n) else { continue };
             let Some(node) = self.tree.get(n) else { continue };
-            if ["row", "coRow", "stripitem"].iter().any(|c| node.is(c)) { self.press.push((n, x - r[0], y - r[1], 0.0)); }
+            if node.has_flag(F_ROW | F_COROW | F_STRIPITEM) { self.press.push((n, x - r[0], y - r[1], 0.0)); }
             let on = self.lenses.contains_key(&n).then(|| self.choices(n).iter().position(|c| chain.contains(c))).flatten();
             if let Some(p) = self.plates.get_mut(&n) { p.down(x, y, on.is_none_or(|i| self.lenses[&n].sel != i)); }
             if let (Some(i), Some(l)) = (on, self.lenses.get_mut(&n)) { l.down(i, x - r[0], y - r[1]); }

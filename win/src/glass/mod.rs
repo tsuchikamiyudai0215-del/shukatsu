@@ -14,6 +14,7 @@ impl Spring {
     pub fn at(x: f32) -> Self { Self { x, v: 0.0 } }
     /// 式で解くばね。コマの間隔が乱れても、同じ時刻には同じ所に来る。動いているあいだ true
     pub fn step(&mut self, to: f32, (omega, zeta): (f32, f32), dt: f32) -> bool {
+        if self.x == to && self.v == 0.0 { return false; }
         let d = self.x - to;
         if zeta > 0.9995 {
             let b = self.v + omega * d;

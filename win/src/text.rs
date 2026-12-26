@@ -22,10 +22,11 @@ pub struct Label { pub buf: Buffer, pub w: f32, pub h: f32 }
 #[derive(Clone, Copy)]
 pub struct Placed { pub id: usize, pub icon: Option<(u16, f32, f32)>, pub x: f32, pub y: f32, pub scale: f32, pub color: [f32; 4], pub clip: [f32; 4] }
 
-type Key = (String, [u32; 5], u16, Face);
+type FontFit = ([u32; 5], u16, Face);
 pub struct Texts {
     pub fonts: FontSystem,
-    ids: HashMap<Key, usize>,
+    /// 同じ文字列のキャッシュ引きで毎回 String を確保しないよう、文字列をキーにする
+    ids: HashMap<String, Vec<(FontFit, usize)>>,
     pub labels: Vec<Label>,
     /// 書体ごとの、文字の大きさに対する上と下の高さ
     tall: [(f32, f32); 2],
@@ -62,8 +63,9 @@ impl Texts {
 
     pub fn get(&mut self, text: &str, st: Font, fit: Fit) -> usize {
         let (kind, wide) = match fit { Fit::Free => (0, 0.0), Fit::Wrap(w, a) => (1 + a as u32 * 4, w), Fit::Dots(w) => (2, w) };
-        let key = (text.to_owned(), [st.size.to_bits(), st.track.to_bits(), st.line.to_bits(), kind, wide.to_bits()], st.weight, st.face);
-        if let Some(&id) = self.ids.get(&key) { return id; }
+        let ff: FontFit = ([st.size.to_bits(), st.track.to_bits(), st.line.to_bits(), kind, wide.to_bits()], st.weight, st.face);
+        if let Some(list) = self.ids.get(text)
+            && let Some(&(_, id)) = list.iter().find(|x| x.0 == ff) { return id; }
         let mut buf = Buffer::new(&mut self.fonts, Metrics::new(st.size, st.line.max(1.0)));
         match fit {
             Fit::Free => buf.set_wrap(Wrap::None),
@@ -95,7 +97,7 @@ impl Texts {
         for r in buf.layout_runs() { w = w.max(r.line_w); n += 1; }
         self.labels.push(Label { buf, w, h: n.max(1) as f32 * st.line });
         let id = self.labels.len() - 1;
-        self.ids.insert(key, id);
+        self.ids.entry(text.to_owned()).or_default().push((ff, id));
         id
     }
 
