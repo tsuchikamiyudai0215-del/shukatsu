@@ -205,7 +205,8 @@ input,textarea{-webkit-user-select:text;user-select:text}
   transition:transform .5s var(--spring),opacity .2s var(--ease)}
 /* 帯と次の締切は別のまとまりなので、段落の間くらい空ける（狭いと、押して縮む帯と見出しが近すぎて窮屈に見えた） */
 .strip + .hero{margin-top:var(--gap-section)}
-.hero:active{transform:scale(.978);opacity:.86;transition:transform .1s var(--press)}
+/* 押したときの縮みは一覧の行（.row）と同じにして、上のタイルだけ違う動きに見えないようにする */
+.hero:active{transform:scale(.975);transition:transform .1s var(--press)}
 .hero h1{font-size:24px;font-weight:var(--w-bold);margin:0;letter-spacing:-.028em;line-height:var(--lh-tight)}
 /* 数字は毎秒書き換わるので、中の組み直しを外へ広げない（幅が変わってもページ全体を組み直さない） */
 .cd{line-height:1;display:flex;align-items:baseline;margin-top:14px;contain:layout style}
@@ -1135,6 +1136,11 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 .tabbar[data-glass-ready]{transition:none}
 .tabbar[data-glass-lens] button:not(.ico){isolation:isolate}
 .tabbar[data-glass-ready] .sep{background:rgba(255,255,255,.18)}
+/* 後ろを一律に暗くしたバーなので、選んでいない文字も白でそろえ、選んでいる楕円は透けたまま少し明るくするだけにする。
+   滑っているつまみは透けた色を塗れないので、バーに重ねたときと同じ明るさの色を別に渡す（glass-lens.js が読む） */
+.tabbar[data-glass-ready] button,.tabbar[data-glass-ready] [role="tab"].on{color:#fff}
+.tabbar[data-glass-ready] [data-glass-highlight]{background:rgba(140,140,140,.2)}
+.glass-on #tabbar{--glass-lens-color:#2E2E2E}
 
 /* 絞り込みチップ（ガラスのとき）：選んだかどうかにかかわらず、縁も光も無い透けた灰色の面にする（「探す」の下のタブのように）。
    選んだ印はつまみの板に任せる。数字は種類の色のまま */
@@ -1238,10 +1244,8 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 /* 溝がガラスの枠のとき、つまみが押されてふくらんでも、外枠の内側に 2px 残す（glass-lens.js が読む） */
 .glass-on #seg,.glass-on .tabs .tabseg,.glass-on #tabbar{--glass-lens-inset:2px}
 
-/* 主役のカード（L3）：ガラスが描けたら、ガラスのふくらみと縁を切らないように、はみ出しを切るのをやめる。
-   押したときの縮みはガラスが自分でふくらんで返すので、CSS の縮みはやめる */
+/* 主役のカード（L3）：ガラスが描けたら、縁を切らないように、はみ出しを切るのをやめる */
 .hero[data-glass-host],.stripitem[data-glass-host],.pcard[data-glass-host]{overflow:visible;contain:layout style}
-.hero[data-glass-ready]:active{transform:none;opacity:1}
 /* ボタンのガラスは押すとエンジンが host ごとふくらませる。CSS の縮みが逆向きに重なるので、ガラスのときはやめる */
 :is(.big,.gh,.acct,.sideclose,.btngroup)[data-glass-ready]:active{transform:none}
 

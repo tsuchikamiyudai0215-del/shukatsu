@@ -3,7 +3,7 @@
 // 就活ボードへの移植：Liquid Glass UI の glass-layer.tsx を React 抜きで動くようにしたもの。
 // useEffect の本体はそのまま使い、React の殻（props・ref・<canvas>）だけを glassLayer() に置き換えた。
 // 型は Node の stripTypeScriptTypes で外しただけ。見た目の数字は1つも変えていない。
-// 6か所だけ足した（「就活ボード：」の印）：
+// 7か所だけ足した（「就活ボード：」の印）：
 // 1. host の CSS の corner-shape が squircle なら、エンジンに squircle を渡す
 //    （engine.js の uSquircle）。描けたあとの角を、描ける前の CSS の角と同じ連続曲線にするため。
 // 2. 自分の内側のスクロールや except に含まれる上層のスクロール・画面外のガラスでは、背景の撮り直しを起こさない（onScroll / ignoresScroll）。
@@ -11,6 +11,7 @@
 // 4. handle.set({ tint }) のように濃さだけ変える更新は、背景の再撮影・テクスチャ再転送を起こさずシェーダーの uniform だけを更新する（restyle）。
 // 5. slack.viewport で固定シートの背景撮影をビューポート内に収め（772×4864 → 772×1728）、plainBackdrop で単色背景のみの L3 カードの drawDom を省略する。
 // 6. 破棄時に canvas と page.canvas のサイズを 0 にして Canvas2D バッキングストアを即時解放し、tinted / plainBackdrop では page.canvas を作らない。
+// 7. optics.mirrorDepth（縁の帯の深さ）と optics.rest（ふだんの色。濃くするにつれて --glass-tint の色へ移す）を渡せる
 //
 // 元の説明：
 // GlassLayer — turns any positioned element (a button, a link, a pill) into liquid glass.
@@ -243,6 +244,7 @@ export function glassLayer(host, props = {}) {
     let outline                                       = null
     /** Clear glass: the tint ended up dark (optics.dark applies). */
     let darkGlass = false
+    let restRgb = null
     let colorT = 1
     let unpaintable = false
     let sampled = false
@@ -466,6 +468,8 @@ export function glassLayer(host, props = {}) {
             if (host.dataset.glassTone !== tone) host.dataset.glassTone = tone
             darkGlass = tone === 'dark'
             color = [tc, tc]
+            const rc = o?.rest ? engine.resolveColor(o.rest.color) : null
+            restRgb = rc ? [rc[0], rc[1], rc[2]] : null
             // An optional line just inside the rim.
             const line = darkGlass ? { ...o, ...o?.dark } : o
             const bc = line?.borderColor && (line.borderAlpha ?? 0) > 0 ? engine.resolveColor(line.borderColor) : null
@@ -646,12 +650,14 @@ export function glassLayer(host, props = {}) {
             reflection: o.reflection,
             caustic: o.caustic,
             mirror: o.mirror,
+            mirrorDepth: o.mirrorDepth,
             bendCurve: o.bendCurve,
             bendDepth: o.bendDepth,
             saturation: o.saturation,
             frostEdge: o.frostEdge,
           },
-          color: mixRgb(color[0], color[1], colorT),
+          // 就活ボード：ふだんの色（optics.rest）から、濃くするにつれて --glass-tint の色へ移す
+          color: restRgb ? mixRgb(restRgb, color[1], clamp((tint - o.rest.tint) / (o.rest.deep - o.rest.tint))) : mixRgb(color[0], color[1], colorT),
           border: border ? mixRgb(border[0], border[1], colorT) : undefined,
           borderAlpha: clear ? borderAlpha : undefined,
           borderWidth: clear ? o?.borderWidth : undefined,

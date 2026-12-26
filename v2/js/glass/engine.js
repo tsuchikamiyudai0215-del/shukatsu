@@ -1,6 +1,6 @@
 // MIT License — Copyright (c) 2026 Bilal Abdullah Gürşen。全文は js/glass/LICENSE にある。
 // 就活ボードへの移植：Liquid Glass UI（https://github.com/bilalgursen/liquid-glass）の engine.ts から型を外しただけのもの。
-// 中身は変えていない（import の行き先に .js を付けたのと、行末の空白を落としたのを除く）。15か所だけ足した（「就活ボード：」の印）：
+// 中身は変えていない（import の行き先に .js を付けたのと、行末の空白を落としたのを除く）。16か所だけ足した（「就活ボード：」の印）：
 // data-glass-alone の付いたボタンは、近くのガラスと溶け合わせない（cohere）。詳細の下に貼り付くボタンが、後ろを流れるボタンと溶けて形が崩れるため。
 // 別の板（シート・パネル）に乗ったガラスどうしは溶け合わせない（cohere の surfaceOf）。詳細シートのボタンが、シートの後ろに隠れた一覧のカードと溶けて、端の尖った六角形になったため。
 // レンズが squircle を渡したら、本体の角を CSS の corner-shape: squircle と同じ形で描く（uSquircle・sqRect）。円弧のままだと、角だけ CSS の輪郭とずれて途切れた光の弧が出たため。
@@ -15,6 +15,7 @@
 // 手が空いたときに共有 canvas と大きいすりガラスの下書き（frostRoom）を画面の大きさぶん先に作り、初めて詳細を開くコマの GPU 待ち（約 100ms）をなくす（warmUp）。
 // WebGL を失ったら、ページ全体に付けた見張り（scroll・pointer・key・テーマの MutationObserver など）を外す。作り直した engine と二重にならないようにする（off・watchers）。
 // sqRect の4乗根を pow の重ねから sqrt に替え、影の無い画素では caster を呼ばない（シェーダーの手間を減らす。見た目は同じ）。
+// tune.mirrorDepth で、縁の帯の深さ（MIRROR.depth）を部品ごとに変えられるようにする。下のタブバーの真ん中に影が落ちて見えないようにするため。
 // 使わなくなったひと目の絵（glance の canvas・glanceOf・unlike）を外す。
 
 // Liquid Glass engine — one shared WebGL2 context that draws every glass surface on the
@@ -2543,7 +2544,7 @@ function createEngine()                     {
   /** How far into the glass the mirrored band goes, how far the rim looks, and how soft the picture is (CSS px; see uMirror.z, uReach and uSoft). */
   const mirrorShapeOf = (m           ) => {
     const reached = m.reflection ? clamp(m.reflection.height * MIRROR.reach, MIRROR.reachMin, Math.max(MIRROR.reachMin, MIRROR.reachMax)) : 0
-    const deep = Math.max(0.01, MIRROR.depth) * Math.max(1, Math.min(m.hx, m.hy, reached || Infinity))
+    const deep = Math.max(0.01, m.tune?.mirrorDepth ?? MIRROR.depth) * Math.max(1, Math.min(m.hx, m.hy, reached || Infinity))
     return { deep, reach: mirrorOf(m) > 0 && m.reflection ? reached : 0, soft: Math.max(0, MIRROR.soft) * reached }
   }
   const nears = new Map                     ()
@@ -3038,7 +3039,7 @@ function createEngine()                     {
     set('uFresnel', 0.02 * (k.fresnel ?? 1))
     // The band is as deep as a share of the glass's shorter half, and of its reach on glass taller than that.
     const reached = m.reflection ? clamp(m.reflection.height * MIRROR.reach, MIRROR.reachMin, Math.max(MIRROR.reachMin, MIRROR.reachMax)) : 0
-    const deep = (Math.max(0.01, MIRROR.depth) * Math.max(1, Math.min(m.hx, m.hy, reached || Infinity))) / unit
+    const deep = (Math.max(0.01, k.mirrorDepth ?? MIRROR.depth) * Math.max(1, Math.min(m.hx, m.hy, reached || Infinity))) / unit
     set('uMirror', clamp(MIRROR.line) * mirror, MIRROR.band * mirror, deep, clamp(MIRROR.dim))
     set('uSoft', (Math.max(0, MIRROR.soft) * reached) / unit)
     const shares = Math.max(MIRROR.near + MIRROR.mid + MIRROR.far, 1e-3)

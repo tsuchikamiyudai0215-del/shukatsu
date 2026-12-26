@@ -543,11 +543,12 @@ export function glassLens(root0, { orientation, disabled = false } = {}) {
       if (b.width < 2 || b.height < 2) return null
       // 就活ボード：拡大を割り戻して、root 自身の大きさで測る（指を離した直後はまだ外枠がふくらんでいて、行き先がずれる）
       const k = zoomOf(a)
-      const c = engine.resolveColor(getComputedStyle(hl).backgroundColor)
+      const rs = getComputedStyle(root)
+      // 就活ボード：止まっている板が半透明のときは、重なって見える色を CSS の --glass-lens-color で渡す（ここでは透けを読まない）
+      const c = engine.resolveColor(rs.getPropertyValue('--glass-lens-color').trim() || getComputedStyle(hl).backgroundColor)
       color = [c[0], c[1], c[2]]
       // 就活ボード：溝がガラス（背景は透明）のときは、CSS の --glass-track で溝の色を渡せる。動くつまみはこの色を透かして描くので、
       // 渡さないとページの地（黒）が使われ、黒い塊に見える
-      const rs = getComputedStyle(root)
       const given = rs.getPropertyValue('--glass-track').trim()
       const s = engine.resolveColor(given || surfaceColorOf(root.parentElement))
       surface = [s[0], s[1], s[2]]

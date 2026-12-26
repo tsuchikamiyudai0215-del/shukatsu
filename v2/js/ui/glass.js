@@ -46,17 +46,22 @@ const FIELD = {
   mirror: 0.25, saturation: 2, shadow: 1.74, shadowSoftness: 4.17, shadowOffset: 1.82, shadowFlush: true
 };
 /*
- * 下のタブバーのふだんの濃さ・ぼかしと、押した時の濃さ（deepenOnPress）。
- * ふだんは色を重ねず（0）、軽くぼかすだけにする。暗い青を少しでも重ねると、明るい縁に挟まれた真ん中が地より沈み、
- * 横長の黒い帯に見えた（0.32 で地の明るさ 25 に対して 16）。ぼかし無しでは下をくぐる文字がアイコンと重なって読みにくい。
+ * 下のタブバーのふだんの色・濃さと、押した時の濃さ（deepenOnPress）。
+ * ふだんはぼかさず、灰色を一律に重ねて後ろの文字の濃さだけを落とす（後ろの明るさは約 27% 残る）。ガラスの透けを残したまま文字が読める。
+ * 縁の帯（mirrorDepth）は縁の線のすぐ内側だけにする。深いと縁だけがまわりの明るさを拾い、真ん中に影が落ちて見える。
  * 押している間は 0.94 の暗い青にする。記録の灰色のカードの上でも、ガラスの下の色を暗い青にそろえる値。
  * 押した光は色を足さずに下の色を明るくするだけなので、ここが明るいと電気のような青に光る。
  * 上の区分の切り替えは、ふだんは黒 0.6 の溝のまま、押している間だけ同じ 0.94 にして、上も下も同じ鮮やかさで光らせる
  */
-const REST_TINT = 0;
-const REST_BLUR = 4;
+const REST_COLOR = '#161616';
+const REST_TINT = 0.73;
 const SEG_REST_TINT = 0.6;
 const PRESS_TINT = 0.94;
+const TABBAR_EDGE = { borderColor: '#ffffff', borderAlpha: 0.6, borderWidth: 0.8 };
+const TABBAR_OPTICS = {
+  ...TABBAR_EDGE, dark: TABBAR_EDGE, rest: { color: REST_COLOR, tint: REST_TINT, deep: PRESS_TINT }, mirrorDepth: 0.12,
+  refraction: 1.17, dispersion: 0.14, clearBlurEdge: 1.2, bevel: 1.27, rim: 1.58, inner: 0.4, caustic: 0, saturation: 1.1
+};
 /** 離してから光が消えるまで濃さを保つ時間・元に戻すのにかける時間・離した知らせが来ないときにあきらめて戻す時間 */
 const PRESS_HOLD_MS = 900;
 const PRESS_FADE_MS = 700;
@@ -137,8 +142,6 @@ const L3 = () => ({
   material: 'clear', tint: CARD_DARK.tint, blur: 3, pull: false, swell: false, except: CARD_EXCEPT, plainBackdrop: true,
   optics: { ...CARD_OPTICS, refraction: 0.7, bendDepth: 0.55, saturation: 1.2, dark: L3_DARK }
 });
-/** 押せる L3（次の締切）。押すと少しふくらんで光る。近くのガラスとは溶け合わせない（RULES で alone） */
-const L3_PRESS = () => ({ ...L3(), swell: true });
 
 /*
  * 4段目：開いた一覧（選ぶ欄・日時のリール・会社名の候補）。ライブラリの Select は、首がちぎれたあと
@@ -274,7 +277,7 @@ const RULES = [
    * 溶け合うと、下の層は重なった所を空けて描くので、その穴をタブバーが写して中に黒い帯が出る
    */
   { sel: '#tabbar', kind: 'lens', options: '#tb-list,#tb-pass' },
-  { sel: '#tabbar', kind: 'layer', look: 'bar', alone: true, wire: deepenOnPress(REST_TINT), props: () => L1.bar({ tint: REST_TINT, blur: REST_BLUR, except: BAR_EXCEPT }) },
+  { sel: '#tabbar', kind: 'layer', look: 'bar', alone: true, wire: deepenOnPress(REST_TINT), props: () => L1.bar({ tint: REST_TINT, optics: TABBAR_OPTICS, except: BAR_EXCEPT }) },
   /* 区分の切り替え（Tabs）。下のタブバーと同じ形にそろえるため、溝もガラス1枚にする（レンズが先、理由はタブバーと同じ） */
   /* 押している間だけ下のタブバーと同じ濃さにする。黒 0.6 のままだと、押した光が下のタブバーより鈍く見えた */
   { sel: '#seg', kind: 'lens', options: 'button' },
@@ -297,8 +300,8 @@ const RULES = [
   { sel: '.gmenu', kind: 'layer', look: 'menu', alone: true, props: () => MENU() },
   /* L1：つまみを引いて決める（Slide to Confirm）のつまみ */
   { sel: '.slide-knob', kind: 'layer', look: 'knob', alone: true, props: () => KNOB() },
-  /* L3：次の締切。押すと光り、少しふくらむ。近くのガラス（下をくぐるタブバーなど）とは溶け合わせない */
-  { sel: '.hero', kind: 'layer', look: 'card', alone: true, props: () => L3_PRESS() },
+  /* L3：次の締切。並んでいる行や帯と動きをそろえるため、ふくらませない。近くのガラス（下をくぐるタブバーなど）とは溶け合わせない */
+  { sel: '.hero', kind: 'layer', look: 'card', alone: true, props: () => L3() },
   /*
    * L3：上の帯。ライブラリの Card と同じく、指やマウスの下でふくらませない。ふくらんだガラスは当たり判定より大きく、
    * PC でカードの端にマウスを乗せると出たり入ったりして引っかかって見えた。押した手ごたえは CSS の縮みで返す

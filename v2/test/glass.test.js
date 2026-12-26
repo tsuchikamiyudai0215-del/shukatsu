@@ -108,8 +108,9 @@ test('ガラス：表どおりに付き、部品が消えたら外れる', async
     assert.ok(o.refraction < 1 && o.bendDepth < 0.7, id);
     assert.ok(document.getElementById(id).hasAttribute('data-glass-alone'), id);
   }
-  /* 次の締切は押すとふくらむ。上の帯と記録のカードは Card と同じくふくらまない（帯は PC でマウスの下で引っかかって見えたため） */
-  assert.notEqual(card('hero').props.swell, false);
+  /* 上の帯と記録のカードは Card と同じくふくらまない（帯は PC でマウスの下で引っかかって見えたため） */
+  /* 上のタイルだけふくらむと、並んでいる行や帯と動きがそろわない */
+  assert.equal(card('hero').props.swell, false);
   assert.equal(card('st1').props.swell, false);
   assert.equal(card('p1').props.swell, false);
   /* 記録のカードの色：JS では決めず、色付きは CSS の --glass-tint（--stat）から、ほかは灰色（CSS の --n-3 と同じ） */
@@ -126,9 +127,13 @@ test('ガラス：表どおりに付き、部品が消えたら外れる', async
   /* 下のタブバーは下をくぐるカードと溶け合わない（溶けると、相手が空けた穴を写して黒い帯が出る） */
   assert.ok(document.getElementById('tabbar').hasAttribute('data-glass-alone'));
   assert.ok(log.layer.find((l) => l.host.id === 'tabbar').props.optics.borderAlpha > 0);
-  /* タブバーはふだん色を重ねず、後ろが軽くにじむだけ（暗い色を重ねると、明るい縁に挟まれた真ん中が黒い帯に見える） */
+  /* タブバーはぼかさず、灰色を一律に重ねて後ろを暗くする。縁の帯が深いと、真ん中に影が落ちて見える */
   const barProps = log.layer.find((l) => l.host.id === 'tabbar').props;
-  assert.ok(barProps.tint === 0 && barProps.blur >= 2 && barProps.blur <= 6);
+  assert.ok(!barProps.blur && barProps.tint >= 0.6 && barProps.tint <= 0.8);
+  assert.ok(barProps.optics.mirrorDepth < 0.2);
+  /* 押すと紺へ移って青紫に光る。移り終わりは押した濃さと同じ */
+  assert.equal(barProps.optics.rest.tint, barProps.tint);
+  assert.ok(barProps.optics.rest.deep > 0.9);
   /* 区分の切り替えは、ふだんは黒 0.6 の溝のまま */
   assert.equal(seg.props.tint, 0.6);
   /* お知らせと札も alone */
@@ -393,6 +398,11 @@ test('つまみ：ふつうに押したくらいでは長押しと見なさず�
   /* 押してから離すまでは 0.1〜0.25 秒かかる。これより短いと、押し方しだいで押した所に急に出る */
   assert.ok(Number(/const HOLD = (\d+)/.exec(src)[1]) >= 300);
   assert.match(src, /holdTimer \? PULL_OTHER : PULL/);
+});
+
+test('下のタブバー：文字はつまみが滑っている間も白のまま（灰色に変わると、切り替えのたびにちらつく）', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'css/app.css'), 'utf8');
+  assert.match(css, /\.tabbar\[data-glass-ready\] button,\.tabbar\[data-glass-ready\] \[role="tab"\]\.on\{color:#fff\}/);
 });
 
 test('つまみの乗る溝：中身と同じ割合でふくらませ、つまみとの隙間を片側だけ無くさない', () => {
@@ -671,7 +681,7 @@ test('軽量化：手が空いたときに共有 canvas とすりガラスの下
   /* frostRoom と dead より後ろで組み立てる（呼ぶ前に中身がそろっている） */
   assert.ok(src.indexOf('const frostRoom = ') < at && src.indexOf('let dead = false') < at);
   /* 移植ファイルの頭の一覧に書いてある */
-  assert.match(src.slice(0, 3600), /15か所だけ足した/);
+  assert.match(src.slice(0, 3600), /16か所だけ足した/);
   assert.match(src.slice(0, 3600), /warmUp/);
 });
 

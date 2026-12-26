@@ -656,7 +656,7 @@ impl Page {
                 else { crate::glass::plate_for(kind) }
             });
             if is_new {
-                p.still = kind == Kind::Card && !self.tree.get(id).is_some_and(|n| n.is("hero"));
+                p.still = kind == Kind::Card;
                 p.even = kind == Kind::Bar;
             }
             let was_stirred = p.stirred();
