@@ -63,11 +63,13 @@ fn backdrop(p: vec2f, lod: f32) -> vec3f { return textureSampleLevel(back, samp,
 // ガラスのまわりにあるもの。spread の広さでぼかして読む
 fn around(p: vec2f, spread: f32) -> vec3f { return textureSampleLevel(near_by, samp, to_uv(p), log2(max(spread * L.at.z, 1.0))).rgb * L.surface.w; }
 // すりガラス。黄金角のうずまきに並べた32点を集める
+// 回数に G.time（常に 0）を足すのは、FXC が 32 回ぶんを丸ごと展開して起動が遅くなるのを防ぐため
 fn frosted(p: vec2f, sigma: f32) -> vec3f {
   let lod = max(log2(sigma * 0.8 * L.at.z) - 0.5, 0.0);
   var sum = vec3f(0.0);
   var total = 0.0;
-  for (var i = 0; i < 32; i++) {
+  let taps = 32 + i32(G.time);
+  for (var i = 0; i < taps; i++) {
     let f = f32(i) + 0.5;
     let r = sqrt(f / 32.0) * 2.5 * sigma;
     let a = f * 2.39996323;
@@ -115,7 +117,8 @@ fn frosted_radial(q: vec2f, dq: f32, sigma: f32) -> vec3f {
   let lod = max(log2(sigma * 0.8 * L.at.z) - 0.5, 0.0);
   var sum = vec3f(0.0);
   var total = 0.0;
-  for (var i = 0; i < 32; i++) {
+  let taps = 32 + i32(G.time);
+  for (var i = 0; i < taps; i++) {
     let f = f32(i) + 0.5;
     let r = sqrt(f / 32.0) * 2.5 * sigma;
     let a = f * 2.39996323;
