@@ -97,8 +97,8 @@ impl Scene {
 
 /// 描いた絵と、そのだんだん小さい写し。binds[i] は i 段目だけ、all は全部の段を読む
 struct Picture { tex: Texture, mips: Vec<TextureView>, binds: Vec<BindGroup> }
-/// scene に描き、ガラスの前に back へ写す。front はつまみの後ろの絵
-struct Target { scene: Picture, back: Picture, front: Picture, plate: BindGroup, lens: BindGroup, size: (u32, u32) }
+/// scene に描き、ガラスの前に back へ写す。front はつまみが動くときだけ作る（ふだんは 20MB 以上節約できる）
+struct Target { scene: Picture, back: Picture, back_all: TextureView, front: Option<(Picture, BindGroup)>, plate: BindGroup, size: (u32, u32) }
 
 pub struct Gfx {
     pub device: Device,
@@ -120,6 +120,8 @@ pub struct Gfx {
     pic_buf: Buffer,
     /// 画像の番号で引く
     pics: Vec<BindGroup>,
+    pic_scratch: Vec<Pic>,
+    glyph_scratch: Vec<CustomGlyph>,
     era: usize,
     target: Option<Target>,
     swash: SwashCache,
@@ -231,7 +233,7 @@ impl Gfx {
         warm_atlas(&device, &queue, &mut atlas, &mut viewport, &mut layers[0], &mut swash, &empty);
         Ok(Self {
             shape: make(SRC_SHAPE, LayoutKind::Shape, &l_shape, "vs", "fs", pre),
-            picture: make(SRC_PIC, LayoutKind::Pic, &l_pic, "vs", "fs", pre), pic_buf, pics: Vec::new(), era: 0,
+            picture: make(SRC_PIC, LayoutKind::Pic, &l_pic, "vs", "fs", pre), pic_buf, pics: Vec::new(), pic_scratch: Vec::new(), glyph_scratch: Vec::new(), era: 0,
             down: make(SRC_GLASS, LayoutKind::Glass, &l_glass, "full", "down", None),
             blit: make(SRC_GLASS, LayoutKind::Glass, &l_glass, "full", "blit", None),
             glass: make(SRC_GLASS, LayoutKind::Glass, &l_glass, "quad", "glass", pre),
@@ -242,30 +244,46 @@ impl Gfx {
         })
     }
 
-    fn fit(&mut self, size: (u32, u32)) {
-        if self.target.as_ref().is_some_and(|t| t.size == size) { return; }
-        let bind = |back: &TextureView, near: &TextureView| self.device.create_bind_group(&BindGroupDescriptor { label: None, layout: &self.tex_layout, entries: &[
+    fn make_picture(&self, size: (u32, u32), mips_want: u32) -> (Picture, TextureView) {
+        let levels = mips_want.min(size.0.min(size.1).ilog2() + 1);
+        let tex = self.device.create_texture(&TextureDescriptor {
+            label: Some("scene"), size: Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
+            mip_level_count: levels, sample_count: 1, dimension: TextureDimension::D2, format: FORMAT,
+            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_SRC | TextureUsages::COPY_DST, view_formats: &[] });
+        let mips: Vec<_> = (0..tex.mip_level_count()).map(|m| tex.create_view(&TextureViewDescriptor { base_mip_level: m, mip_level_count: Some(1), ..Default::default() })).collect();
+        let all = tex.create_view(&Default::default());
+        let binds = mips.iter().map(|v| self.bind_tex(v, v)).collect();
+        (Picture { binds, mips, tex }, all)
+    }
+    fn bind_tex(&self, back: &TextureView, near: &TextureView) -> BindGroup {
+        self.device.create_bind_group(&BindGroupDescriptor { label: None, layout: &self.tex_layout, entries: &[
             BindGroupEntry { binding: 0, resource: BindingResource::TextureView(back) },
             BindGroupEntry { binding: 1, resource: BindingResource::TextureView(near) },
             BindGroupEntry { binding: 2, resource: BindingResource::Sampler(&self.sampler) },
-        ] });
-        let picture = || {
-            let tex = self.device.create_texture(&TextureDescriptor {
-                label: Some("scene"), size: Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
-                mip_level_count: MIPS.min(size.0.min(size.1).ilog2() + 1), sample_count: 1, dimension: TextureDimension::D2, format: FORMAT,
-                usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_SRC | TextureUsages::COPY_DST, view_formats: &[] });
-            let mips: Vec<_> = (0..tex.mip_level_count()).map(|m| tex.create_view(&TextureViewDescriptor { base_mip_level: m, mip_level_count: Some(1), ..Default::default() })).collect();
-            let all = tex.create_view(&Default::default());
-            (Picture { binds: mips.iter().map(|v| bind(v, v)).collect(), mips, tex }, all)
-        };
-        let ((scene, _), (back, all), (front, front_all)) = (picture(), picture(), picture());
-        self.target = Some(Target { plate: bind(&all, &all), lens: bind(&front_all, &all), scene, back, front, size });
+        ] })
+    }
+
+    fn fit(&mut self, size: (u32, u32), need_front: bool) {
+        if self.target.as_ref().is_none_or(|t| t.size != size) {
+            // scene は 0 段目しか読まないため mipmap を作らない（メモリと作成手間を減らす）
+            let (scene, _) = self.make_picture(size, 1);
+            let (back, back_all) = self.make_picture(size, MIPS);
+            let plate = self.bind_tex(&back_all, &back_all);
+            self.target = Some(Target { plate, scene, back, back_all, front: None, size });
+        }
+        if need_front && self.target.as_ref().is_some_and(|t| t.front.is_none()) {
+            let (front, front_all) = self.make_picture(size, MIPS);
+            let lens = self.bind_tex(&front_all, &self.target.as_ref().unwrap().back_all);
+            self.target.as_mut().unwrap().front = Some((front, lens));
+        }
     }
 
     /// 絵を半分ずつ縮めていく。縮めるのはガラスが読む所だけ。画面全部を縮めると、その分むだになる
     fn shrink(&self, enc: &mut CommandEncoder, pic: &Picture, size: (u32, u32), glasses: &[Glass]) {
-        if glasses.is_empty() { return; }
-        for i in 1..pic.mips.len() {
+        // 必要な最大段数より深い段の空パスは開かない
+        let max_step = glasses.iter().map(Glass::steps).max().unwrap_or(0).min(pic.mips.len().saturating_sub(1));
+        if max_step == 0 { return; }
+        for i in 1..=max_step {
             let mut p = pass(enc, &pic.mips[i], LoadOp::Load);
             p.set_pipeline(&self.down);
             p.set_bind_group(0, &self.globals_bind, &[]);
@@ -336,25 +354,47 @@ impl Gfx {
         }
         while self.pics.len() < art.pics.len() { let b = self.upload(&art.pics[self.pics.len()]); self.pics.push(b); }
         let icons = &art.icons;
-        self.fit(size);
+        let has_lens = scene.steps.iter().any(|s| matches!(s, Step::Lens { .. }));
+        self.fit(size, has_lens);
         self.queue.write_buffer(&self.globals, 0, bytemuck::cast_slice(&[size.0 as f32, size.1 as f32, 0.0, scale]));
-        let need = std::mem::size_of_val(&scene.glasses[..]) as u64;
-        if need > self.glass_buf.size() {
-            self.glass_buf = self.device.create_buffer(&BufferDescriptor { label: None, size: need * 2, usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST, mapped_at_creation: false });
-            self.glass_bind = glass_bind(&self.device, &self.glass_layout, &self.glass_buf);
+        if !scene.glasses.is_empty() {
+            let need = std::mem::size_of_val(&scene.glasses[..]) as u64;
+            if need > self.glass_buf.size() {
+                self.glass_buf = self.device.create_buffer(&BufferDescriptor { label: None, size: need * 2, usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST, mapped_at_creation: false });
+                self.glass_bind = glass_bind(&self.device, &self.glass_layout, &self.glass_buf);
+            }
+            self.queue.write_buffer(&self.glass_buf, 0, bytemuck::cast_slice(&scene.glasses));
         }
-        self.queue.write_buffer(&self.glass_buf, 0, bytemuck::cast_slice(&scene.glasses));
-        let need = std::mem::size_of_val(&scene.shapes[..]) as u64;
-        if need > self.inst.size() {
-            self.inst = self.device.create_buffer(&BufferDescriptor { label: None, size: need * 2, usage: BufferUsages::VERTEX | BufferUsages::COPY_DST, mapped_at_creation: false });
+        // つまみの下地塗り（画面全体ではなく読む範囲だけ塗る）を末尾 1 件に置けるよう余裕を見る
+        let extra_shape = if has_lens { 1 } else { 0 };
+        let shape_count = scene.shapes.len() + extra_shape;
+        if shape_count > 0 {
+            let need = (shape_count * size_of::<Shape>()) as u64;
+            if need > self.inst.size() {
+                self.inst = self.device.create_buffer(&BufferDescriptor { label: None, size: need * 2, usage: BufferUsages::VERTEX | BufferUsages::COPY_DST, mapped_at_creation: false });
+            }
+            if !scene.shapes.is_empty() { self.queue.write_buffer(&self.inst, 0, bytemuck::cast_slice(&scene.shapes)); }
+            if has_lens {
+                let clear_shape = Shape {
+                    rect: [0.0, 0.0, size.0 as f32, size.1 as f32],
+                    clip: [0.0, 0.0, size.0 as f32, size.1 as f32],
+                    c0: [5.0 / 255.0, 5.0 / 255.0, 5.0 / 255.0, 1.0],
+                    c1: [5.0 / 255.0, 5.0 / 255.0, 5.0 / 255.0, 1.0],
+                    shape: [0.0, 2.0, 0.0, 0.0], edge: [0.0; 4], shadow: [0.0; 4], glow: [0.0; 4], more: [0.0, 1.0, 0.0, 0.0],
+                };
+                self.queue.write_buffer(&self.inst, (scene.shapes.len() * size_of::<Shape>()) as u64, bytemuck::bytes_of(&clear_shape));
+            }
         }
-        self.queue.write_buffer(&self.inst, 0, bytemuck::cast_slice(&scene.shapes));
 
-        let need = (scene.pics.len() * size_of::<Pic>()) as u64;
-        if need > self.pic_buf.size() {
-            self.pic_buf = self.device.create_buffer(&BufferDescriptor { label: None, size: need * 2, usage: BufferUsages::VERTEX | BufferUsages::COPY_DST, mapped_at_creation: false });
+        if !scene.pics.is_empty() {
+            let need = (scene.pics.len() * size_of::<Pic>()) as u64;
+            if need > self.pic_buf.size() {
+                self.pic_buf = self.device.create_buffer(&BufferDescriptor { label: None, size: need * 2, usage: BufferUsages::VERTEX | BufferUsages::COPY_DST, mapped_at_creation: false });
+            }
+            self.pic_scratch.clear();
+            self.pic_scratch.extend(scene.pics.iter().map(|p| p.1));
+            self.queue.write_buffer(&self.pic_buf, 0, bytemuck::cast_slice(&self.pic_scratch));
         }
-        self.queue.write_buffer(&self.pic_buf, 0, bytemuck::cast_slice(&scene.pics.iter().map(|p| p.1).collect::<Vec<_>>()));
 
         // 文字は段ごとに分けて用意する。間にガラスが入るので、まとめて1回では描けない
         self.viewport.update(&self.queue, Resolution { width: size.0, height: size.1 });
@@ -366,8 +406,9 @@ impl Gfx {
             if list.is_empty() { continue; }
             if n == self.layers.len() { self.layers.push(TextRenderer::new(&mut self.atlas, &self.device, MultisampleState::default(), None)); }
             let list = &scene.texts[list.clone()];
-            let glyphs: Vec<CustomGlyph> = list.iter().map(|p| { let (id, w, h) = p.icon.unwrap_or_default(); CustomGlyph { id, left: 0.0, top: 0.0, width: w, height: h, color: None, snap_to_physical_pixel: true, metadata: 0 } }).collect();
-            let areas = list.iter().zip(&glyphs).map(|(p, g)| TextArea {
+            self.glyph_scratch.clear();
+            self.glyph_scratch.extend(list.iter().map(|p| { let (id, w, h) = p.icon.unwrap_or_default(); CustomGlyph { id, left: 0.0, top: 0.0, width: w, height: h, color: None, snap_to_physical_pixel: true, metadata: 0 } }));
+            let areas = list.iter().zip(&self.glyph_scratch).map(|(p, g)| TextArea {
                 buffer: if p.icon.is_some() { &*empty } else { &texts.labels[p.id].buf },
                 left: p.x, top: p.y, scale: p.scale, default_color: color(p.color), custom_glyphs: if p.icon.is_some() { std::slice::from_ref(g) } else { &[] },
                 bounds: TextBounds { left: p.clip[0] as i32, top: p.clip[1] as i32, right: p.clip[2] as i32, bottom: p.clip[3] as i32 },
@@ -421,11 +462,25 @@ impl Gfx {
             let glasses = match scene.steps.get(at) { Some(Step::Glass(r)) => { self.copy(&mut enc, t, &scene.glasses[r.clone()]); self.shrink(&mut enc, &t.back, size, &scene.glasses[r.clone()]); Some((r.clone(), &t.plate)) }
                 Some(Step::Lens { shapes: a, texts: b, glass: g }) => {
                     let one = &scene.glasses[*g..*g + 1];
+                    let (front, lens_bind) = t.front.as_ref().unwrap();
                     self.copy(&mut enc, t, one);
                     self.shrink(&mut enc, &t.back, size, one);
-                    { let mut p = pass(&mut enc, &t.front.mips[0], LoadOp::Clear(ground)); shapes(&mut p, a); text(&mut p, b); }
-                    self.shrink(&mut enc, &t.front, size, one);
-                    Some((*g..*g + 1, &t.lens))
+                    // front の画面全体（約 20MB）を毎コマ消さず、つまみが読む範囲（縮小の余白込み）だけを地色で塗る
+                    {
+                        let r = one[0].reads();
+                        let x0 = ((r[0] - 64.0).floor().clamp(0.0, size.0 as f32) as u32).min(size.0.saturating_sub(1));
+                        let y0 = ((r[1] - 64.0).floor().clamp(0.0, size.1 as f32) as u32).min(size.1.saturating_sub(1));
+                        let x1 = ((r[2] + 64.0).ceil().clamp(0.0, size.0 as f32) as u32).clamp(x0 + 1, size.0);
+                        let y1 = ((r[3] + 64.0).ceil().clamp(0.0, size.1 as f32) as u32).clamp(y0 + 1, size.1);
+                        let mut p = pass(&mut enc, &front.mips[0], LoadOp::Load);
+                        p.set_scissor_rect(x0, y0, x1 - x0, y1 - y0);
+                        let clear_idx = scene.shapes.len() as u32;
+                        shapes(&mut p, &(clear_idx..clear_idx + 1));
+                        shapes(&mut p, a);
+                        text(&mut p, b);
+                    }
+                    self.shrink(&mut enc, front, size, one);
+                    Some((*g..*g + 1, lens_bind))
                 }
                 _ => None };
             let mut p = pass(&mut enc, &t.scene.mips[0], if first { LoadOp::Clear(ground) } else { LoadOp::Load });
@@ -434,7 +489,8 @@ impl Gfx {
             while let Some(Step::Draw { shapes: a, pics: c, texts: b }) = scene.steps.get(at) { shapes(&mut p, a); pics(&mut p, c); text(&mut p, b); at += 1; }
         }
         {
-            let mut p = pass(&mut enc, out, LoadOp::Clear(Color::BLACK));
+            // blit は画面の全画素を上書きするため、直前のクリア（20MB 書込み）を省く
+            let mut p = pass(&mut enc, out, LoadOp::DontCare(unsafe { LoadOpDontCare::enabled() }));
             p.set_pipeline(&self.blit);
             p.set_bind_group(0, &self.globals_bind, &[]);
             p.set_bind_group(1, &t.scene.binds[0], &[]);
