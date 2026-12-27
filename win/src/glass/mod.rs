@@ -106,7 +106,7 @@ impl Pointer {
 /// 無いとただの板に見える
 #[derive(Clone, Copy)]
 pub struct Look { pub color: [f32; 3], pub tint: f32, pub blur: f32, pub line: f32, pub glow: f32, pub crisp: bool, pub band: f32 }
-/// 縁の線の濃さと、内側へ薄れる深さ（px）。タイル・カード・板・ボタンのどれも同じで、iPhone の部品と同じく、ほぼ見えないくらいにする：上下の辺だけの細い光で、角を回る所で消えて、左右には出ない。
+/// 縁の線の濃さと、内側へ薄れる深さ（px）。タイル・カード・板・ボタンのどれも同じで、iPhone の部品と同じく、ほぼ見えないくらいにする：上下の辺だけの細い光で、角を回りながらゆっくり消えて、左右には出ない。
 /// まわりを映す帯（band）と縁の光は、縁だけが明るくなって枠に見えるので、線を持つ板では使わない
 pub const HAIR: f32 = 0.8;
 const HAIR_DEPTH: f32 = 0.3;

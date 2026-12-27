@@ -1010,7 +1010,7 @@ uniform vec4 uMirror, uSeen;
 uniform vec2 uBounce;
 uniform float uFall, uSoft;
 uniform vec2 uUnder;
-// 就活ボード：1 なら、縁の線を上下の辺だけに細く出し、角を回る所で消し、内側へ薄れさせる（薄れる深さは uBorderWidth）
+// 就活ボード：1 なら、縁の線を上下の辺だけに細く出し、角を回りながらゆっくり消し、内側へ薄れさせる（薄れる深さは uBorderWidth）
 uniform float uHairline;
 // The glass this one melts into (COHESION), up to four, in this glass's design units. uNear: centre
 // (from the lens centre) and half size. uNearShape: corner radius, the radius its bend follows (as
@@ -1073,10 +1073,27 @@ float roundRect(vec2 p, vec2 b, float r) {
   vec2 q = abs(p) - b + r;
   return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
 }
+// 就活ボード：ピルの端を、直線から少しずつ曲がり始める形にする（iPhone のバーを測った形：横は高さの半分の 1.3 倍から曲がり始め、
+// |x|^3 + |y|^2 = 1）。ただの半円だと、直線とのつなぎ目で曲がり方が急に変わり、がくっと折れて見える。
+// 半円との差はごくわずかなので、半円の縁の上で測った差だけを距離に足す。正円に近づくほど、ただの円に戻す
+float pillEnd(vec2 p, vec2 b) {
+  float h = b.y;
+  float k = clamp(b.x / h, 1.0, 1.3);
+  float n = 2.0 + (k - 1.0) / 0.3;
+  vec2 a = abs(p);
+  float c = b.x - h;
+  vec2 v = vec2(max(a.x - c, 0.0), a.y);
+  float len = length(v);
+  vec2 on = vec2(min(a.x, c), 0.0) + v / max(len, 1e-4) * h;
+  float u = max(on.x - b.x + k * h, 1e-4) / (k * h);
+  float w = on.y / h;
+  vec2 slope = vec2(n * pow(u, n - 1.0) / k, 2.0 * w) / h;
+  return (pow(u, n) + w * w - 1.0) / max(length(slope), 1e-4) * min(len / h, 1.0);
+}
 // 就活ボード：角が CSS の squircle のガラスは、本体の角も同じ形（指数4の超楕円）で測る。円弧のままだと、描けたあとの角が
 // CSS の輪郭より内側に入り、切り取りと重なって角だけ途切れた光の弧が出た
 float sqRect(vec2 p, vec2 b, float r) {
-  if (uSquircle < 0.5 || r <= 0.0) return roundRect(p, b, r);
+  if (uSquircle < 0.5 || r <= 0.0) return roundRect(p, b, r) + (r > b.y * 0.9 && b.x > b.y ? pillEnd(p, b) : 0.0);
   vec2 q = abs(p) - b + r;
   vec2 m = max(q, 0.0) / r;
   // 就活ボード：4乗の和の4乗根は、pow を重ねずに 2 乗と平方根で出す（速く、一部の GPU の pow(0, …) の乱れも避ける）
@@ -1684,7 +1701,7 @@ void main() {
   glass += vec3(1.0, 0.92, 0.86) * smoothstep(0.72, 0.98, depth) * down * uCaustic * lit;
 
   // Bordered body (outline buttons): a flat line just inside the edge.
-  float lineHere = uHairline > 0.0 ? dir.y * dir.y * dir.y * dir.y * exp(min(dist, 0.0) / max(lineWidth, 1e-4)) : smoothstep(-lineWidth - aa, -lineWidth + aa, dist);
+  float lineHere = uHairline > 0.0 ? dir.y * dir.y * exp(min(dist, 0.0) / max(lineWidth, 1e-4)) : smoothstep(-lineWidth - aa, -lineWidth + aa, dist);
   if (uHairline > 0.0 && lineHere > 0.01) {
     // すぐ外とすぐ内に明るい物があると、線がその色を拾って少し明るくなる。太さは変えない
     float wide = log2(max(14.0 * uCssPx * uUnit, 1.0));

@@ -13,7 +13,7 @@ struct Glass {
   depth: vec4f,    // 面取りの幅, 縁の帯の幅, すりガラスの縁の強さ, 色の鮮やかさ
   rim: vec4f,      // 縁の光, その太さ, フレネル, 内側の陰
   top: vec4f,      // 上の映り込み, その下地, 底にたまる光, 影を縁から付けるか
-  shadow: vec4f,   // 影の濃さ, ぼかし, 下へのずれ, 1 なら縁の線を上下の辺だけに細く出し、角を回る所で消し、内側へ薄れさせる（薄れる深さは line.x）
+  shadow: vec4f,   // 影の濃さ, ぼかし, 下へのずれ, 1 なら縁の線を上下の辺だけに細く出し、角を回りながらゆっくり消し、内側へ薄れさせる（薄れる深さは line.x）
   line: vec4f,     // 縁の線の太さ, 濃さ, 横へ引く曲がり x, y（検索の板）
   aim: vec4f,      // 光の向き x, y, 光がマウスへ寄る割合, まわりの色を拾う割合
   mirror: vec4f,   // 縁に映る量, 帯に映る量, 帯の深さ, 見る遠さ
@@ -93,10 +93,31 @@ fn shape(p: vec2f) -> f32 {
   let h = clamp(0.5 + 0.5 * (d - body) / k, 0.0, 1.0);
   return mix(d, body, h) - k * h * (1.0 - h);
 }
+// ピルの端を、直線から少しずつ曲がり始める形にする（iPhone のバーを測った形：横は高さの半分の 1.3 倍から曲がり始め、
+// |x|^3 + |y|^2 = 1）。ただの半円だと、直線とのつなぎ目で曲がり方が急に変わり、がくっと折れて見える。
+// 半円との差はごくわずかなので、半円の縁の上で測った差だけを距離に足す。正円に近づくほど、ただの円に戻す
+fn pill_end(p: vec2f, b: vec2f) -> f32 {
+  let h = b.y;
+  let k = clamp(b.x / h, 1.0, 1.3);
+  let n = 2.0 + (k - 1.0) / 0.3;
+  let a = abs(p);
+  let c = b.x - h;
+  let v = vec2f(max(a.x - c, 0.0), a.y);
+  let len = length(v);
+  let on = vec2f(min(a.x, c), 0.0) + v / max(len, 1e-4) * h;
+  let u = max(on.x - b.x + k * h, 1e-4) / (k * h);
+  let w = on.y / h;
+  let slope = vec2f(n * pow(u, n - 1.0) / k, 2.0 * w) / h;
+  return (pow(u, n) + w * w - 1.0) / max(length(slope), 1e-4) * min(len / h, 1.0);
+}
 fn box(p: vec2f) -> f32 {
   let r = L.size.z;
   let q = abs(p) - L.size.xy + r;
-  if (L.size.w < 0.5 || r <= 0.0) { return length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - r; }
+  if (L.size.w < 0.5 || r <= 0.0) {
+    let d = length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - r;
+    if (r > L.size.y * 0.9 && L.size.x > L.size.y) { return d + pill_end(p, L.size.xy); }
+    return d;
+  }
   let m = max(q, vec2f(0.0)) / r;
   let m2 = m * m;
   return r * sqrt(sqrt(dot(m2, m2))) + min(max(q.x, q.y), 0.0) - r;
@@ -304,7 +325,7 @@ fn frosted_radial(q: vec2f, dq: f32, sigma: f32) -> vec3f {
   // 底の縁の内側にたまる、あたたかい光
   glass += vec3f(1.0, 0.92, 0.86) * smoothstep(0.72, 0.98, deep) * low * L.top.z;
   // 縁の線
-  let line = select(smoothstep(-L.line.x - aa, -L.line.x + aa, dist), dir.y * dir.y * dir.y * dir.y * exp(min(dist, 0.0) / max(L.line.x, 1e-4)), L.shadow.w > 0.0);
+  let line = select(smoothstep(-L.line.x - aa, -L.line.x + aa, dist), dir.y * dir.y * exp(min(dist, 0.0) / max(L.line.x, 1e-4)), L.shadow.w > 0.0);
   var line_col = vec4f(1.0, 1.0, 1.0, L.line.y);
   if (L.shadow.w > 0.0 && L.tint.w < 1.0 && line > 0.01) {
     // すぐ外とすぐ内に明るい物があると、線がその色を拾って少し明るくなる。太さは変えない。

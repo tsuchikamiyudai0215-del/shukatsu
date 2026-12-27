@@ -41,12 +41,31 @@ struct V {
   return o;
 }
 
+// ピルの端を、直線から少しずつ曲がり始める形にする（iPhone のバーを測った形：横は高さの半分の 1.3 倍から曲がり始め、
+// |x|^3 + |y|^2 = 1）。ただの半円だと、直線とのつなぎ目で曲がり方が急に変わり、がくっと折れて見える。
+// 半円との差はごくわずかなので、半円の縁の上で測った差だけを距離に足す。正円に近づくほど、ただの円に戻す
+fn pill_end(p: vec2f, b: vec2f) -> f32 {
+  let h = b.y;
+  let k = clamp(b.x / h, 1.0, 1.3);
+  let n = 2.0 + (k - 1.0) / 0.3;
+  let a = abs(p);
+  let c = b.x - h;
+  let v = vec2f(max(a.x - c, 0.0), a.y);
+  let len = length(v);
+  let on = vec2f(min(a.x, c), 0.0) + v / max(len, 1e-4) * h;
+  let u = max(on.x - b.x + k * h, 1e-4) / (k * h);
+  let w = on.y / h;
+  let slope = vec2f(n * pow(u, n - 1.0) / k, 2.0 * w) / h;
+  return (pow(u, n) + w * w - 1.0) / max(length(slope), 1e-4) * min(len / h, 1.0);
+}
 fn sd(p: vec2f, half: vec2f, r: f32, n: f32) -> f32 {
   let q = abs(p) - half + r;
   let m = max(q, vec2f(0.0));
   var c = length(m);
   if (n > 2.5) { let k = m * m; c = sqrt(length(k)); }
-  return c + min(max(q.x, q.y), 0.0) - r;
+  let d = c + min(max(q.x, q.y), 0.0) - r;
+  if (n < 2.5 && r > half.y * 0.9 && half.x > half.y) { return d + pill_end(p, half); }
+  return d;
 }
 fn over(top: vec4f, under: vec4f) -> vec4f { return top + under * (1.0 - top.a); }
 
@@ -75,14 +94,14 @@ fn over(top: vec4f, under: vec4f) -> vec4f { return top + under * (1.0 - top.a);
   let ring = clamp(d + w + 0.5, 0.0, 1.0) * step(1e-3, w);
   let lit = clamp(sd(p - vec2f(0.0, G.scale), half, r, v.shape.y) + 0.5, 0.0, 1.0);
   let rim = ring * v.edge.a;
-  // 上下の辺だけの細い線。角を回る所で消える。濃さの落ち方はガラスの板（glass.wgsl）と同じ
+  // 上下の辺だけの細い線。角を回りながらゆっくり消える。濃さの落ち方はガラスの板（glass.wgsl）と同じ
   if (v.shape.w > 0.0) {
     let q = abs(p) - half + r;
     let m = max(q, vec2f(0.0));
     var g = select(m, m * m * m, v.shape.y > 2.5);
     if (g.x + g.y <= 0.0) { g = select(vec2f(1.0, 0.0), vec2f(0.0, 1.0), q.y > q.x); }
     let up = g.y / length(g);
-    let hair = up * up * up * up * exp(min(d, 0.0) / (HAIR_DEPTH * G.scale)) * v.shape.w;
+    let hair = up * up * exp(min(d, 0.0) / (HAIR_DEPTH * G.scale)) * v.shape.w;
     col = over(vec4f(hair), col);
   }
   col = over(vec4f(vec3f(lit * v.shape.z), lit * v.shape.z), col);

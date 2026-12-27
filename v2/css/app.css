@@ -21,7 +21,7 @@
   /* 縁の線。タイル・カード・板・ボタン・札のどれも、上下の辺だけに細く引き、左右には出さない（iPhone の部品と同じ。ガラスの縁は js/ui/glass.js の HAIR）。
      広がりをマイナスにした内側の影を縦にずらすと、線は上下の辺でいちばん太く、角を回る途中で消える。
      影は縁（border）の内側に出るので、縁の幅を持つ部品は、塗りも縁の内側だけ（padding-box）にして、線をいちばん外に置く */
-  --hair:inset 0 .85px 0 -.5px rgba(255,255,255,.3), inset 0 -.85px 0 -.5px rgba(255,255,255,.3);
+  --hair:inset 0 .6px 0 -.25px rgba(255,255,255,.3), inset 0 -.6px 0 -.25px rgba(255,255,255,.3);
   /* 主役のカード（L3）を CSS だけで描く時の材質。ガラスが付くまでと、ガラスが無い時に使う */
   --mat-card:linear-gradient(180deg, rgba(255,255,255,.075) 0%, rgba(255,255,255,.035) 100%), var(--n-1);
   /* 浮いている小さな札（引き下げの丸など） */
@@ -130,9 +130,12 @@
   .dlg,.gmenu,.gopt,.wband,details.acc > summary{
     corner-shape:squircle;
   }
-  /* ピル（丸い端）と正円は、ガラスと同じ自然な丸端にする。squircle のピルは端が平たくなり、ガラスの半円とずれる */
+  /* 正円はただの円。ピル（丸い端）は、直線から少しずつ曲がり始める形にする。ただの半円だと、つなぎ目でがくっと折れて見える。
+     値は、ガラスのピル（js/glass/engine.js の pillEnd。iPhone のバーを測った形）にいちばん近い丸み。squircle だと端が平たくなる */
+  .acct,.slide-knob,.qbud,.fclear,.ab-drop,.lane > .accord-btn{corner-shape:round}
   .tabbar,.seg,.pill,.chiprow button,.gh,.btngroup,.tabseg,.glass-on .big,
-  .acct,.slide,.slide-knob,.qbud,.rq,.rfoot button,.dlg-btns .big,.fclear,.ab-drop,.lane > .accord-btn{corner-shape:round}
+  .slide,.rq,.rfoot button,.dlg-btns .big,.stage,.day .tag{corner-shape:superellipse(1.12)}
+  [data-glass-highlight]{corner-shape:inherit}
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 /*
