@@ -574,7 +574,7 @@ impl Page {
         if t.items.is_empty() || !l.moving() { return; }
         let z = self.plates.get(&t.host).map_or(1.0, |p| p.zoom());
         let Some(mut gl) = l.glass((g.r[0], g.r[1]), (g.r[0] + g.r[2] * 0.5, g.r[1] + g.r[3] * 0.5), z, self.s, self.pointer()) else { return };
-        gl.fade = [g.alpha, 0.0, 0.0, 0.0];
+        gl.fade = [g.alpha * l.solid(), 0.0, 0.0, 0.0];
         gl.clip = g.clip.map(|v| v * self.s);
         let frost = l.frost();
         // 透けるバーの文字は、選んでいなくても白のまま
@@ -586,7 +586,9 @@ impl Page {
             for k in it.1..it.2 {
                 copy.push((pen.out.texts[k], pen.out.boxes[k], it.0));
                 // 動いているあいだ、下の文字は選ばれていない色に戻す。社数の青や黄色はそのまま残す
-                if it.0 == chosen { let c = &mut pen.out.texts[k].color; if !tinted(*c) { *c = [rest[0], rest[1], rest[2], c[3]]; } }
+                if it.0 == chosen { let c = &mut pen.out.texts[k].color; if !tinted(*c) { *c = [rest[0], rest[1], rest[2], c[3]]; }
+                    // 薄くなっていくつまみから下の文字が透けると、上の文字と重なって太く見える
+                    if l.melting() { c[3] = 0.0; } }
             }
         }
         pen.cut();

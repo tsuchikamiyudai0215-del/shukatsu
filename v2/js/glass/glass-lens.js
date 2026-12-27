@@ -1,7 +1,7 @@
 /* eslint-disable */
 // MIT License — Copyright (c) 2026 Bilal Abdullah Gürşen — https://github.com/bilalgursen/liquid-glass 全文は同じフォルダの LICENSE にある。
 // 就活ボードへの移植：Liquid Glass UI の glass-lens.tsx を React 抜きで動くようにしたもの。
-// 7か所だけ足した（2つ目からは「就活ボード：」の印）：
+// 10か所だけ変えた（2つ目からは「就活ボード：」の印）：
 // root の data-glass-touch があれば、それを touch-action にする（横に送るチップの列で、指の横の動きをスクロールに渡すため）。
 // root の CSS の --glass-track があれば、それを溝の色にする（溝がガラスで背景が透明だと、動くつまみが黒い塊になるため）。
 // 測った位置と大きさを、root に付いた拡大（外枠のガラスが押される・乗るとふくらむ）で割り戻す。そのままだと行き先がずれて、つまみが外枠から飛び出す。
@@ -9,7 +9,10 @@
 // root の CSS の --glass-lens-inset があれば、ふくらんでも外枠の内側にその分残す（溝がガラスの枠のとき、押したつまみが枠からはみ出さないため）。
 // 移動中に選択肢の見た目が変わっていないコマは paintOptions とテクスチャ転送を省き（false を返す）、options() の座標計測と Range/フォント計測も使い回す。
 // 初回計測は ResizeObserver に任せ、選択切替の sync() も同一フレームの engine.frame（step 先頭）で測ることで、DOM 変更直後の強制レイアウト（117〜150ms）を防ぐ。
-// useEffect の本体はそのまま使い、React の殻だけを glassLens() に置き換えた。型を外しただけで、数字は変えていない。
+// 着いた瞬間の光（light の brief）を出さず、着く少し手前から元の板の色へ戻し始める。止まったあとに色が変わって見えるのを防ぐため。
+// 止まっている板が半透明のとき（--glass-lens-color）は、1コマで入れ替えず、つまみを薄くしながら下の板へ移す（MELT）。
+// 選んだ文字の色を、押すたびに読み直す。付けた直後の色（ガラスになる前の黒）を覚えたままだと、着いた文字がしばらく黒く、急に白へ変わる。
+// useEffect の本体はそのまま使い、React の殻だけを glassLens() に置き換えた。型を外しただけで、数字は「就活ボード：」の印がある所しか変えていない。
 //
 // 元の説明：
 
@@ -63,6 +66,11 @@ const PULL = 4
 const PULL_OTHER = 10
 /** The click that chooses comes right after the press is let go: this long (ms) without one, and the glass that appeared goes out. */
 const GRACE = 80
+/** 就活ボード：行き先までの残りがこの割合（項目の幅に対する）を切ったら、すりガラスの板に戻し始める。着いてから戻すと、止まったあとに色が変わって見える */
+const ARRIVE = 0.25
+/** 就活ボード：半透明の板へ移す前に待つ時間と、移すのにかける時間（ms）。押した光が引く前に透かすと、板の中が青く変わって見える */
+const MELT_WAIT = 350
+const MELT = 600
 
 /** An option's centre and size; `r` = its corner radius in px, null for a pill. */
 
@@ -252,6 +260,25 @@ export function glassLens(root0, { orientation, disabled = false } = {}) {
     let track      = [1, 1, 1]
     // 就活ボード：外枠の内側に残す余白（--glass-lens-inset）。毎フレーム getComputedStyle しないよう、measure で読んでおく
     let inset                = null
+    /** 就活ボード：止まっている板が半透明か。そうなら、着いたつまみを薄くしながら板へ移す（melt がその動き） */
+    let veil = false
+    let melt = null
+    const unmelt = () => {
+      melt?.cancel()
+      melt = null
+    }
+    const settle = () => {
+      if (!veil || !canvas.animate) return stop()
+      /* つまみは板の真上に重なっているので、先に板を出しておいて、上のつまみだけを薄くする */
+      delete root.dataset.glassMoving
+      delete root.dataset.glassTraveling
+      melt = canvas.animate([{ opacity: 1 }, { opacity: 0 }], { delay: MELT_WAIT, duration: MELT, easing: 'ease-in-out', fill: 'both' })
+      /* 薄いままにしておき、次に動き出すとき（unmelt）に戻す。ここで戻すと、canvas を消すまでの1コマだけ濃いつまみが出る */
+      melt.onfinish = () => {
+        stop()
+        engine.wake()
+      }
+    }
     // 就活ボード：root に付いた拡大（外枠のガラスが押される・乗ると host ごとふくらむ）。画面の大きさを root 自身の大きさに戻すのに使う
     const zoomOf = (a     ) => a.width / Math.max(root.offsetWidth, 1) || 1
     const luminance = (c                   ) => {
@@ -332,6 +359,10 @@ export function glassLens(root0, { orientation, disabled = false } = {}) {
     }
     // 就活ボード：移動中の選択肢テクスチャを使い回す鍵（見た目が変わったコマだけ paintOptions と転送を走らせる）
     let lastPaintKey = ''
+    const readColor = () => {
+      const el = root.querySelector('[data-glass-highlight]')?.parentElement
+      if (!active && el) selectedColor = getComputedStyle(el).color
+    }
     const stop = () => {
       active = false
       lastPaintKey = ''
@@ -345,13 +376,10 @@ export function glassLens(root0, { orientation, disabled = false } = {}) {
       delete root.dataset.glassMoving
       delete root.dataset.glassTraveling
       view.dirty = true
-      setTimeout(() => {
-        const el = root.querySelector('[data-glass-highlight]')?.parentElement
-        if (!active && el) selectedColor = getComputedStyle(el).color
-      }, 400)
+      setTimeout(readColor, 400)
     }
-    let wasTraveling = false
     const start = () => {
+      unmelt()
       if (active || !target) return
       lastPaintKey = ''
       place(target)
@@ -370,7 +398,7 @@ export function glassLens(root0, { orientation, disabled = false } = {}) {
           pendingSync = false
           sync(true)
         }
-        if (!active || !target) return false
+        if (!active || !target || melt) return false
         if (still) {
           stop()
           return false
@@ -390,11 +418,8 @@ export function glassLens(root0, { orientation, disabled = false } = {}) {
         const c = stepSpring(mw, goal.w, spring, dt)
         const d = stepSpring(mh, goal.h, spring, dt)
         const f = goal.r !== null && stepSpring(mr, goal.r, spring, dt)
-        // The lens stays clear until it is within 6 % of an option's size along its axis from its target.
-        const traveling = !dragging && Math.hypot(mx.x - goal.x, my.x - goal.y) > (vertical ? target.h : target.w) * 0.06
-        // A lens that arrives by itself is lit softly as it lands (the engine's rule, above GLOW).
-        if (wasTraveling && !traveling && !pressed && !apart && !leaving) engine.light(view, { brief: true })
-        wasTraveling = traveling
+        // The lens stays clear until it is within ARRIVE of an option's size along its axis from its target.
+        const traveling = !dragging && Math.hypot(mx.x - goal.x, my.x - goal.y) > (vertical ? target.h : target.w) * ARRIVE
         // Glass apart from the selection stays clear, on its way out too.
         const open = pressed || traveling || apart
         if (!open || leaving) delete root.dataset.glassTraveling
@@ -408,7 +433,7 @@ export function glassLens(root0, { orientation, disabled = false } = {}) {
         const moving = a || b || c || d || e || f || g
         // The lens has landed, and stays for as long as its light does: handed back to the flat
         // highlight sooner, the rest of the light would go out in one frame.
-        if (!moving && !pressed && !apart && !engine.lit(view)) stop()
+        if (!moving && !pressed && !apart && !engine.lit(view)) settle()
         return moving
       },
       lens: (refresh) => {
@@ -520,7 +545,7 @@ export function glassLens(root0, { orientation, disabled = false } = {}) {
       },
       // The flat highlight hides only once the lens has drawn its first frame.
       drawn: () => {
-        if (!active || 'glassMoving' in root.dataset) return
+        if (!active || melt || 'glassMoving' in root.dataset) return
         root.dataset.glassMoving = ''
         root.dataset.glassTraveling = ''
       },
@@ -545,7 +570,9 @@ export function glassLens(root0, { orientation, disabled = false } = {}) {
       const k = zoomOf(a)
       const rs = getComputedStyle(root)
       // 就活ボード：止まっている板が半透明のときは、重なって見える色を CSS の --glass-lens-color で渡す（ここでは透けを読まない）
-      const c = engine.resolveColor(rs.getPropertyValue('--glass-lens-color').trim() || getComputedStyle(hl).backgroundColor)
+      const over = rs.getPropertyValue('--glass-lens-color').trim()
+      veil = !!over
+      const c = engine.resolveColor(over || getComputedStyle(hl).backgroundColor)
       color = [c[0], c[1], c[2]]
       // 就活ボード：溝がガラス（背景は透明）のときは、CSS の --glass-track で溝の色を渡せる。動くつまみはこの色を透かして描くので、
       // 渡さないとページの地（黒）が使われ、黒い塊に見える
@@ -626,6 +653,7 @@ export function glassLens(root0, { orientation, disabled = false } = {}) {
       bud.x = bud.v = 0
       press.x = 1
       press.v = 0
+      unmelt()
       apart = active = true
       dragX = x
       dragY = y
@@ -695,6 +723,7 @@ export function glassLens(root0, { orientation, disabled = false } = {}) {
       clearTimeout(graceTimer)
       // A new press ends glass that was on its way out.
       if (leaving) stop()
+      readColor()
       syncOrientation()
       pressed = true
       finger = e.pointerId
@@ -755,6 +784,7 @@ export function glassLens(root0, { orientation, disabled = false } = {}) {
       clearTimeout(holdTimer)
       clearTimeout(graceTimer)
       fade?.cancel()
+      unmelt()
       root.style.touchAction = touchAction
       syncRef.current = null
       delete root.dataset.glassMoving

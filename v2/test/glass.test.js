@@ -136,6 +136,8 @@ test('ガラス：表どおりに付き、部品が消えたら外れる', async
   assert.ok(barProps.optics.rest.deep > 0.9);
   /* 区分の切り替えは、ふだんは黒 0.6 の溝のまま */
   assert.equal(seg.props.tint, 0.6);
+  /* 上の区分の溝も、縁の帯を浅くして真ん中に影を落とさない */
+  assert.ok(seg.props.optics.mirrorDepth < 0.2);
   /* お知らせと札も alone */
   assert.ok(document.getElementById('toast').hasAttribute('data-glass-alone'));
   assert.ok(document.getElementById('stale').hasAttribute('data-glass-alone'));
@@ -177,6 +179,7 @@ test('ガラス：表どおりに付き、部品が消えたら外れる', async
   assert.ok(log.lens.includes(tabseg));
   const tsl = log.layer.find((l) => l.host === tabseg);
   assert.ok(tsl && tsl.props.blur > 0 && tabseg.hasAttribute('data-glass-alone'));
+  assert.ok(tsl.props.optics.mirrorDepth < 0.2);
   assert.equal(tabseg.firstElementChild.tagName, 'CANVAS');
   /* ひとつで立つボタンは、近くのガラス（シートの後ろのタイルなど）と溶け合わせない。溶けると端が尖る */
   for (const sel of ['.primary .big', '#mypage', '.gh', '.sideclose', '.acct']) assert.ok(sheet.querySelector(sel).hasAttribute('data-glass-alone'), sel);
@@ -398,6 +401,18 @@ test('つまみ：ふつうに押したくらいでは長押しと見なさず�
   /* 押してから離すまでは 0.1〜0.25 秒かかる。これより短いと、押し方しだいで押した所に急に出る */
   assert.ok(Number(/const HOLD = (\d+)/.exec(src)[1]) >= 300);
   assert.match(src, /holdTimer \? PULL_OTHER : PULL/);
+});
+
+test('つまみ：止まったあとに色が変わって見えない', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../js/glass/glass-lens.js'), 'utf8');
+  /* 着いた瞬間に光らせない。板の色へは、着く前から戻し始める */
+  assert.doesNotMatch(src, /engine\.light\(/);
+  assert.ok(Number(/const ARRIVE = ([\d.]+)/.exec(src)[1]) >= 0.2);
+  /* 半透明の板へは、1コマで入れ替えずに薄くしながら移す */
+  assert.match(src, /if \(!veil \|\| !canvas\.animate\) return stop\(\)/);
+  /* 文字の色は押すたびに読む。付けた直後の黒を覚えたままだと、着いた文字が黒から白へ急に変わる */
+  const down = src.slice(src.indexOf('const onDown ='), src.indexOf('const onKey ='));
+  assert.ok(down.includes('readColor()') && down.indexOf('readColor()') < down.indexOf('start()'));
 });
 
 test('下のタブバー：文字はつまみが滑っている間も白のまま（灰色に変わると、切り替えのたびにちらつく）', () => {

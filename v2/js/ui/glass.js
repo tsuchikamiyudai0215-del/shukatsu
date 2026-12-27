@@ -48,7 +48,6 @@ const FIELD = {
 /*
  * 下のタブバーのふだんの色・濃さと、押した時の濃さ（deepenOnPress）。
  * ふだんはぼかさず、灰色を一律に重ねて後ろの文字の濃さだけを落とす（後ろの明るさは約 27% 残る）。ガラスの透けを残したまま文字が読める。
- * 縁の帯（mirrorDepth）は縁の線のすぐ内側だけにする。深いと縁だけがまわりの明るさを拾い、真ん中に影が落ちて見える。
  * 押している間は 0.94 の暗い青にする。記録の灰色のカードの上でも、ガラスの下の色を暗い青にそろえる値。
  * 押した光は色を足さずに下の色を明るくするだけなので、ここが明るいと電気のような青に光る。
  * 上の区分の切り替えは、ふだんは黒 0.6 の溝のまま、押している間だけ同じ 0.94 にして、上も下も同じ鮮やかさで光らせる
@@ -57,9 +56,11 @@ const REST_COLOR = '#161616';
 const REST_TINT = 0.73;
 const SEG_REST_TINT = 0.6;
 const PRESS_TINT = 0.94;
+/** つまみの乗る溝（下のタブバー・上の区分・詳細のタブ）の縁の帯。線のすぐ内側だけにする。深いと縁だけがまわりの明るさを拾い、真ん中に影が落ちて見える */
+const TRACK_BAND = 0.12;
 const TABBAR_EDGE = { borderColor: '#ffffff', borderAlpha: 0.6, borderWidth: 0.8 };
 const TABBAR_OPTICS = {
-  ...TABBAR_EDGE, dark: TABBAR_EDGE, rest: { color: REST_COLOR, tint: REST_TINT, deep: PRESS_TINT }, mirrorDepth: 0.12,
+  ...TABBAR_EDGE, dark: TABBAR_EDGE, rest: { color: REST_COLOR, tint: REST_TINT, deep: PRESS_TINT }, mirrorDepth: TRACK_BAND,
   refraction: 1.17, dispersion: 0.14, clearBlurEdge: 1.2, bevel: 1.27, rim: 1.58, inner: 0.4, caustic: 0, saturation: 1.1
 };
 /** 離してから光が消えるまで濃さを保つ時間・元に戻すのにかける時間・離した知らせが来ないときにあきらめて戻す時間 */
@@ -67,7 +68,7 @@ const PRESS_HOLD_MS = 900;
 const PRESS_FADE_MS = 700;
 const PRESS_GIVE_UP_MS = 3000;
 /** L1 の板の縁の線。暗いガラスでは optics.dark が上に重なるので、dark にも同じ値を入れる */
-const BAR_RIM = { borderColor: '#ffffff', borderAlpha: 0.22, borderWidth: 0.8, dark: { borderColor: '#ffffff', borderAlpha: 0.22 } };
+const BAR_RIM = { mirrorDepth: TRACK_BAND, borderColor: '#ffffff', borderAlpha: 0.22, borderWidth: 0.8, dark: { borderColor: '#ffffff', borderAlpha: 0.22 } };
 /** トーストは glass-toast.tsx の SLACK */
 const TOAST_SLACK = { x: 96, y: 240, fixedWidth: true };
 

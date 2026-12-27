@@ -218,6 +218,9 @@ impl Page {
             let first = !self.lenses.contains_key(&id);
             let l = self.lenses.entry(id).or_insert_with(|| Lens::new([42.0 / 255.0; 3]));
             (l.opts, l.row, l.frame) = (opts, row, framed);
+            l.veil = self.plates.get(&id).is_some_and(|p| p.clear());
+            // 透けた楕円（glass::chosen）を、後ろに何も無い溝に重ねたときの色
+            if l.veil { l.color = [46.0 / 255.0; 3]; }
             if first { l.sel = sel; } else { l.select(sel); }
             l.settle();
             self.lens_ids.push(id);

@@ -47,21 +47,21 @@ const DRAG: (f32, f32) = (40.0, 0.999);
 
 /// 押した所から広がって消える光（元の GLOW）。色は足さず、そこにある色を明るくする
 #[derive(Default)]
-struct Flash { glow: Spring, spread: Spring, x: f32, y: f32, hold: f32, level: f32, small: f32, height: f32, brief: bool, held: bool }
+struct Flash { glow: Spring, spread: Spring, x: f32, y: f32, hold: f32, level: f32, small: f32, height: f32, held: bool }
 impl Flash {
-    fn hit(&mut self, x: f32, y: f32, (w, h): (f32, f32), brief: bool) {
+    fn hit(&mut self, x: f32, y: f32, (w, h): (f32, f32)) {
         // まだ明るい光は、いまの広がりから続ける
         if self.glow.x < 0.08 { self.spread = Spring::default(); }
-        (self.x, self.y, self.height, self.brief) = (x, y, h, brief);
+        (self.x, self.y, self.height) = (x, y, h);
         self.small = 1.0 - smooth(2.0, 2.4, w / h.max(1.0));
         self.level = (self.glow.x.max(0.0) + 1.0).min(3.0);
-        self.hold = if brief { 0.05 } else { 0.2 };
+        self.hold = 0.2;
     }
     fn step(&mut self, dt: f32) -> bool {
         let lit = self.held || self.hold > 0.0;
         let holding = self.hold > 0.0;
         self.hold = (self.hold - dt).max(0.0);
-        let (rise, fade, wide) = if self.brief { (90.0, 11.0, 10.0) } else { (lerp(60.0, 24.0, self.small), 5.5, 5.0) };
+        let (rise, fade, wide) = (lerp(60.0, 24.0, self.small), 5.5, 5.0);
         let a = self.glow.step(if lit { self.level } else { 0.0 }, (if lit { rise } else { fade }, 1.0), dt);
         let b = self.spread.step(if lit || self.glow.x > 0.004 { 1.0 } else { 0.0 }, (wide, 1.0), dt);
         holding || a || (b && self.glow.x > 0.004)
@@ -162,7 +162,7 @@ impl Plate {
     pub fn down(&mut self, x: f32, y: f32, light: bool) {
         let (x, y) = self.from_mid(x, y);
         self.held = true;
-        self.flash.hit(x, y, (self.rect[2], self.rect[3]), false);
+        self.flash.hit(x, y, (self.rect[2], self.rect[3]));
         self.flash.held = true;
         if light { (self.light.x, self.light.y, self.light.held) = (x, y, true); }
         self.since = -1.0;
@@ -384,6 +384,11 @@ const HOLD: f32 = 0.35;
 /// 引いたと見なす動き（px）。選んでいない項目では、クリック中の手ぶれでガラスが出ないように大きめにする
 const PULL: f32 = 4.0;
 const PULL_OTHER: f32 = 10.0;
+/// 行き先までの残りがこの割合（項目の幅に対する）を切ったら、平らな板の色に戻し始める。着いてから戻すと、止まったあとに色が変わって見える
+const ARRIVE: f32 = 0.25;
+/// 透けた楕円へ移す前に待つ秒数と、移すのにかける秒数。押した光が引く前に透かすと、楕円の中が青く変わって見える
+const MELT_WAIT: f32 = 0.35;
+const MELT: f32 = 0.6;
 
 /// 選んだ項目の上にある平らな板が、動くあいだだけ透明なガラスになってすべる（元の GlassTabs）。
 /// 位置は、項目を並べた箱の左上からの px
@@ -396,6 +401,11 @@ pub struct Lens {
     /// 箱の大きさと、ふくらんでも箱の内側に残すすき間（箱に縁が無ければ None）
     pub frame: Option<([f32; 2], f32)>,
     pub track: [f32; 3],
+    /// 止まっているときの板の色。透けた楕円のときは、溝に重ねて見える色を入れる
+    pub color: [f32; 3],
+    /// 止まっているときの板が透けているか。そのときは、着いたつまみを薄くしながら下の楕円へ移す
+    pub veil: bool,
+    melt: Option<f32>,
     active: bool,
     pressed: bool,
     moved: bool,
@@ -405,19 +415,17 @@ pub struct Lens {
     apart: bool,
     leaving: bool,
     hold: Option<f32>,
-    travelling: bool,
     fade: f32,
     x: Spring,
     w: Spring,
     press: Spring,
     bud: Spring,
-    flash: Flash,
     light: Light,
 }
 impl Lens {
     pub fn new(track: [f32; 3]) -> Self {
-        Self { opts: Vec::new(), sel: 0, row: [0.0; 2], frame: None, track, active: false, pressed: false, moved: false, drag: None, down_x: 0.0, apart: false, leaving: false,
-            hold: None, travelling: false, fade: 1.0, x: Spring::default(), w: Spring::default(), press: Spring::default(), bud: Spring::at(1.0), flash: Flash::default(), light: Light::default() }
+        Self { opts: Vec::new(), sel: 0, row: [0.0; 2], frame: None, track, color: [64.0 / 255.0; 3], veil: false, melt: None, active: false, pressed: false, moved: false, drag: None, down_x: 0.0, apart: false, leaving: false,
+            hold: None, fade: 1.0, x: Spring::default(), w: Spring::default(), press: Spring::default(), bud: Spring::at(1.0), light: Light::default() }
     }
     fn target(&self) -> [f32; 2] { self.opts.get(self.sel).copied().unwrap_or_default() }
     fn nearest(&self, x: f32) -> usize {
@@ -429,15 +437,16 @@ impl Lens {
     }
     fn place(&mut self, [x, w]: [f32; 2]) { self.x = Spring::at(x); self.w = Spring::at(w); }
     fn start(&mut self) {
+        self.melt = None;
         if self.active { return; }
         self.place(self.target());
         self.active = true;
     }
     fn stop(&mut self) {
         self.active = false;
+        self.melt = None;
         self.apart = false;
         self.leaving = false;
-        self.travelling = false;
         self.press = Spring::default();
         self.bud = Spring::at(1.0);
         self.fade = 1.0;
@@ -503,6 +512,11 @@ impl Lens {
             if t <= dt { self.hold = None; self.appear(); } else { self.hold = Some(t - dt); }
         }
         if !self.active { return waiting; }
+        if let Some(t) = &mut self.melt {
+            *t += dt;
+            if *t >= MELT_WAIT + MELT { self.stop(); }
+            return true;
+        }
         let target = self.target();
         let (goal, spring) = match self.drag {
             Some(x) => (self.dragged(x), DRAG),
@@ -511,26 +525,25 @@ impl Lens {
         };
         let mut busy = self.x.step(goal[0], spring, dt);
         busy |= self.w.step(goal[1], spring, dt);
-        let travelling = self.drag.is_none() && (self.x.x - goal[0]).abs() > target[1] * 0.06;
-        // ひとりでに着いたつまみは、着いた瞬間に短く光る
-        if self.travelling && !travelling && !self.pressed && !self.apart { self.flash.hit(0.0, 0.0, (self.w.x, self.row[1]), true); }
-        self.travelling = travelling;
+        let travelling = self.drag.is_none() && (self.x.x - goal[0]).abs() > target[1] * ARRIVE;
         busy |= self.press.step(if self.pressed || travelling || self.apart { 1.0 } else { 0.0 }, PRESS, dt);
         busy |= self.bud.step(if self.leaving { 0.0 } else { 1.0 }, PRESS, dt);
-        busy |= self.flash.step(dt);
         busy |= self.light.step(dt);
         let to = if self.apart && !self.leaving { 0.0 } else { 1.0 };
         self.fade += (to - self.fade).clamp(-dt / 0.14, dt / 0.14);
         busy |= self.fade != to;
         if self.leaving && self.bud.x < 0.02 { self.stop(); return false; }
-        if !busy && !self.pressed && !self.apart { self.stop(); }
+        if !busy && !self.pressed && !self.apart {
+            if self.veil { self.melt = Some(0.0); return true; }
+            self.stop();
+        }
         busy || waiting
     }
 
     /// 平らな板の、真ん中 x・幅・濃さ。ガラスが代わりに出ているあいだは描かない
     pub fn flat(&self) -> Option<(f32, f32, f32)> {
         let [x, w] = self.target();
-        if !self.active { Some((x, w, 1.0)) } else { (self.apart && self.fade > 0.0).then_some((x, w, self.fade)) }
+        if !self.active || self.melt.is_some() { Some((x, w, 1.0)) } else { (self.apart && self.fade > 0.0).then_some((x, w, self.fade)) }
     }
     /// 上に重ねる、くっきりした文字の濃さ（1 なら平らな板と同じ）。つまみがすりガラスになるほど濃くする。
     /// 着く前に出すと、曲がって見える下の文字と二重になるので、項目の真ん中に近づいてから出す
@@ -539,6 +552,10 @@ impl Lens {
         (1.0 - self.press.x.clamp(0.0, 1.0)) * (1.0 - smooth(0.04, 0.25, (self.x.x - x).abs() / w.max(1.0)))
     }
     pub fn moving(&self) -> bool { self.active }
+    /// 着いたつまみを楕円へ移している途中か
+    pub fn melting(&self) -> bool { self.melt.is_some() }
+    /// つまみの濃さ。楕円の真上で薄くしていくので、1コマで入れ替えたときの色の段差が出ない
+    pub fn solid(&self) -> f32 { 1.0 - smooth(MELT_WAIT, MELT_WAIT + MELT, self.melt.unwrap_or(0.0)) }
 
     /// 箱の左上 ox, oy と、板のふくらみ（真ん中 pivot を中心に zoom 倍）から、つまみのガラスを組み立てる
     pub fn glass(&self, (ox, oy): (f32, f32), pivot: (f32, f32), zoom: f32, s: f32, ptr: Pointer) -> Option<Glass> {
@@ -569,14 +586,13 @@ impl Lens {
         let reach = (tall * 0.55).clamp(24.0, 96.0);
         let mx = (pivot.0 + (ox + cx - pivot.0) * zoom) * s;
         let my = (pivot.1 + (oy + cy - pivot.1) * zoom) * s;
-        let g = self.flash.value();
         let l = self.light.value(hx.max(hy));
         Some(Glass {
             at: [mx, my, unit * s, 1.0 / unit],
             size: [u(hx), u(hy), u(hx.min(hy) - 0.5), 0.0],
             bend: [lerp(6.0, 37.0, pc) * OPTICS * lerp(0.06, 1.0, pc) * squeeze, 0.12 * pc, 0.12 * pc, 1.6],
             blur: [lerp(0.35, 4.0, frost), lerp(2.2, 4.0, frost), 0.0, 1.0],
-            tint: [64.0 / 255.0, 64.0 / 255.0, 64.0 / 255.0, frost],
+            tint: [self.color[0], self.color[1], self.color[2], frost],
             surface: [self.track[0], self.track[1], self.track[2], 1.0],
             depth: [lerp(80.0 * 0.42, 62.0 * OPTICS, pc), 0.35, 1.0, 1.0],
             rim: [0.55 * pc, 1.0, 0.02, 0.1 * pc],
@@ -586,7 +602,7 @@ impl Lens {
             aim: ptr.aim(mx, my, frost),
             mirror: [clear, 0.7 * clear, 0.58 * u(hx.min(hy).min(reach)), u(reach)],
             extra: [u(reach), 0.0, 0.0, 0.0],
-            glow: [u(g[0]), u(g[1]), u(g[2]), g[3]],
+            glow: [0.0, 0.0, 1.0, 0.0],
             press: [u(l[0]), u(l[1]), u(l[2]), l[3]],
             ..Default::default()
         })
@@ -657,6 +673,39 @@ mod tests {
         run(&mut l, 4.0);
         assert!(!l.moving());
         assert_eq!(l.flat(), Some((140.0, 88.0, 1.0)));
+    }
+    #[test]
+    fn 着いたあとは色が変わらない() {
+        let mut l = lens();
+        l.select(1);
+        let at = |l: &Lens| l.glass((0.0, 0.0), (0.0, 0.0), 1.0, 1.0, Pointer { x: 0.0, y: 0.0, mix: 0.0 });
+        while (l.x.x - 140.0).abs() > 2.0 { l.step(1.0 / 120.0); }
+        run(&mut l, 0.12);
+        while let Some(g) = at(&l) {
+            assert!(g.tint[3] > 0.9 && g.glow[3] == 0.0, "止まったあとに色が動いた：{}", g.tint[3]);
+            l.step(1.0 / 120.0);
+        }
+    }
+    #[test]
+    fn 透けた楕円へは1コマで入れ替えずに移す() {
+        let mut l = lens();
+        l.veil = true;
+        l.select(1);
+        let mut last = l.solid();
+        for _ in 0..600 {
+            l.step(1.0 / 120.0);
+            if !l.moving() { break; }
+            assert!(last - l.solid() < 0.05);
+            assert!(!l.melting() || l.flat() == Some((140.0, 88.0, 1.0)));
+            last = l.solid();
+        }
+        assert!(!l.moving() && last < 0.05);
+        // 移している途中で選び直したら、つまみに戻ってすべる
+        l.select(0);
+        while !l.melting() { l.step(1.0 / 120.0); }
+        run(&mut l, 0.5);
+        l.select(1);
+        assert!(l.moving() && !l.melting() && l.solid() == 1.0);
     }
     #[test]
     fn 引いて離すと近い方を返す() {
