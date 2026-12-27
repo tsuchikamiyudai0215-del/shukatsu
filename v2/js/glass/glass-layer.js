@@ -11,7 +11,7 @@
 // 4. handle.set({ tint }) のように濃さだけ変える更新は、背景の再撮影・テクスチャ再転送を起こさずシェーダーの uniform だけを更新する（restyle）。
 // 5. slack.viewport で固定シートの背景撮影をビューポート内に収め（772×4864 → 772×1728）、plainBackdrop で単色背景のみの L3 カードの drawDom を省略する。
 // 6. 破棄時に canvas と page.canvas のサイズを 0 にして Canvas2D バッキングストアを即時解放し、tinted / plainBackdrop では page.canvas を作らない。
-// 7. optics.mirrorDepth（縁の帯の深さ）と optics.rest（ふだんの色。濃くするにつれて --glass-tint の色へ移す）を渡せる
+// 7. optics.hairline（縁の線を上下の辺だけの細い光にする）と optics.rest（ふだんの色。濃くするにつれて --glass-tint の色へ移す）を渡せる
 //
 // 元の説明：
 // GlassLayer — turns any positioned element (a button, a link, a pill) into liquid glass.
@@ -650,7 +650,7 @@ export function glassLayer(host, props = {}) {
             reflection: o.reflection,
             caustic: o.caustic,
             mirror: o.mirror,
-            mirrorDepth: o.mirrorDepth,
+            hairline: o.hairline,
             bendCurve: o.bendCurve,
             bendDepth: o.bendDepth,
             saturation: o.saturation,

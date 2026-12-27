@@ -106,23 +106,24 @@ impl Pointer {
 /// 無いとただの板に見える
 #[derive(Clone, Copy)]
 pub struct Look { pub color: [f32; 3], pub tint: f32, pub blur: f32, pub line: f32, pub glow: f32, pub crisp: bool, pub band: f32 }
-/// 押した光が青紫に見える、黒に近い紺
-const NIGHT: [f32; 3] = [1.0 / 255.0, 1.0 / 255.0, 4.0 / 255.0];
-
-/// 溝の縁の帯の深さ。深いと縁だけがまわりの明るさを拾い、真ん中に影が落ちて見えるので、縁の線のすぐ内側だけにする
-const TRACK_BAND: f32 = 0.12;
+/// 縁の線の濃さと、内側へ薄れる深さ（px）。iPhone のバーと同じく、ほぼ見えないくらいにする：上下の辺だけの細い光で、角を回る所で消えて、左右には出ない。
+/// まわりを映す帯（band）と縁の光は、縁だけが明るくなって枠に見えるので、線を持つ板では使わない
+const HAIR: f32 = 0.7;
+const HAIR_DEPTH: f32 = 0.5;
+/// つまみの乗る溝（下のタブバー・上の区分・詳細のタブ）の色と濃さ。縁の線がほぼ無いので、地と同じ黒だと形が見えない
+const TRACK: Look = Look { color: [22.0 / 255.0; 3], tint: 0.73, blur: 0.0, line: HAIR, glow: 0.99, crisp: false, band: 0.0 };
 /// 下のタブバー。ぼかさずに、後ろを一律に暗くして文字を読ませる（iPhone のバーと同じ。後ろの明るさは約27%残る）。
 /// 地が灰色なので、光はほぼ紺だけから作る。灰色を混ぜると、青紫が白っぽくなる
-pub fn tabbar() -> Plate { Plate::new(Look { color: [22.0 / 255.0; 3], tint: 0.73, blur: 0.0, line: 0.6, glow: 0.99, crisp: true, band: TRACK_BAND }, None) }
+pub fn tabbar() -> Plate { Plate::new(Look { crisp: true, ..TRACK }, None) }
 /// 詳細のタブ。中身が下をくぐるので、文字が重なって読めなくならないようによくぼかす
-pub fn tabs() -> Plate { Plate::new(Look { color: NIGHT, tint: 0.15, blur: 0.0, line: 0.45, glow: 0.94, crisp: false, band: TRACK_BAND }, None) }
+pub fn tabs() -> Plate { Plate::new(TRACK, None) }
 /// 部品の種類ごとの板
 pub fn plate_for(k: crate::tree::Kind) -> Plate {
     use crate::tree::Kind;
     match k {
-        Kind::Bar => Plate::new(Look { color: NIGHT, tint: 0.20, blur: 0.0, line: 0.45, glow: 0.94, crisp: false, band: TRACK_BAND }, Some(0.35)),
+        Kind::Bar => Plate::new(TRACK, None),
         Kind::Knob => Plate::new(Look { color: [0.95; 3], tint: 0.86, blur: 6.0, line: 0.0, glow: 0.0, crisp: false, band: 0.58 }, None),
-        _ => Plate::new(Look { color: [58.0 / 255.0; 3], tint: 0.15, blur: 0.0, line: 0.42, glow: 0.0, crisp: false, band: 0.34 }, None),
+        _ => Plate::new(Look { color: [58.0 / 255.0; 3], tint: 0.35, blur: 0.0, line: HAIR, glow: 0.0, crisp: false, band: 0.0 }, None),
     }
 }
 
@@ -219,7 +220,8 @@ impl Plate {
         let unit = h / 120.0 * self.zoom();
         let u = |px: f32| px / unit;
         let tint = self.tint();
-        let clear = ((1.0 - tint) / 0.4).clamp(0.0, 1.0);
+        let hair = self.look.line > 0.0;
+        let clear = if hair { 0.0 } else { ((1.0 - tint) / 0.4).clamp(0.0, 1.0) };
         let reach = (h * 0.55).clamp(24.0, 96.0);
         let (cx, cy) = ((x + w * 0.5) * s, (y + h * 0.5) * s);
         let g = self.flash.value();
@@ -239,12 +241,12 @@ impl Plate {
             tint: [self.look.color[0], self.look.color[1], self.look.color[2], tint],
             surface: [5.0 / 255.0, 5.0 / 255.0, 5.0 / 255.0, 1.0],
             depth: [lerp(120.0 * 0.42, 62.0, pc), 0.35, 1.0, 1.0],
-            rim: [0.95, 1.0, 0.04, 0.1],
+            rim: [if hair { 0.0 } else { 0.95 }, 1.0, 0.04, 0.1],
             top: [0.3, 0.02, 0.08, 0.0],
-            shadow: [0.12 * lerp(0.55, 1.0, pc), 34.0 * lerp(0.6, 1.0, pc), 22.0 * lerp(0.5, 1.0, pc), 0.0],
-            line: [u(0.8), self.look.line, 0.0, 0.0],
+            shadow: [0.12 * lerp(0.55, 1.0, pc), 34.0 * lerp(0.6, 1.0, pc), 22.0 * lerp(0.5, 1.0, pc), if hair { 1.0 } else { 0.0 }],
+            line: [u(HAIR_DEPTH), self.look.line, 0.0, 0.0],
             aim: ptr.aim(cx, cy, tint),
-            mirror: [clear, clear, self.look.band * u(hx.min(hy).min(reach)), u(reach)],
+            mirror: [clear, clear, (self.look.band * u(hx.min(hy).min(reach))).max(1.0), u(reach)],
             extra: [u(reach), 0.0, 0.0, self.look.glow],
             glow: [u(g[0]), u(g[1]), u(g[2]), g[3]],
             press: [u(l[0]), u(l[1]), u(l[2]), l[3]],
@@ -256,7 +258,7 @@ impl Plate {
             (out.blur[1], out.blur[3]) = (1.2, 0.0);
             out.surface[3] = 0.85;
             out.depth = [64.0, 0.35, 0.35, 1.1];
-            (out.rim[0], out.rim[3]) = (1.5, 0.04);
+            out.rim[3] = 0.04;
             out.top[2] = 0.0;
         }
         out
@@ -626,8 +628,9 @@ mod tests {
         for mut p in [tabbar(), tabs(), plate_for(crate::tree::Kind::Bar)] {
             p.rect = [0.0, 0.0, 320.0, 47.0];
             let g = p.glass(1.0, Pointer { x: 0.0, y: 0.0, mix: 0.0 });
-            let deep = g.mirror[2] / g.size[1];
-            assert!(deep < 0.2, "縁の帯が深いと、真ん中に影が落ちて見える：{deep}");
+            assert!(g.mirror[0] == 0.0 && g.mirror[1] == 0.0 && g.rim[0] == 0.0, "縁だけが明るいと、真ん中に影が落ちて見える");
+            assert!(g.shadow[3] == 1.0 && g.line[0] * g.at[2] <= 0.5, "縁の線は細い光");
+            assert!(g.tint[3] > 0.6 && g.tint[0] > 0.08, "線がほぼ無いので、板の灰色で形を見せる");
         }
         assert_eq!(chosen([0.0, 0.0, 88.0, 37.0], 1.0).blur[2], 0.0);
     }

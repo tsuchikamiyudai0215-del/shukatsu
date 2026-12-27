@@ -13,7 +13,7 @@ struct Glass {
   depth: vec4f,    // 面取りの幅, 縁の帯の幅, すりガラスの縁の強さ, 色の鮮やかさ
   rim: vec4f,      // 縁の光, その太さ, フレネル, 内側の陰
   top: vec4f,      // 上の映り込み, その下地, 底にたまる光, 影を縁から付けるか
-  shadow: vec4f,   // 影の濃さ, ぼかし, 下へのずれ, 予備
+  shadow: vec4f,   // 影の濃さ, ぼかし, 下へのずれ, 1 なら縁の線を上下の辺だけに細く出し、角を回る所で消し、内側へ薄れさせる（薄れる深さは line.x）
   line: vec4f,     // 縁の線の太さ, 濃さ, 横へ引く曲がり x, y（検索の板）
   aim: vec4f,      // 光の向き x, y, 光がマウスへ寄る割合, まわりの色を拾う割合
   mirror: vec4f,   // 縁に映る量, 帯に映る量, 帯の深さ, 見る遠さ
@@ -302,7 +302,17 @@ fn frosted_radial(q: vec2f, dq: f32, sigma: f32) -> vec3f {
   // 底の縁の内側にたまる、あたたかい光
   glass += vec3f(1.0, 0.92, 0.86) * smoothstep(0.72, 0.98, deep) * low * L.top.z;
   // 縁の線
-  glass = mix(glass, vec3f(1.0), smoothstep(-L.line.x - aa, -L.line.x + aa, dist) * L.line.y);
+  let line = select(smoothstep(-L.line.x - aa, -L.line.x + aa, dist), dir.y * dir.y * dir.y * dir.y * exp(min(dist, 0.0) / max(L.line.x, 1e-4)), L.shadow.w > 0.0);
+  var line_col = vec4f(1.0, 1.0, 1.0, L.line.y);
+  if (L.shadow.w > 0.0 && line > 0.01) {
+    // すぐ外とすぐ内に明るい物があると、線がその色を拾って少し明るくなる。太さは変えない
+    let edge_at = local - dir * dist;
+    let near = max(around(edge_at + dir * 9.0 * L.at.w, 14.0 * L.at.w), around(edge_at - dir * 9.0 * L.at.w, 14.0 * L.at.w));
+    let bright = max(max(near.r, near.g), near.b);
+    let lift = smoothstep(0.08, 0.45, bright);
+    line_col = vec4f(mix(vec3f(1.0), near / max(bright, 1e-3), lift * 0.5), min(L.line.y * (1.0 + 0.5 * lift), 1.0));
+  }
+  glass = mix(glass, line_col.rgb, line * line_col.a);
   if (L.extra.y > 0.0) { glass *= 1.0 - smoothstep(-L.at.w - aa, -L.at.w + aa, dist) * L.extra.y; }
   return mix(outside_col, vec4f(clamp(glass, vec3f(0.0), vec3f(1.0)), 1.0), mask) * L.fade.x;
 }

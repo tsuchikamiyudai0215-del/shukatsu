@@ -46,29 +46,30 @@ const FIELD = {
   mirror: 0.25, saturation: 2, shadow: 1.74, shadowSoftness: 4.17, shadowOffset: 1.82, shadowFlush: true
 };
 /*
- * 下のタブバーのふだんの色・濃さと、押した時の濃さ（deepenOnPress）。
+ * つまみの乗る溝（下のタブバー・上の区分・詳細のタブ）のふだんの色・濃さと、押した時の濃さ（deepenOnPress）。
  * ふだんはぼかさず、灰色を一律に重ねて後ろの文字の濃さだけを落とす（後ろの明るさは約 27% 残る）。ガラスの透けを残したまま文字が読める。
  * 押している間は 0.94 の暗い青にする。記録の灰色のカードの上でも、ガラスの下の色を暗い青にそろえる値。
  * 押した光は色を足さずに下の色を明るくするだけなので、ここが明るいと電気のような青に光る。
- * 上の区分の切り替えは、ふだんは黒 0.6 の溝のまま、押している間だけ同じ 0.94 にして、上も下も同じ鮮やかさで光らせる
  */
 const REST_COLOR = '#161616';
 const REST_TINT = 0.73;
-const SEG_REST_TINT = 0.6;
+const TABS_TINT = 0.82;
 const PRESS_TINT = 0.94;
-/** つまみの乗る溝（下のタブバー・上の区分・詳細のタブ）の縁の帯。線のすぐ内側だけにする。深いと縁だけがまわりの明るさを拾い、真ん中に影が落ちて見える */
-const TRACK_BAND = 0.12;
-const TABBAR_EDGE = { borderColor: '#ffffff', borderAlpha: 0.6, borderWidth: 0.8 };
-const TABBAR_OPTICS = {
-  ...TABBAR_EDGE, dark: TABBAR_EDGE, rest: { color: REST_COLOR, tint: REST_TINT, deep: PRESS_TINT }, mirrorDepth: TRACK_BAND,
-  refraction: 1.17, dispersion: 0.14, clearBlurEdge: 1.2, bevel: 1.27, rim: 1.58, inner: 0.4, caustic: 0, saturation: 1.1
-};
+/*
+ * 縁は iPhone のバーと同じく、ほぼ見えないくらいにする：上下の辺だけに細い光を置き、角を回る所で消して、左右には出さない（hairline）。
+ * まわりを映す帯（mirror）と縁の光（rim）は、縁だけが明るくなって枠に見えるので使わない。
+ * 暗いガラスでは optics.dark が上に重なるので、dark にも同じ線を入れる
+ */
+const HAIR = { borderColor: '#ffffff', borderAlpha: 0.7, borderWidth: 0.5 };
+const EDGE = { ...HAIR, dark: HAIR, hairline: true, rim: 0, mirror: 0 };
+const barOptics = (tint) => ({
+  ...EDGE, rest: { color: REST_COLOR, tint, deep: PRESS_TINT },
+  refraction: 1.17, dispersion: 0.14, clearBlurEdge: 1.2, bevel: 1.27, inner: 0.4, caustic: 0, saturation: 1.1
+});
 /** 離してから光が消えるまで濃さを保つ時間・元に戻すのにかける時間・離した知らせが来ないときにあきらめて戻す時間 */
 const PRESS_HOLD_MS = 900;
 const PRESS_FADE_MS = 700;
 const PRESS_GIVE_UP_MS = 3000;
-/** L1 の板の縁の線。暗いガラスでは optics.dark が上に重なるので、dark にも同じ値を入れる */
-const BAR_RIM = { mirrorDepth: TRACK_BAND, borderColor: '#ffffff', borderAlpha: 0.22, borderWidth: 0.8, dark: { borderColor: '#ffffff', borderAlpha: 0.22 } };
 /** トーストは glass-toast.tsx の SLACK */
 const TOAST_SLACK = { x: 96, y: 240, fixedWidth: true };
 
@@ -93,15 +94,14 @@ const L1 = {
    * 塗っていないボタン。ライブラリの clear はぼかし無しなので、後ろの縁や線（カードの下の端・タイルのロゴ）が
    * くっきり曲がって映り、置き場所しだいでボタンの上と下で色が割れて見えた。すりガラスにして、どこに置いても同じ灰色にそろえる
    */
-  button: (el) => ({ material: 'clear', tint: 0.82, blur: 8, except: el ? exceptAbove(el) : SHEET_EXCEPT }),
+  button: (el) => ({ material: 'clear', tint: 0.82, blur: 8, optics: EDGE, except: el ? exceptAbove(el) : SHEET_EXCEPT }),
   /** 塗ったボタン（青など）。色をそのまま見せる */
   accent: () => ({ material: 'tinted' }),
   /*
-   * 溝やまとまった操作の板（タブバー・区分・詳細のタブ）。指で引っぱられて伸びないようにする。
-   * ガラスの縁の光は上向きに当たらないので、黒い地の上だと上の辺が消えて見える。光の向きに頼らない細い線を1本入れる
+   * 溝やまとまった操作の板（タブバー・区分・詳細のタブ）。指で引っぱられて伸びないようにする
    */
   /* 溝は決まった px、つまみは割合でふくらむので、そのままだと横に長い溝では左右の隙間だけが無くなる。同じ割合でふくらませる（even） */
-  bar: (extra) => ({ material: 'clear', pull: false, even: true, optics: BAR_RIM, ...extra }),
+  bar: (tint, extra) => ({ material: 'clear', pull: false, even: true, tint, optics: barOptics(tint), ...extra }),
   /** お知らせ（Toast）。ライブラリの Toast のまま */
   toast: () => ({ material: 'clear', tint: PANE_TINT, blur: PANE_BLUR, swell: false, slack: TOAST_SLACK, optics: paneOptics() }),
   /** 止まった小さな札（「更新中…」） */
@@ -278,11 +278,11 @@ const RULES = [
    * 溶け合うと、下の層は重なった所を空けて描くので、その穴をタブバーが写して中に黒い帯が出る
    */
   { sel: '#tabbar', kind: 'lens', options: '#tb-list,#tb-pass' },
-  { sel: '#tabbar', kind: 'layer', look: 'bar', alone: true, wire: deepenOnPress(REST_TINT), props: () => L1.bar({ tint: REST_TINT, optics: TABBAR_OPTICS, except: BAR_EXCEPT }) },
+  { sel: '#tabbar', kind: 'layer', look: 'bar', alone: true, wire: deepenOnPress(REST_TINT), props: () => L1.bar(REST_TINT, { except: BAR_EXCEPT }) },
   /* 区分の切り替え（Tabs）。下のタブバーと同じ形にそろえるため、溝もガラス1枚にする（レンズが先、理由はタブバーと同じ） */
-  /* 押している間だけ下のタブバーと同じ濃さにする。黒 0.6 のままだと、押した光が下のタブバーより鈍く見えた */
+  /* 色と濃さも下のタブバーと同じ。縁の線がほぼ無いので、地と同じ黒だと形が見えない */
   { sel: '#seg', kind: 'lens', options: 'button' },
-  { sel: '#seg', kind: 'layer', look: 'bar', alone: true, wire: deepenOnPress(SEG_REST_TINT), props: () => L1.bar({ tint: SEG_REST_TINT, except: BAR_EXCEPT }) },
+  { sel: '#seg', kind: 'layer', look: 'bar', alone: true, wire: deepenOnPress(REST_TINT), props: () => L1.bar(REST_TINT, { except: BAR_EXCEPT }) },
   /* 絞り込みチップ（Tabs）。横に送れるよう、指の横の動きはスクロールに渡す */
   /* 横に流れる箱（.chiprow）ではなく、その中の列（.chiptrack）に付ける。箱に付けると、送ったときにつまみが元の位置に残る */
   { sel: '.chiptrack', kind: 'lens', options: 'button[data-v]', role: 'radio', touch: 'pan-x' },
@@ -291,7 +291,7 @@ const RULES = [
    * シートの中なので、すぐ上の会社名や下の日付が強い屈折で枠の中に引き込まれて写る。すりガラスにして色だけ拾う
    */
   { sel: '.tabs .tabseg', kind: 'lens', options: '[data-act="tab"]' },
-  { sel: '.tabs .tabseg', kind: 'layer', look: 'bar', alone: true, props: () => L1.bar({ tint: 0.82, blur: 8, except: SHEET_EXCEPT }) },
+  { sel: '.tabs .tabseg', kind: 'layer', look: 'bar', alone: true, wire: deepenOnPress(TABS_TINT), props: () => L1.bar(TABS_TINT, { blur: 8, except: SHEET_EXCEPT }) },
   /* L2：下から上がってくる・指で引かれるシートはビューポート内を1回だけ撮って使い回す。縦に動かない右パネルと検索箱は slack 0 */
   { sel: '.sheet > .card', kind: 'layer', look: 'pane', props: () => L2(sheetSlack(), SHEET_EXCEPT, true) },
   { sel: '#side > .card, .sheet .spotbox', kind: 'layer', look: 'pane', props: () => L2(0, SHEET_EXCEPT) },

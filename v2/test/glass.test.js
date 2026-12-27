@@ -127,17 +127,17 @@ test('ガラス：表どおりに付き、部品が消えたら外れる', async
   /* 下のタブバーは下をくぐるカードと溶け合わない（溶けると、相手が空けた穴を写して黒い帯が出る） */
   assert.ok(document.getElementById('tabbar').hasAttribute('data-glass-alone'));
   assert.ok(log.layer.find((l) => l.host.id === 'tabbar').props.optics.borderAlpha > 0);
-  /* タブバーはぼかさず、灰色を一律に重ねて後ろを暗くする。縁の帯が深いと、真ん中に影が落ちて見える */
+  /* タブバーはぼかさず、灰色を一律に重ねて後ろを暗くする */
   const barProps = log.layer.find((l) => l.host.id === 'tabbar').props;
   assert.ok(!barProps.blur && barProps.tint >= 0.6 && barProps.tint <= 0.8);
-  assert.ok(barProps.optics.mirrorDepth < 0.2);
+  /* 縁はほぼ見えない：上下の辺の細い光にして、まわりを映す帯と縁の光は使わない */
+  for (const o of [barProps.optics, seg.props.optics]) assert.ok(o.hairline && o.mirror === 0 && o.rim === 0 && o.borderWidth <= 0.5);
   /* 押すと紺へ移って青紫に光る。移り終わりは押した濃さと同じ */
   assert.equal(barProps.optics.rest.tint, barProps.tint);
   assert.ok(barProps.optics.rest.deep > 0.9);
-  /* 区分の切り替えは、ふだんは黒 0.6 の溝のまま */
-  assert.equal(seg.props.tint, 0.6);
-  /* 上の区分の溝も、縁の帯を浅くして真ん中に影を落とさない */
-  assert.ok(seg.props.optics.mirrorDepth < 0.2);
+  /* 縁の線がほぼ無いので、区分の溝も下のタブバーと同じ灰色にして、黒い地の上でも形を見せる */
+  assert.equal(seg.props.tint, barProps.tint);
+  assert.deepEqual(seg.props.optics.rest, barProps.optics.rest);
   /* お知らせと札も alone */
   assert.ok(document.getElementById('toast').hasAttribute('data-glass-alone'));
   assert.ok(document.getElementById('stale').hasAttribute('data-glass-alone'));
@@ -179,7 +179,7 @@ test('ガラス：表どおりに付き、部品が消えたら外れる', async
   assert.ok(log.lens.includes(tabseg));
   const tsl = log.layer.find((l) => l.host === tabseg);
   assert.ok(tsl && tsl.props.blur > 0 && tabseg.hasAttribute('data-glass-alone'));
-  assert.ok(tsl.props.optics.mirrorDepth < 0.2);
+  assert.ok(tsl.props.optics.hairline && tsl.props.optics.rest.tint === tsl.props.tint);
   assert.equal(tabseg.firstElementChild.tagName, 'CANVAS');
   /* ひとつで立つボタンは、近くのガラス（シートの後ろのタイルなど）と溶け合わせない。溶けると端が尖る */
   for (const sel of ['.primary .big', '#mypage', '.gh', '.sideclose', '.acct']) assert.ok(sheet.querySelector(sel).hasAttribute('data-glass-alone'), sel);
@@ -422,7 +422,7 @@ test('下のタブバー：文字はつまみが滑っている間も白のま�
 
 test('つまみの乗る溝：中身と同じ割合でふくらませ、つまみとの隙間を片側だけ無くさない', () => {
   const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
-  assert.match(read('js/ui/glass.js'), /bar: \(extra\) => \(\{[^}]*even: true/);
+  assert.match(read('js/ui/glass.js'), /bar: \(tint, extra\) => \(\{[^}]*even: true/);
   assert.match(read('js/glass/glass-layer.js'), /const grow = even \? 0 :/);
 });
 

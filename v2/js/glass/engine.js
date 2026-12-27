@@ -15,7 +15,7 @@
 // 手が空いたときに共有 canvas と大きいすりガラスの下書き（frostRoom）を画面の大きさぶん先に作り、初めて詳細を開くコマの GPU 待ち（約 100ms）をなくす（warmUp）。
 // WebGL を失ったら、ページ全体に付けた見張り（scroll・pointer・key・テーマの MutationObserver など）を外す。作り直した engine と二重にならないようにする（off・watchers）。
 // sqRect の4乗根を pow の重ねから sqrt に替え、影の無い画素では caster を呼ばない（シェーダーの手間を減らす。見た目は同じ）。
-// tune.mirrorDepth で、縁の帯の深さ（MIRROR.depth）を部品ごとに変えられるようにする。下のタブバーの真ん中に影が落ちて見えないようにするため。
+// tune.hairline で、縁の線を上下の辺だけの細い光にできるようにする（uHairline）。左右には出さず、板の色の差で形を見せる。
 // 使わなくなったひと目の絵（glance の canvas・glanceOf・unlike）を外す。
 
 // Liquid Glass engine — one shared WebGL2 context that draws every glass surface on the
@@ -1010,6 +1010,8 @@ uniform vec4 uMirror, uSeen;
 uniform vec2 uBounce;
 uniform float uFall, uSoft;
 uniform vec2 uUnder;
+// 就活ボード：1 なら、縁の線を上下の辺だけに細く出し、角を回る所で消し、内側へ薄れさせる（薄れる深さは uBorderWidth）
+uniform float uHairline;
 // The glass this one melts into (COHESION), up to four, in this glass's design units. uNear: centre
 // (from the lens centre) and half size. uNearShape: corner radius, the radius its bend follows (as
 // uFieldRadius), the bridge's softness, bevel. What the two share across the bridge: uNearTint
@@ -1680,7 +1682,18 @@ void main() {
   glass += vec3(1.0, 0.92, 0.86) * smoothstep(0.72, 0.98, depth) * down * uCaustic * lit;
 
   // Bordered body (outline buttons): a flat line just inside the edge.
-  glass = mix(glass, lineColor, smoothstep(-lineWidth - aa, -lineWidth + aa, dist) * lineAlpha);
+  float lineHere = uHairline > 0.0 ? dir.y * dir.y * dir.y * dir.y * exp(min(dist, 0.0) / max(lineWidth, 1e-4)) : smoothstep(-lineWidth - aa, -lineWidth + aa, dist);
+  if (uHairline > 0.0 && lineHere > 0.01) {
+    // すぐ外とすぐ内に明るい物があると、線がその色を拾って少し明るくなる。太さは変えない
+    float wide = log2(max(14.0 * uCssPx * uUnit, 1.0));
+    vec2 edgeAt = uCenter + local - dir * dist;
+    vec3 near = max(backdrop(toUv(edgeAt + dir * 9.0 * uCssPx), wide), backdrop(toUv(edgeAt - dir * 9.0 * uCssPx), wide));
+    float bright = max(max(near.r, near.g), near.b);
+    float lift = smoothstep(0.08, 0.45, bright);
+    lineColor = mix(lineColor, near / max(bright, 1e-3), lift * 0.5);
+    lineAlpha = min(lineAlpha * (1.0 + 0.5 * lift), 1.0);
+  }
+  glass = mix(glass, lineColor, lineHere * lineAlpha);
   // An outline on the very edge, over that line: what is left of the line shows just inside it.
   if (uOutlineWidth > 0.0) glass = mix(glass, uOutline.rgb, smoothstep(-uOutlineWidth - aa, -uOutlineWidth + aa, dist) * uOutline.a);
   // The light on a bezel's rim (Glisse's, as iOS draws it): a line brightest at the very edge
@@ -2544,7 +2557,7 @@ function createEngine()                     {
   /** How far into the glass the mirrored band goes, how far the rim looks, and how soft the picture is (CSS px; see uMirror.z, uReach and uSoft). */
   const mirrorShapeOf = (m           ) => {
     const reached = m.reflection ? clamp(m.reflection.height * MIRROR.reach, MIRROR.reachMin, Math.max(MIRROR.reachMin, MIRROR.reachMax)) : 0
-    const deep = Math.max(0.01, m.tune?.mirrorDepth ?? MIRROR.depth) * Math.max(1, Math.min(m.hx, m.hy, reached || Infinity))
+    const deep = Math.max(0.01, MIRROR.depth) * Math.max(1, Math.min(m.hx, m.hy, reached || Infinity))
     return { deep, reach: mirrorOf(m) > 0 && m.reflection ? reached : 0, soft: Math.max(0, MIRROR.soft) * reached }
   }
   const nears = new Map                     ()
@@ -3039,7 +3052,7 @@ function createEngine()                     {
     set('uFresnel', 0.02 * (k.fresnel ?? 1))
     // The band is as deep as a share of the glass's shorter half, and of its reach on glass taller than that.
     const reached = m.reflection ? clamp(m.reflection.height * MIRROR.reach, MIRROR.reachMin, Math.max(MIRROR.reachMin, MIRROR.reachMax)) : 0
-    const deep = (Math.max(0.01, k.mirrorDepth ?? MIRROR.depth) * Math.max(1, Math.min(m.hx, m.hy, reached || Infinity))) / unit
+    const deep = (Math.max(0.01, MIRROR.depth) * Math.max(1, Math.min(m.hx, m.hy, reached || Infinity))) / unit
     set('uMirror', clamp(MIRROR.line) * mirror, MIRROR.band * mirror, deep, clamp(MIRROR.dim))
     set('uSoft', (Math.max(0, MIRROR.soft) * reached) / unit)
     const shares = Math.max(MIRROR.near + MIRROR.mid + MIRROR.far, 1e-3)
@@ -3047,6 +3060,7 @@ function createEngine()                     {
     // The far side of the rim light takes the surroundings' colour on clear glass only.
     set('uBounce', Math.max(0, MIRROR.bounce), clamp(MIRROR.tint) * clear)
     set('uFall', Math.max(0.05, MIRROR.fall))
+    set('uHairline', k.hairline ? 1 : 0)
     set('uUnder', Math.max(0, MIRROR.under), Math.max(MIRROR.under + 1e-3, MIRROR.underFull))
     set('uBendCurve', Math.max(0.05, k.bendCurve ?? 1.6))
     set('uEdgeBand', 0.35 * Math.max(0.05, k.bendDepth ?? 1))
