@@ -70,7 +70,7 @@ pub fn report(name: &str, v: &mut [f32]) {
 struct Bench { core: Core, scene: Scene, gfx: Gfx, tex: wgpu::Texture, size: (u32, u32), s: f32 }
 impl Bench {
     fn new(size: (u32, u32), s: f32, more: u32) -> Self {
-        let gfx = Gfx::new(&adapter(&instance(), None)).expect("GPU を使えません");
+        let gfx = Gfx::new(&adapter(&instance(), None, None)).expect("GPU を使えません");
         let tex = gfx.offscreen(size);
         // SHUKATSU_DATA を決めてあるときは、そこに保存しながら動かす（閉じて開き直しても残るかを確かめるため）
         let store = if std::env::var("SHUKATSU_DATA").is_ok_and(|p| !p.is_empty()) { Store::open(&folder()).expect("データを開けません") } else { Store::memory() };

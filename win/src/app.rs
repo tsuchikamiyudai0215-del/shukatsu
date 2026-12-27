@@ -13,9 +13,13 @@ use crate::place::{folder, out, place};
 use crate::store::{OpenError, Store};
 use frame::{Aim, Live};
 use open::Win;
+use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+
+/// 描けるようになった GPU と、それを選んだときに窓のあった画面の GPU
+type Ready = (wgpu::Instance, wgpu::Adapter, Option<gpu::Kind>, Gfx);
 
 pub struct App {
     win: Option<Win>,
@@ -41,10 +45,10 @@ pub struct App {
     stowed: bool,
     /// 1枚目を見せたか（起動の速さを書き出すのは1回だけ）
     shown: bool,
-    /// 描くのに使う GPU
-    gpu: Option<(wgpu::Instance, wgpu::Adapter)>,
-    /// 起動時に裏で進めている GPU の準備。最初の 1 回だけ受け取る
-    boot_gpu: Option<std::thread::JoinHandle<(wgpu::Instance, wgpu::Adapter, Gfx)>>,
+    /// 描くのに使う GPU と、それを選んだときに窓のあった画面の GPU
+    gpu: Option<(wgpu::Instance, wgpu::Adapter, Option<gpu::Kind>)>,
+    /// 裏で進めている GPU の準備（起動のときと、窓がほかの GPU の画面へ移ったとき）
+    boot_gpu: Option<Receiver<Ready>>,
     /// しまう前の窓の場所と大きさと、いっぱいに広げていたか
     seat: Option<(PhysicalPosition<i32>, PhysicalSize<u32>, bool)>,
     /// 最小化されているか、しまってある。描かないが、通信の返事と時間の来た処理は受け取る
@@ -89,6 +93,7 @@ impl App {
         }
         (self.last, self.idle, self.ime, self.redraw_sent) = (None, true, false, false);
         self.away = None;
+        self.boot_gpu = None;
         self.hide(true, el);
         self.woken(el);
     }
@@ -102,6 +107,19 @@ impl App {
         self.core.resize((w.config.width as f32 / w.s, w.config.height as f32 / w.s), w.s);
         self.redraw();
     }
+}
+
+/// 裏で GPU を選んで、描く準備を済ませる。渡せるようになってから起こす
+fn ready(near: impl FnOnce() -> Option<gpu::Kind> + Send + 'static, wake: Wake) -> Receiver<Ready> {
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let near = near();
+        let inst = gpu::instance();
+        let ad = gpu::adapter(&inst, None, near);
+        let gfx = Gfx::new(&ad).expect("GPU を使えません");
+        if tx.send((inst, ad, near, gfx)).is_ok() && let Some(f) = &*wake.lock().unwrap() { f(); }
+    });
+    rx
 }
 
 /// 窓を開いて始める。mode は、起動のときに付けた言葉（--demo・--live・--tray）
@@ -118,12 +136,7 @@ pub fn start(mode: Option<&str>, began: Instant) {
     };
     // --tray（窓を出さずに始める）以外では、JS と窓を用意する裏で GPU の準備も同時に進める
     let will_stow = demo.is_none() && mode == Some(desk::STOWED);
-    let boot_gpu = (!will_stow).then(|| std::thread::spawn(|| {
-        let inst = gpu::instance();
-        let ad = gpu::adapter(&inst, None);
-        let gfx = Gfx::new(&ad).expect("GPU を使えません");
-        (inst, ad, gfx)
-    }));
+    let boot_gpu = (!will_stow).then(|| ready(|| gpu::beside(0), Wake::default()));
     let wake = Wake::default();
     let core = Core::new((1280.0, 820.0), 1.0, store, demo, out(&wake, demo.is_some()));
     let ev = EventLoop::new().unwrap();

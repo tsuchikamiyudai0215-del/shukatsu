@@ -3,7 +3,7 @@
  * 本物のサーバーにも、端末にある本物のデータにも触らない（置き場所は一時フォルダ、会社は作り物）。
  *
  *   cd win && cargo build --release
- *   node test/sync.mjs                 全部の組を同時に回す（1分ほど）
+ *   node test/sync.mjs                 全部の組を同時に回す（1分ほど。通知の組は時計の変わり目を待つので、混んでいると2分近くかかる）
  *   node test/sync.mjs 行き来 通信切れ   名前の組だけ
  */
 import { spawn } from 'node:child_process';
@@ -30,14 +30,16 @@ class Win {
     this.p.stderr.on('data', (d) => { this.err += d; });
     const wait = this.wait = [];
     readline.createInterface({ input: this.p.stdout }).on('line', (l) => { if (l.startsWith('来ない')) this.err += l; else wait.shift()(l); });
-    this.end = new Promise((r) => this.p.on('close', r));
+    this.end = new Promise((r) => this.p.on('close', (code) => { this.code = code; r(); }));
     t.after.push(() => this.p.kill());
   }
   async do(...l) { for (const x of l) this.p.stdin.write(x.replace(/\n/g, ' ') + '\n'); }
   async ask(e) {
     this.do('ask=' + e);
-    return Promise.race([new Promise((r) => this.wait.push(r)), this.end.then(() => { throw new Error('Windows 版が落ちた：' + this.err); })]);
+    return Promise.race([new Promise((r) => this.wait.push(r)), this.end.then(() => { throw new Error(this.why()); })]);
   }
+  /* 時間切れなどで外から止められると、このテストより先に Windows 版が消える。落ちたのと見分けが付くように、終わり方の番号で言い分ける */
+  why() { return this.code === 143 || this.code === null ? 'Windows 版が外から止められた（落ちたのではない）' : `Windows 版が落ちた（終わり方 ${this.code}）：${this.err}`; }
   async nap(ms) { this.do('wait=' + ms); await this.ask('1'); }
   click(s) { return this.do('click=' + s); }
   fill(s, t) { return this.do('click=' + s, `js=document.querySelector(${JSON.stringify(s)}).value=''`, 'type=' + t); }

@@ -42,7 +42,7 @@ impl ApplicationHandler for App {
                 self.hide(false, el);
                 return self.resized();
             }
-            WindowEvent::Moved(_) => { if let Some(w) = &mut self.win { w.tune(); } return; }
+            WindowEvent::Moved(_) => { if self.win.as_mut().is_some_and(|w| w.tune()) { self.follow(); } return; }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 if let Some(w) = &mut self.win { w.s = scale_factor as f32; }
                 return self.resized();

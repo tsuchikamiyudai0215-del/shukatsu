@@ -10,7 +10,35 @@ use winit::window::CursorIcon;
 
 /// 出たコマの間隔を測るときの控え（--live）
 #[derive(Default)]
-pub(super) struct Live { until: Option<Instant>, gaps: Vec<f32>, work: Vec<f32> }
+pub(super) struct Live {
+    until: Option<Instant>,
+    gaps: Vec<f32>,
+    work: Vec<f32>,
+    /// 画面に出たコマの番号と、そのときの画面の替わり目の番号
+    seen: Vec<(u32, u32)>,
+}
+impl Live {
+    /// いま画面に出ているのが何コマ目かを控える
+    fn look(&mut self, surface: &wgpu::Surface) {
+        let mut st = Default::default();
+        unsafe {
+            if let Some(h) = surface.as_hal::<wgpu::hal::api::Dx12>() && let Some(c) = h.swap_chain() && c.GetFrameStatistics(&mut st).is_ok() { self.seen.push((st.PresentCount, st.PresentRefreshCount)); }
+        }
+    }
+    /// 開いた直後の1秒を除いて、書き出す
+    fn tell(&mut self) {
+        let (mut turns, mut late, mut lost) = (0, 0, 0);
+        for w in self.seen[self.seen.len() / 8..].windows(2) {
+            let (n, t) = (w[1].0.wrapping_sub(w[0].0), w[1].1.wrapping_sub(w[0].1));
+            turns += t;
+            late += t.saturating_sub(n);
+            lost += n.saturating_sub(t);
+        }
+        eprintln!("画面の替わり目 {turns} 回のうち、新しいコマが間に合わなかった {late} 回 / 出ないまま捨てた {lost} コマ");
+        report("出したコマの間隔", &mut self.gaps);
+        report("1コマの CPU の仕事", &mut self.work);
+    }
+}
 /// まだ当てていないマウスの位置
 pub(super) enum Aim { At(f32, f32), Out }
 pub(super) fn settle(core: &mut Core, aim: &mut Option<Aim>) {
@@ -32,8 +60,8 @@ impl App {
     pub(super) fn pace_redraw(&mut self, el: &ActiveEventLoop) {
         if self.redraw_sent { return; }
         let Some(win) = &self.win else { return };
-        let soon = Duration::from_secs_f32(win.beat * 0.95);
-        if self.live.is_none() && let Some(t) = self.last && t.elapsed() < soon {
+        let soon = win.soon();
+        if let Some(t) = self.last && t.elapsed() < soon {
             el.set_control_flow(ControlFlow::WaitUntil(t + soon));
             return;
         }
@@ -42,14 +70,14 @@ impl App {
     }
 
     pub(super) fn draw(&mut self, el: &ActiveEventLoop) {
+        self.swap();
         let Some(win) = &mut self.win else { return };
         if win.config.width == 0 || win.config.height == 0 { return; }
-        // 小さい窓では画面の順番待ちが効かず、出せる数の何倍も描いてしまうことがある。前のコマから画面の1回分がたつのを自分でも待つ
-        let soon = Duration::from_secs_f32(win.beat * 0.95);
-        if self.live.is_none() && let Some(t) = self.last && t.elapsed() < soon {
+        if !win.turn(self.last) {
             self.redraw_sent = false;
-            return el.set_control_flow(ControlFlow::WaitUntil(t + soon));
+            return el.set_control_flow(ControlFlow::WaitUntil(self.last.unwrap_or_else(Instant::now) + win.soon()));
         }
+        let soon = win.soon();
         self.redraw_sent = false;
         // 先に画面の順番を待つ。待ったあとに動きを進めると、出る直前の位置で描ける
         let frame = match win.surface.get_current_texture() {
@@ -66,7 +94,7 @@ impl App {
             // 開いた直後の1秒は、窓が出る動きと重なるので数えない
             if until.saturating_duration_since(now) < Duration::from_secs(8) { live.gaps.push(dt * 1000.0); }
             sweep(&mut self.core, 9.0 - until.saturating_duration_since(now).as_secs_f32());
-            if now >= until { report("画面に出たコマの間隔", &mut live.gaps); report("1コマの CPU の仕事", &mut live.work); el.exit(); }
+            if now >= until { live.tell(); el.exit(); }
         }
         // 止まっていた時間を動きに混ぜると、動き出しが飛ぶ。最初の1コマは短い時間として進める
         let busy = self.core.step(if self.idle { 0.008 } else { even(&mut self.pace, dt) }, dt) || self.live.is_some();
@@ -78,14 +106,14 @@ impl App {
         }
         win.window.pre_present_notify();
         win.gfx.queue.present(frame);
-        if let Some(live) = &mut self.live { live.work.push(now.elapsed().as_secs_f32() * 1000.0); }
+        if let Some(live) = &mut self.live { live.work.push(now.elapsed().as_secs_f32() * 1000.0); live.look(&win.surface); }
         if !std::mem::replace(&mut self.shown, true) && self.live.is_none() { eprintln!("起動から最初の1枚まで {} ms / {}", self.began.elapsed().as_millis(), win.gfx.adapter); }
 
         // 止まっているあいだは描かない（電池と熱のため）
         self.last = Some(now);
         self.idle = !busy;
         if busy {
-            if self.live.is_some() || now.elapsed() >= soon {
+            if now.elapsed() >= soon {
                 self.redraw_sent = true;
                 win.window.request_redraw();
                 el.set_control_flow(ControlFlow::Wait);
