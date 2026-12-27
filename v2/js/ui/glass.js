@@ -334,6 +334,74 @@ const RULES = [
 let mods = null;
 let started = false;
 let mo = null;
+let warmIdle = 0;
+let warmTimer = 0;
+function cancelWarm() {
+  if (warmIdle && typeof cancelIdleCallback === 'function') cancelIdleCallback(warmIdle);
+  clearTimeout(warmTimer);
+  warmIdle = 0;
+  warmTimer = 0;
+}
+/* 初めて詳細やアカウントのシートを開くコマで、Canvas2D の日本語グリフ生成・フォント計測・SVG デコードが
+   一気に 100ms 以上重ならないよう、起動後の空き時間に画面を3つの帯に分けて1回だけ小さく予熱する */
+function scheduleWarmSnapshot(drawDom) {
+  cancelWarm();
+  if (typeof document === 'undefined' || !drawDom) return;
+  const bands = 3;
+  let step = 0;
+  let c1 = null, c2 = null, ctx1 = null, ctx2 = null;
+  const release = () => {
+    cancelWarm();
+    if (c1) c1.width = c1.height = 0;
+    if (c2) c2.width = c2.height = 0;
+    c1 = c2 = ctx1 = ctx2 = null;
+  };
+  const next = (delay) => {
+    if (typeof requestIdleCallback === 'function') warmIdle = requestIdleCallback(run, { timeout: delay });
+    else warmTimer = setTimeout(run, delay);
+  };
+  const run = () => {
+    warmIdle = 0;
+    warmTimer = 0;
+    if (!started || !mods || document.hidden || document.querySelector('#sheet .sheet')) { release(); return; }
+    if (document.getElementById('splash')) {
+      warmTimer = setTimeout(() => { warmTimer = 0; next(1000); }, 200);
+      return;
+    }
+    const vw = window.innerWidth || 440;
+    const vh = window.innerHeight || 900;
+    const bh = Math.ceil(vh / bands);
+    const y0 = step * bh;
+    const y1 = Math.min(vh, y0 + bh);
+    if (y0 >= vh) { release(); return; }
+    const pw = Math.max(2, Math.ceil(vw * 0.5));
+    const ph = Math.max(2, Math.ceil((y1 - y0) * 0.5));
+    if (!c1) {
+      c1 = document.createElement('canvas');
+      c2 = document.createElement('canvas');
+      ctx1 = c1.getContext('2d');
+      ctx2 = c2.getContext('2d');
+      if (!ctx1 || !ctx2) { release(); return; }
+    }
+    if (c1.width !== pw || c1.height !== ph) { c1.width = pw; c1.height = ph; c2.width = pw; c2.height = ph; }
+    ctx1.setTransform(1, 0, 0, 1, 0, 0);
+    ctx1.clearRect(0, 0, pw, ph);
+    ctx1.setTransform(pw / vw, 0, 0, ph / Math.max(1, y1 - y0), 0, 0);
+    try {
+      drawDom(ctx1, document.body, {
+        origin: { left: 0, top: y0 },
+        region: { left: 0, top: y0, right: vw, bottom: y1 },
+        skip: (el) => el.hasAttribute('data-glass-skip') || el.matches(SHEET_EXCEPT)
+      });
+      ctx2.drawImage(c1, 0, 0);
+    } catch (e) { release(); return; }
+    step++;
+    if (step < bands) next(800);
+    else release();
+  };
+  /* 起動幕が消え終わったあとの空き時間に始める */
+  warmTimer = setTimeout(() => { warmTimer = 0; next(1500); }, 420);
+}
 /** 付けたもの：要素 → [{ rule, handle, undo }] */
 const mounted = new Map();
 
@@ -598,8 +666,9 @@ export function startGlass() {
   return Promise.all([
     import('../glass/engine.js'),
     import('../glass/glass-layer.js'),
-    import('../glass/glass-lens.js')
-  ]).then(async ([engine, layer, lens]) => {
+    import('../glass/glass-lens.js'),
+    import('../glass/dom-snapshot.js')
+  ]).then(async ([engine, layer, lens, snap]) => {
     /* エンジンが作れない（WebGL2 が無い・作れなかった）なら、今の見た目のまま */
     const eng = engine.getGlassEngine();
     if (!eng) return false;
@@ -607,6 +676,7 @@ export function startGlass() {
     if (eng.ready && !(await eng.ready())) return false;
     if (!started) return false;
     begin({ engine, layer, lens, sw: null });
+    scheduleWarmSnapshot(snap.drawDom);
     return true;
   }, (e) => {
     try { console.warn('glass', e); } catch (x) { /* 何もしない */ }
@@ -616,6 +686,7 @@ export function startGlass() {
 
 /** テスト用：付けたものを全部外す */
 export function stopGlass() {
+  cancelWarm();
   if (mo) mo.disconnect();
   mo = null;
   if (typeof window !== 'undefined') window.removeEventListener('resize', updateSlack);

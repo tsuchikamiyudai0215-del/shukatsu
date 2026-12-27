@@ -2206,6 +2206,8 @@ function createEngine()                     {
     gl.activeTexture(gl.TEXTURE3)
     gl.bindTexture(gl.TEXTURE_2D, held)
     gl.activeTexture(unit)
+    // 就活ボード：つまみが初めて滑るコマで周囲反射ミキサーのシェーダーコンパイルが走らないよう先に準備しておく
+    if (MIRROR.fade > 0) mixerOf()
   }
   if (window.requestIdleCallback) window.requestIdleCallback(warmUp, { timeout: 3000 })
   else window.setTimeout(warmUp, 1000)
@@ -3322,6 +3324,11 @@ function createEngine()                     {
     let waiting = false
     let regroup = meltsChanged
     meltsChanged = false
+    // 就活ボード：起動幕が消えたあとに複数の未描画ガラス（詳細シートや選考ルートなど）が一度に現れたとき、
+    // 同じ1コマへ重い初回 drawDom を詰め込まず、予算（24ms）を超えた未描画ガラスは次の rAF へ分けて描く
+    const frameStart = performance.now()
+    const canDeferCold = !document.getElementById('splash')
+    let coldDrawn = 0
     for (const v of views) {
       const stepped = v.step(dt, still)
       // After the view's own springs: its `grow` is this frame's.
@@ -3356,6 +3363,11 @@ function createEngine()                     {
         }
       }
       if (moving || glowing || v.dirty || again || relight || fading || restyle) {
+        const isCold = !shown.has(v)
+        if (canDeferCold && isCold && coldDrawn > 0 && performance.now() - frameStart > 24) {
+          waiting = true
+          continue
+        }
         // 就活ボード：押した光（glowing）・カーソル光（relight）・tint 変化（restyle）だけはシェーダーの uniform 更新だけなので、
         // 背景の DOM 再撮影（120ms ごとの drawDom・テクスチャ転送）を起こさない
         const kept = !(moving || v.dirty || again)
@@ -3366,7 +3378,10 @@ function createEngine()                     {
         // Only the light moved (or tint/glow changed): the layers are as they were, so they are not painted again.
         const lightOnly = !(moving || glowing || refresh || again)
         if (melts) due.push({ v, refresh, repaint: moving || refresh || again, kept, lightOnly })
-        else draw(v, refresh, moving || refresh || again, undefined, kept, lightOnly)
+        else {
+          draw(v, refresh, moving || refresh || again, undefined, kept, lightOnly)
+          if (isCold) coldDrawn++
+        }
       }
     }
     if (melting && (due.length || regroup)) {

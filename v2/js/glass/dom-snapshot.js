@@ -532,6 +532,7 @@ function drawText(
   lang                    ,
   isVisible                            ,
   range       ,
+  textState   ,
 ) {
   const raw = node.textContent ?? ''
   let text = raw.replace(/\s+/g, ' ').trim()
@@ -566,14 +567,26 @@ function drawText(
   else if (transform === 'lowercase') text = text.toLocaleLowerCase(lang)
   else if (transform === 'capitalize') text = text.replace(/(^|\s)(\S)/g, (_, gap        , letter        ) => gap + letter.toUpperCase())
   const rtl = style.direction === 'rtl'
+  const dir = rtl ? 'rtl' : 'ltr'
   const font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
   const spacing = style.letterSpacing === 'normal' ? '0px' : style.letterSpacing
-  ctx.font = font
-  if ('letterSpacing' in ctx) ctx.letterSpacing = spacing
-  ctx.direction = rtl ? 'rtl' : 'ltr'
-  ctx.textAlign = 'left'
+  // 就活ボード：同じ canvas・フォント・字間・書字方向が続くときは重い ctx.font 等の再設定を省く
+  if (textState.ctx !== ctx) {
+    textState.ctx = ctx
+    textState.font = font
+    textState.spacing = spacing
+    textState.dir = dir
+    ctx.font = font
+    if ('letterSpacing' in ctx) ctx.letterSpacing = spacing
+    ctx.direction = dir
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'alphabetic'
+  } else {
+    if (textState.font !== font) { textState.font = font; ctx.font = font }
+    if (textState.spacing !== spacing) { textState.spacing = spacing; if ('letterSpacing' in ctx) ctx.letterSpacing = spacing }
+    if (textState.dir !== dir) { textState.dir = dir; ctx.direction = dir }
+  }
   ctx.fillStyle = style.color
-  ctx.textBaseline = 'alphabetic'
   const mKey = `${font}|${spacing}`
   let fm = fontMetricsCache.get(mKey)
   if (!fm) {
@@ -857,6 +870,7 @@ export function drawDom(ctx                          , root         , options   
     !region || (rect.right > region.left && rect.left < region.right && rect.bottom > region.top && rect.top < region.bottom)
   const lang = localeOf(document.documentElement.lang)
   const range = document.createRange()
+  const textState = { ctx: null, font: '', spacing: '', dir: '' }
 
   const walk = (element         , parentOpacity        , isDeferred = false, style = getComputedStyle(element), measured          ) => {
     if (skip?.(element)) return
@@ -896,7 +910,7 @@ export function drawDom(ctx                          , root         , options   
           walk(only, opacity, false)
         } else if (only.nodeType === Node.TEXT_NODE && only.nodeValue && only.nodeValue.trim()) {
           ctx.globalAlpha = opacity
-          drawText(ctx, only, style, originX, originY, lang, intersects, range)
+          drawText(ctx, only, style, originX, originY, lang, intersects, range, textState)
         }
         return
       }
@@ -963,7 +977,7 @@ export function drawDom(ctx                          , root         , options   
         if (childStyle) walk(node           , opacity, false, childStyle, rect)
         else {
           ctx.globalAlpha = opacity
-          drawText(ctx, node        , style, originX, originY, lang, intersects, range)
+          drawText(ctx, node        , style, originX, originY, lang, intersects, range, textState)
         }
       }
     }
@@ -1004,7 +1018,7 @@ export function drawDom(ctx                          , root         , options   
       })
       else paintBox(element, style, rect, box, opacity, drawChildren)
     } finally {
-      if (shape) ctx.restore()
+      if (shape) { ctx.restore(); textState.ctx = null }
     }
   }
   const paintBox = (element         , style                     , rect         , box     , opacity        , drawChildren            ) => {
@@ -1113,7 +1127,7 @@ export function drawDom(ctx                          , root         , options   
       ctx.clip()
     }
     drawChildren()
-    if (clips) ctx.restore()
+    if (clips) { ctx.restore(); textState.ctx = null }
   }
   walk(root, 1)
   for (let i = 0; i < deferred.length; i++) {
