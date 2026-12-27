@@ -296,6 +296,24 @@ test('お知らせ：文字を書き換えても、先頭に置いたガラス�
   assert.match(s.textContent, /つながりません/);
 });
 
+/* 点の真ん中の位置だけで明るさを決めると、角を回るところで光ったり消えたりしてギザギザに見える */
+test('縁の細い線：縁が画面の点のどこを通っても、足した明るさは同じ', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../js/glass/engine.js'), 'utf8');
+  const body = /float hair\(float d, float w\) \{ return (.+?); \}/.exec(src)[1];
+  const hair = new Function('d', 'w', 'const { exp, min } = Math; return ' + body);
+  for (const w of [0.3, 0.45, 0.9]) {
+    for (let at = 0; at < 1; at += 0.1) {
+      let sum = 0;
+      for (let i = -30; i <= 2; i++) sum += hair(i + at, w);
+      assert.ok(Math.abs(sum - w) < 1e-6, w + ' ' + at);
+      assert.equal(hair(0.5 + at, w), 0);
+    }
+  }
+  assert.match(src, /hair\(dist \/ aa/);
+  /* Windows 版の板と、止まったカードも同じ式 */
+  for (const p of ['glass/glass.wgsl', 'shape.wgsl']) assert.ok(fs.readFileSync(path.join(__dirname, '../../win/src', p), 'utf8').includes('fn hair(d: f32, w: f32) -> f32 { return ' + body + '; }'), p);
+});
+
 test('つまみ：ガラスのつまみが付いているときは、元の持ち上げる動きをしない', async () => {
   const w = page();
   global.requestAnimationFrame = (f) => setTimeout(f, 0);

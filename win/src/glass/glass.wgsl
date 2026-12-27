@@ -154,6 +154,11 @@ fn frosted_radial(q: vec2f, dq: f32, sigma: f32) -> vec3f {
   return backdrop(q + radial_bend(q, dq), lod);
 }
 
+// 上下の辺の細い線が、この点の中をどれだけ占めるか。線は画面の1点より細いので、点の真ん中の位置だけで明るさを決めると、
+// 角を回るところで光ったり消えたりしてギザギザに見える。点の幅ぶんを足し合わせて、どこを通っても同じ明るさにする。
+// d は縁からの距離、w は内側へ薄れる深さ（どちらも、点の幅を1とする）
+fn hair(d: f32, w: f32) -> f32 { return w * (exp(min(d + 0.5, 0.0) / w) - exp(min(d - 0.5, 0.0) / w)); }
+
 @fragment fn glass(v: V) -> @location(0) vec4f {
   if (v.pos.x < L.clip.x || v.pos.y < L.clip.y || v.pos.x > L.clip.z || v.pos.y > L.clip.w) { discard; }
   let local = (v.pos.xy - L.at.xy) / L.at.z;
@@ -176,8 +181,8 @@ fn frosted_radial(q: vec2f, dq: f32, sigma: f32) -> vec3f {
   }
   let outside_col = vec4f(0.0, 0.0, 0.0, 1.0 - dim1(1.0 - sh));
   // 細い線を引く板は、外側のにじみも半分にする。にじむ分だけ線が太く見えるため
-  let soft = select(aa, aa * 0.5, L.shadow.w > 0.0);
-  let mask = 1.0 - smoothstep(-soft, soft, dist);
+  let thin = L.shadow.w > 0.0;
+  let mask = select(1.0 - smoothstep(-aa, aa, dist), clamp(0.5 - dist / aa, 0.0, 1.0), thin);
   if (mask <= 0.0) { return outside_col * L.fade.x; }
 
   // 1枚板の真ん中は、曲がりも縁の光も届かない。面積の大半なので、ここで済ませて軽くする
@@ -325,9 +330,9 @@ fn frosted_radial(q: vec2f, dq: f32, sigma: f32) -> vec3f {
   // 底の縁の内側にたまる、あたたかい光
   glass += vec3f(1.0, 0.92, 0.86) * smoothstep(0.72, 0.98, deep) * low * L.top.z;
   // 縁の線
-  let line = select(smoothstep(-L.line.x - aa, -L.line.x + aa, dist), dir.y * dir.y * exp(min(dist, 0.0) / max(L.line.x, 1e-4)), L.shadow.w > 0.0);
+  let line = select(smoothstep(-L.line.x - aa, -L.line.x + aa, dist), dir.y * dir.y * hair(dist / aa, max(L.line.x / aa, 1e-3)), thin);
   var line_col = vec4f(1.0, 1.0, 1.0, L.line.y);
-  if (L.shadow.w > 0.0 && L.tint.w < 1.0 && line > 0.01) {
+  if (thin && L.tint.w < 1.0 && line > 0.01) {
     // すぐ外とすぐ内に明るい物があると、線がその色を拾って少し明るくなる。太さは変えない。
     // 色を塗り切ったカードは、止まると平らな四角で描くので、拾うと止まった瞬間に線の色が変わって見える
     let edge_at = local - dir * dist;
@@ -336,7 +341,9 @@ fn frosted_radial(q: vec2f, dq: f32, sigma: f32) -> vec3f {
     let lift = smoothstep(0.08, 0.45, bright);
     line_col = vec4f(mix(vec3f(1.0), near / max(bright, 1e-3), lift * 0.5), min(L.line.y * (1.0 + 0.5 * lift), 1.0));
   }
-  glass = mix(glass, line_col.rgb, line * line_col.a);
+  if (!thin) { glass = mix(glass, line_col.rgb, line * line_col.a); }
   if (L.extra.y > 0.0) { glass *= 1.0 - smoothstep(-L.at.w - aa, -L.at.w + aa, dist) * L.extra.y; }
-  return mix(outside_col, vec4f(clamp(glass, vec3f(0.0), vec3f(1.0)), 1.0), mask) * L.fade.x;
+  let body = mix(outside_col, vec4f(clamp(glass, vec3f(0.0), vec3f(1.0)), 1.0), mask);
+  // 細い線は、もう点の中の割合になっているので、板の端の割合を重ねてかけない
+  return mix(body, vec4f(line_col.rgb, 1.0), select(0.0, line * line_col.a, thin)) * L.fade.x;
 }

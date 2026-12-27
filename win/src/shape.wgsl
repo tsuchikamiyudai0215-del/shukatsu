@@ -68,6 +68,10 @@ fn sd(p: vec2f, half: vec2f, r: f32, n: f32) -> f32 {
   if (n < 2.5 && r > half.y * 0.9 && half.x > half.y) { return d + pill_end(p, half); }
   return d;
 }
+// 上下の辺の細い線が、この点の中をどれだけ占めるか。線は画面の1点より細いので、点の真ん中の位置だけで明るさを決めると、
+// 角を回るところで光ったり消えたりしてギザギザに見える。点の幅ぶんを足し合わせて、どこを通っても同じ明るさにする。
+// d は縁からの距離、w は内側へ薄れる深さ（どちらも、点の幅を1とする）。glass.wgsl と同じ式
+fn hair(d: f32, w: f32) -> f32 { return w * (exp(min(d + 0.5, 0.0) / w) - exp(min(d - 0.5, 0.0) / w)); }
 fn over(top: vec4f, under: vec4f) -> vec4f { return top + under * (1.0 - top.a); }
 
 @fragment fn fs(v: V) -> @location(0) vec4f {
@@ -95,18 +99,17 @@ fn over(top: vec4f, under: vec4f) -> vec4f { return top + under * (1.0 - top.a);
   let ring = clamp(d + w + 0.5, 0.0, 1.0) * step(1e-3, w);
   let lit = clamp(sd(p - vec2f(0.0, G.scale), half, r, v.shape.y) + 0.5, 0.0, 1.0);
   let rim = ring * v.edge.a;
-  // 上下の辺だけの細い線。角を回りながらゆっくり消える。濃さの落ち方はガラスの板（glass.wgsl）と同じ
+  col = over(vec4f(vec3f(lit * v.shape.z), lit * v.shape.z), col);
+  col = over(vec4f(v.edge.rgb * rim, rim), col) * cover;
+  // 上下の辺だけの細い線。角を回りながらゆっくり消える。もう点の中の割合になっているので、端の割合（cover）はかけない
   if (v.shape.w > 0.0) {
     let q = abs(p) - half + r;
     let m = max(q, vec2f(0.0));
     var g = select(m, m * m * m, v.shape.y > 2.5);
     if (g.x + g.y <= 0.0) { g = select(vec2f(1.0, 0.0), vec2f(0.0, 1.0), q.y > q.x); }
     let up = g.y / length(g);
-    let hair = up * up * exp(min(d, 0.0) / (HAIR_DEPTH * G.scale)) * v.shape.w;
-    col = over(vec4f(hair), col);
+    col = over(vec4f(up * up * hair(d, HAIR_DEPTH * G.scale) * v.shape.w), col);
   }
-  col = over(vec4f(vec3f(lit * v.shape.z), lit * v.shape.z), col);
-  col = over(vec4f(v.edge.rgb * rim, rim), col) * cover;
 
   if (v.shadow.z > 0.0) {
     let ds = sd(p - vec2f(0.0, v.shadow.y), half, r, v.shape.y);

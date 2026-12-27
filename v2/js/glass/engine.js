@@ -16,6 +16,7 @@
 // WebGL を失ったら、ページ全体に付けた見張り（scroll・pointer・key・テーマの MutationObserver など）を外す。作り直した engine と二重にならないようにする（off・watchers）。
 // sqRect の4乗根を pow の重ねから sqrt に替え、影の無い画素では caster を呼ばない（シェーダーの手間を減らす。見た目は同じ）。
 // tune.hairline で、縁の線を上下の辺だけの細い光にできるようにする（uHairline）。左右には出さず、板の色の差で形を見せる。
+// 細い線（hairline）の明るさは、画面の点の中を線が占める割合で決める（hair）。角で段が出ず、どの倍率でも同じ濃さになる。
 // 使わなくなったひと目の絵（glance の canvas・glanceOf・unlike）を外す。
 
 // Liquid Glass engine — one shared WebGL2 context that draws every glass surface on the
@@ -1223,6 +1224,11 @@ vec3 frostPicture() {
   return texture(uFrostPic, gl_FragCoord.xy * uFrostPass.zw).rgb;
 }
 
+// 就活ボード：上下の辺の細い線が、この点の中をどれだけ占めるか。線は画面の1点より細いので、点の真ん中の位置だけで明るさを決めると、
+// 角を回るところで光ったり消えたりしてギザギザに見える。点の幅ぶんを足し合わせて、どこを通っても同じ明るさにする。
+// d は縁からの距離、w は内側へ薄れる深さ（どちらも、点の幅を1とする）
+float hair(float d, float w) { return w * (exp(min(d + 0.5, 0.0) / w) - exp(min(d - 0.5, 0.0) / w)); }
+
 void main() {
   // The frost's own pass draws one texel for every uFrostPass.y pixels each way, and a little
   // past the rim, so that a pixel on the rim finds its neighbours in the picture.
@@ -1401,8 +1407,7 @@ void main() {
   // stops here, before the bevel, the bend and the light are worked out.
   float aa = max(fwidth(dist), 1e-4);
   // 就活ボード：細い線を引く板は、外側のにじみも半分にする。にじむ分だけ線が太く見えるため
-  float soft = uHairline > 0.0 ? aa * 0.5 : aa;
-  float mask = 1.0 - smoothstep(-soft, soft, dist);
+  float mask = uHairline > 0.0 ? clamp(0.5 - dist / aa, 0.0, 1.0) : 1.0 - smoothstep(-aa, aa, dist);
   // Past the line, the neighbour's own canvas draws the body: here only this glass's share of the
   // shadow the two cast together. Along the line the two canvases cross-fade over a few px: the
   // one beneath draws its glass a little past the line, and the one above fades in over it, so
@@ -1701,7 +1706,7 @@ void main() {
   glass += vec3(1.0, 0.92, 0.86) * smoothstep(0.72, 0.98, depth) * down * uCaustic * lit;
 
   // Bordered body (outline buttons): a flat line just inside the edge.
-  float lineHere = uHairline > 0.0 ? dir.y * dir.y * exp(min(dist, 0.0) / max(lineWidth, 1e-4)) : smoothstep(-lineWidth - aa, -lineWidth + aa, dist);
+  float lineHere = uHairline > 0.0 ? dir.y * dir.y * hair(dist / aa, max(lineWidth / aa, 1e-3)) : smoothstep(-lineWidth - aa, -lineWidth + aa, dist);
   if (uHairline > 0.0 && lineHere > 0.01) {
     // すぐ外とすぐ内に明るい物があると、線がその色を拾って少し明るくなる。太さは変えない
     float wide = log2(max(14.0 * uCssPx * uUnit, 1.0));
@@ -1712,9 +1717,10 @@ void main() {
     lineColor = mix(lineColor, near / max(bright, 1e-3), lift * 0.5);
     lineAlpha = min(lineAlpha * (1.0 + 0.5 * lift), 1.0);
   }
-  glass = mix(glass, lineColor, lineHere * lineAlpha);
+  if (uHairline <= 0.0) glass = mix(glass, lineColor, lineHere * lineAlpha);
   // An outline on the very edge, over that line: what is left of the line shows just inside it.
-  if (uOutlineWidth > 0.0) glass = mix(glass, uOutline.rgb, smoothstep(-uOutlineWidth - aa, -uOutlineWidth + aa, dist) * uOutline.a);
+  float outlined = uOutlineWidth > 0.0 ? smoothstep(-uOutlineWidth - aa, -uOutlineWidth + aa, dist) * uOutline.a : 0.0;
+  glass = mix(glass, uOutline.rgb, outlined);
   // The light on a bezel's rim (Glisse's, as iOS draws it): a line brightest at the very edge
   // and gone 1.22px in, slightly bowed. A light from the upper left lights the left side and the
   // top, its echo the right side and the bottom; it fades out over the corners between and is a
@@ -1727,6 +1733,8 @@ void main() {
   // ...and the line of a blob with its own glass, in its own shade.
   glass = mix(glass, vec3(uBlobLine.w), smoothstep(-uBlobLine.x - aa, -uBlobLine.x + aa, dist) * uBlobLine.y * own);
   vec4 col = mix(outsideCol, vec4(clamp(glass, 0.0, 1.0), 1.0), mask * cover);
+  // 就活ボード：細い線は、もう点の中の割合になっているので、板の端の割合（mask）を重ねてかけない
+  if (uHairline > 0.0) col = mix(col, vec4(lineColor, 1.0), lineHere * lineAlpha * cover * (1.0 - outlined));
   // Front layer (selected labels) sits on the frosted pill and fades as the lens clears.
   vec4 fg = texture(uFront, gl_FragCoord.xy / uSize) * mask * cover * uFrost * step(0.5, uTextured);
   outColor = fg + col * (1.0 - fg.a);
