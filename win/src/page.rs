@@ -7,7 +7,7 @@ use crate::glass::{Lens, Plate, Pointer, Spring};
 use crate::js::Host;
 use crate::layout::{Layout, NONE, Retext, What};
 use crate::text::{Fit, Texts};
-use crate::tree::{F_ACTBTN, F_CHIPROW, F_CHIPTRACK, F_COROW, F_DLGWRAP, F_GMENU, F_MERGING, F_ON, F_ROW, F_SHEET, F_SIDE, F_STRIPITEM, F_SW, F_TABBAR, F_TABSEG, F_TAB_OR_RADIO, F_WHEEL, F_WI, Kind, Map, Node, Tree, atom};
+use crate::tree::{F_ACCT, F_ACTBTN, F_CHIPROW, F_CHIPTRACK, F_COROW, F_DLGWRAP, F_GMENU, F_MERGING, F_ON, F_ROW, F_SHEET, F_SIDE, F_STRIPITEM, F_SW, F_TABBAR, F_TABSEG, F_TAB_OR_RADIO, F_WHEEL, F_WI, Kind, Map, Node, Tree, atom};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -656,6 +656,7 @@ impl Page {
             let p = self.plates.entry(id).or_insert_with(|| {
                 if flags & F_TABBAR != 0 { crate::glass::tabbar() }
                 else if flags & F_TABSEG != 0 { crate::glass::tabs() }
+                else if flags & F_ACCT != 0 { crate::glass::acct() }
                 else { crate::glass::plate_for(kind) }
             });
             if is_new {

@@ -518,6 +518,42 @@ test('起動時は端末の保存分を先に出し、裏で最新を取る。�
   R.stop();
 });
 
+test('起動してすぐ引っぱって更新しても、くるくるは1個だけ出す', async () => {
+  const R0 = await boot();
+  const cache = R0.w.localStorage.getItem('sk2_cache');
+  R0.stop();
+  const R = await boot({ ls: { sk2_cache: cache }, delay: () => 400, wait: false });
+  await until(() => R.rows().length);
+  const touch = (type, y) => {
+    const e = new R.w.Event(type, { bubbles: true, cancelable: true });
+    e.touches = y == null ? [] : [{ clientX: 50, clientY: y }];
+    R.d.body.dispatchEvent(e);
+  };
+  assert.equal(R.d.querySelectorAll('#ptr, .ptrRing').length, 0);
+  const s = R.$('#stale');
+  assert.ok(s.classList.contains('on'));
+  touch('touchstart', 10); touch('touchmove', 30); touch('touchmove', 200);
+  await until(() => s.classList.contains('pull'));
+  assert.match(s.style.transform, /56/);
+  assert.equal(+s.style.opacity, 1);
+  assert.equal(R.d.querySelectorAll('.spinner').length, 1);
+  touch('touchend');
+  assert.equal(s.classList.contains('pull'), false);
+  assert.equal(s.style.transform, '');
+  assert.ok(s.classList.contains('on') && s.classList.contains('spin'));
+  await until(() => !s.classList.contains('on'), 3000);
+
+  /* 少しだけ引いて離したときは、更新せずに戻す */
+  const n = R.calls.length;
+  touch('touchstart', 10); touch('touchmove', 30); touch('touchmove', 70);
+  await until(() => s.classList.contains('pull'));
+  assert.ok(+s.style.opacity < 1);
+  touch('touchend');
+  assert.equal(s.classList.contains('pull') || s.classList.contains('on'), false);
+  assert.equal(R.calls.length, n);
+  R.stop();
+});
+
 test('最新が取れなければ、保存分を出したまま「取得できませんでした」と出す', async () => {
   const R0 = await boot();
   const cache = R0.w.localStorage.getItem('sk2_cache');

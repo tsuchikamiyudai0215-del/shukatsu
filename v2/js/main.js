@@ -14,7 +14,7 @@ import { initPrefs, isLocal, externalOn, setMode, welcomed, welcomeUnset, setWel
 import * as storage from './storage.js';
 import * as sync from './sync/engine.js';
 import * as localDb from './local/db.js';
-import { toast, staleShow, staleHide, busy, isBusy, clearNoticeTimers } from './ui/notice.js';
+import { toast, staleShow, staleHide, stalePull, stalePullEnd, spinHide, busy, isBusy, clearNoticeTimers } from './ui/notice.js';
 import { initSheet, closeSheet, closeThen, dropSheet, isSheetOpen } from './ui/sheet.js';
 import { attachLiquid } from './ui/liquid.js';
 import { attachPressGlow } from './ui/glow.js';
@@ -874,37 +874,15 @@ function onStoreError(e) {
 // ============================================================
 
 function pullToRefresh() {
-  let y0 = 0, x0 = 0, pulling = false, watching = false, dist = 0, locked = false, shown = false, lastScroll = 0, raf = 0, resetTimer = 0;
-  let ptrEl = null, ringEl = null;
-  const el = () => {
-    if (!ptrEl || !ptrEl.isConnected) {
-      ptrEl = document.getElementById('ptr');
-      ringEl = ptrEl ? ptrEl.querySelector('.ptrRing') : null;
-    }
-    return ptrEl;
-  };
+  let y0 = 0, x0 = 0, pulling = false, watching = false, dist = 0, locked = false, lastScroll = 0, raf = 0;
   /* 指の動きは1コマに何回も届く。そのたびに書くと無駄なので、次の描画の前に1回だけ、そのときの距離で書く */
   const draw = () => {
     raf = 0;
-    if (!pulling) return;
-    const p = el(); if (!p) return;
-    shown = true;
-    const t = Math.min(1, dist / 90);
-    p.style.opacity = t.toFixed(2);
-    p.style.transform = 'translate3d(-50%,' + Math.min(56, dist * 0.6) + 'px,0) scale(' + (0.7 + t * 0.3).toFixed(2) + ')';
-    if (ringEl) ringEl.style.transform = 'rotate(' + dist * 3 + 'deg)';
+    if (pulling) stalePull(dist);
   };
   const reset = () => {
     if (raf) { cancelAnimationFrame(raf); raf = 0; }
-    if (!shown) return;
-    shown = false;
-    const p = el(); if (!p) return;
-    p.classList.remove('spin');
-    p.style.transition = 'opacity .3s var(--ease),transform .5s var(--spring)';
-    p.style.opacity = '0';
-    p.style.transform = 'translate3d(-50%,-40px,0) scale(.7)';
-    clearTimeout(resetTimer);
-    resetTimer = setTimeout(() => { p.style.transition = ''; }, 520);
+    stalePullEnd();
   };
   /* 普段のスクロール中に毎フレーム touchmove の処理が走らないよう、一番上から引き始めた間だけ見張りを付ける */
   const unwatchTouch = () => {
@@ -937,13 +915,11 @@ function pullToRefresh() {
     unwatchTouch();
     if (!pulling) return;
     pulling = false;
-    if (raf) { cancelAnimationFrame(raf); raf = 0; }
-    /* 普通のタップなど、リングを一度も動かしていないときは reset でスタイルを書き換えない */
-    if (!(dist > 110 && locked && hasConfig())) { reset(); return; }
-    const p = el();
-    if (p) { shown = true; p.classList.add('spin'); p.style.opacity = '1'; p.style.transform = 'translate3d(-50%,40px,0) scale(1)'; }
-    if (await refresh(true)) toast('最新に更新しました。', true);
     reset();
+    if (!(dist > 110 && locked && hasConfig())) return;
+    staleShow();
+    if (await refresh(true)) toast('最新に更新しました。', true);
+    else spinHide();
   };
   listen(window, 'scroll', () => { lastScroll = Date.now(); }, { passive: true });
   listen(document, 'touchstart', (e) => {

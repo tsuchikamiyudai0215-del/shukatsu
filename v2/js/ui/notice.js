@@ -77,6 +77,7 @@ export function staleShow(msg) {
   if (!el) return;
   clearTimeout(staleTimer);
   clearTimeout(staleReset);
+  if (msg) stalePullEnd();
   if (msg) bodyOf(el).textContent = msg; else setHtml(bodyOf(el), SPIN);
   el.classList.toggle('spin', !msg);
   el.style.borderColor = msg ? 'rgba(255,69,58,.5)' : '';
@@ -90,11 +91,47 @@ export function staleHide() {
   clearTimeout(staleTimer);
   el.classList.remove('on');
   clearTimeout(staleReset);
+  /* 引いている途中に裏の取り直しが済んでも、指についている丸は消さない */
+  if (el.classList.contains('pull')) return;
   staleReset = setTimeout(() => {
     bodyOf(el).textContent = '';
     el.classList.add('spin');
     el.style.borderColor = '';
   }, 320);
+}
+
+/* 引っぱって更新。更新中のくるくると同じ丸を、引いた分だけ下げる。別の丸にすると、起動してすぐ引いたときに2個並ぶ */
+export function stalePull(dist) {
+  const el = document.getElementById('stale');
+  if (!el) return;
+  const on = el.classList.contains('on');
+  /* 取れなかった知らせを出している間は、読めるように残す */
+  if (on && !el.classList.contains('spin')) return;
+  clearTimeout(staleReset);
+  if (!el.querySelector('.spinner')) setHtml(bodyOf(el), SPIN);
+  el.classList.add('spin', 'pull');
+  el.style.borderColor = '';
+  /* もう回っているときは、濃さも大きさもそのままで、下がるだけにする */
+  const t = on ? 1 : Math.min(1, dist / 90);
+  el.style.opacity = t.toFixed(2);
+  el.style.transform = 'translate3d(-50%,' + Math.min(56, dist * 0.6).toFixed(1) + 'px,0) scale(' + (0.7 + t * 0.3).toFixed(2) + ')';
+  el.querySelector('.spinner').style.transform = 'rotate(' + dist * 3 + 'deg)';
+}
+
+/* 指を離した。あとは CSS の動きで、回っているなら上の決まった場所へ、そうでなければ画面の外へ戻る */
+export function stalePullEnd() {
+  const el = document.getElementById('stale');
+  if (!el || !el.classList.contains('pull')) return;
+  el.classList.remove('pull');
+  el.style.opacity = el.style.transform = '';
+  const s = el.querySelector('.spinner');
+  if (s) s.style.transform = '';
+}
+
+/* くるくるだけを引っこめる。取れなかった知らせが出ていたら残す */
+export function spinHide() {
+  const el = document.getElementById('stale');
+  if (el && el.classList.contains('spin')) staleHide();
 }
 
 export function busy(on) {

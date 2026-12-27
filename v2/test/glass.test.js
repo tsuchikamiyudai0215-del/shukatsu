@@ -183,6 +183,9 @@ test('ガラス：表どおりに付き、部品が消えたら外れる', async
   assert.equal(tabseg.firstElementChild.tagName, 'CANVAS');
   /* ひとつで立つボタンは、近くのガラス（シートの後ろのタイルなど）と溶け合わせない。溶けると端が尖る */
   for (const sel of ['.primary .big', '#mypage', '.gh', '.sideclose', '.acct']) assert.ok(sheet.querySelector(sel).hasAttribute('data-glass-alone'), sel);
+  /* アカウントのボタンは、隣の区分の溝と同じ濃さで透かす。灰色が濃いと、ここだけ板に見える */
+  const ac = log.layer.find((l) => l.host === sheet.querySelector('.acct')).props;
+  assert.ok(ac.tint === seg.props.tint && !ac.blur);
   /* 塗りの無いボタンは文字を白にそろえる印。data-glass-tone はライブラリが書き換えるので使わない */
   assert.ok(sheet.querySelector('.gh').hasAttribute('data-glass-plain'));
   assert.ok(log.sw.includes(sheet.querySelector('input.sw')));

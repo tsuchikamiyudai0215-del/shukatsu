@@ -117,6 +117,8 @@ const TRACK: Look = Look { color: [22.0 / 255.0; 3], tint: 0.73, blur: 0.0, line
 pub fn tabbar() -> Plate { Plate::new(Look { crisp: true, ..TRACK }, None) }
 /// 詳細のタブ。中身が下をくぐるので、文字が重なって読めなくならないようによくぼかす
 pub fn tabs() -> Plate { Plate::new(TRACK, None) }
+/// アカウントの丸いボタン。隣の区分の溝と同じ色と濃さで透かす。ふつうのボタンの灰色だと、並んだときにここだけ透けていない板に見える
+pub fn acct() -> Plate { Plate::new(Look { glow: 0.0, ..TRACK }, None) }
 /// 部品の種類ごとの板
 pub fn plate_for(k: crate::tree::Kind) -> Plate {
     use crate::tree::Kind;
@@ -629,6 +631,11 @@ mod tests {
             assert!(g.tint[3] > 0.6 && g.tint[0] > 0.08, "線がほぼ無いので、板の灰色で形を見せる");
         }
         assert_eq!(chosen([0.0, 0.0, 88.0, 37.0], 1.0).blur[2], 0.0);
+    }
+    #[test]
+    fn アカウントのボタンは隣の溝と同じ濃さ() {
+        let of = |mut p: Plate| { p.rect = [0.0, 0.0, 47.0, 47.0]; p.glass(1.0, Pointer { x: 0.0, y: 0.0, mix: 0.0 }).tint };
+        assert_eq!(of(acct()), of(plate_for(crate::tree::Kind::Bar)));
     }
     #[test]
     fn 色つきのボタンだけ横の縁も光る() {

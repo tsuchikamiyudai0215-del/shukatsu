@@ -55,6 +55,7 @@ pub const F_SIDE: u32 = 1 << 18;
 pub const F_TABBAR: u32 = 1 << 19;
 pub const F_TAB_OR_RADIO: u32 = 1 << 20;
 pub const F_CRISP_SVG: u32 = 1 << 21;
+pub const F_ACCT: u32 = 1 << 22;
 
 #[derive(Default, Debug)]
 pub struct Node {
@@ -229,7 +230,7 @@ fn mark(n: &mut Node) {
 
 fn compute_flags(n: &Node) -> u32 {
     struct Atoms {
-        classes: [(Atom, u32); 18],
+        classes: [(Atom, u32); 19],
         side: Atom,
         tabbar: Atom,
         role: Atom,
@@ -239,7 +240,7 @@ fn compute_flags(n: &Node) -> u32 {
         static A: Atoms = Atoms {
             classes: [
                 (atom("wi"), F_WI), (atom("chiptrack"), F_CHIPTRACK), (atom("sw"), F_SW),
-                (atom("tabseg"), F_TABSEG), (atom("actbtn"), F_ACTBTN), (atom("merging"), F_MERGING),
+                (atom("tabseg"), F_TABSEG), (atom("acct"), F_ACCT), (atom("actbtn"), F_ACTBTN), (atom("merging"), F_MERGING),
                 (atom("on"), F_ON), (atom("row"), F_ROW), (atom("coRow"), F_COROW),
                 (atom("stripitem"), F_STRIPITEM), (atom("pcard"), F_PCARD), (atom("card"), F_CARD),
                 (atom("sheet"), F_SHEET), (atom("gmenu"), F_GMENU), (atom("dlgwrap"), F_DLGWRAP),

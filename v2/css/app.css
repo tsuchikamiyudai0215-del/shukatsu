@@ -133,7 +133,7 @@
   }
   /* 正円はただの円。ピル（丸い端）は、直線から少しずつ曲がり始める形にする。ただの半円だと、つなぎ目でがくっと折れて見える。
      値は、ガラスのピル（js/glass/engine.js の pillEnd。iPhone のバーを測った形）にいちばん近い丸み。squircle だと端が平たくなる */
-  .acct,.sideclose,#ptr,.slide-knob,.fclear,.ab-drop,#stale.spin{corner-shape:round}
+  .acct,.sideclose,.slide-knob,.fclear,.ab-drop,#stale.spin{corner-shape:round}
   .tabbar,.seg,.pill,.stripitem,.chiprow button,.gh,.btngroup,.tabseg,.big,
   .tabbar button,.seg button,.tabseg button,.btngroup > button,.lane > .accord-btn,
   .slide,.slide-fill,.rq,.rfoot button,.dlg-btns .big,.qbud,.gneck,#toast,#stale,
@@ -522,7 +522,7 @@ input[type="date"],input[type="time"]{
 /* 隣のつまみの溝と同じ高さの正円にする。端末の字の高さで片方だけ変わらないよう、どちらも --seg-h で決める */
 .acct{flex:none;width:var(--seg-h);height:var(--seg-h);padding:0;border-radius:var(--r-chip);position:relative;cursor:pointer;
   display:inline-flex;align-items:center;justify-content:center;color:var(--text);
-  background:rgba(255,255,255,.09) padding-box;border:1px solid transparent;box-shadow:var(--hair);
+  background:rgba(255,255,255,.05) padding-box;border:1px solid transparent;box-shadow:var(--hair);
   transition:transform .42s var(--spring)}
 .acct:active{transform:scale(.9);transition:transform .1s var(--press)}
 .acct svg{width:22px;height:22px;display:block}
@@ -915,14 +915,7 @@ input[type="date"],input[type="time"]{
   border:1px solid transparent;border-radius:999px;padding:12px 20px;font-size:13px;font-weight:500;
   box-shadow:var(--hair),var(--glass-drop-lg);transition:opacity .3s var(--ease),transform .58s var(--spring);max-width:88vw}
 #toast.on{opacity:1;transform:translate3d(-50%,0,0) scale(1)}
-#ptr{position:fixed;top:calc(6px + env(safe-area-inset-top));left:50%;will-change:transform,opacity;
-  transform:translate3d(-50%,-40px,0) scale(.7);opacity:0;z-index:var(--z-notice);pointer-events:none;
-  width:34px;height:34px;border-radius:17px;display:flex;align-items:center;justify-content:center;
-  background:var(--chrome);background-clip:padding-box;border:1px solid transparent;box-shadow:var(--hair),var(--glass-edge)}
-.ptrRing{width:15px;height:15px;border-radius:50%;
-  border:2px solid rgba(255,255,255,.28);border-top-color:#fff}
-#ptr.spin .ptrRing{animation:ptrSpin .7s linear infinite}
-@keyframes ptrSpin{to{transform:rotate(360deg)}}
+@keyframes spin{to{transform:rotate(360deg)}}
 #stale{position:fixed;top:calc(8px + env(safe-area-inset-top));left:50%;
   transform:translate3d(-50%,-14px,0);opacity:0;pointer-events:none;z-index:var(--z-notice);
   background:linear-gradient(180deg, rgba(44,44,44,.98) 0%, rgba(24,24,24,.99) 100%);
@@ -930,10 +923,11 @@ input[type="date"],input[type="time"]{
   padding:6px 16px;font-family:var(--mono);font-size:10px;letter-spacing:.1em;color:var(--muted);
   box-shadow:var(--hair),var(--glass-edge);transition:opacity .3s var(--ease),transform .5s var(--spring)}
 #stale.on{opacity:1;transform:translate3d(-50%,0,0)}
-/* 更新中は、引っぱって更新の印と同じ大きさの丸に、くるくるだけを出す。見えない間は回さない */
+/* 更新中は、丸の中にくるくるだけを出す。引っぱって更新の印も同じ丸で、引いている間は指についてくる。見えない間は回さない */
 #stale.spin{width:34px;height:34px;padding:0;display:flex;align-items:center;justify-content:center}
 .spinner{width:18px;height:18px;display:block}
-#stale.on .spinner{animation:ptrSpin .8s linear infinite}
+#stale.on .spinner{animation:spin .8s linear infinite}
+#stale.pull{transition:none}
 #busy{position:fixed;inset:0;background:rgba(0,0,0,.72);
   display:none;align-items:center;justify-content:center;z-index:var(--z-busy);
   font-family:var(--mono);font-size:11px;color:var(--muted);letter-spacing:.2em}
@@ -1239,7 +1233,9 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 
 /* ボタンのガラスは、後ろが明るく見えても同じ暗い灰色にそろえる（ライブラリは後ろの面の明るさで白いガラスを選ぶ。
    シートの中の半透明の白いまとまりの上だと、白いガラスになって文字が読めなくなる）。灰色は「探す」のボタンに合わせた */
-.glass-on .gh,.glass-on .acct,.glass-on .big,.glass-on .sideclose{--glass-tint:var(--n-5)}
+.glass-on .gh,.glass-on .big,.glass-on .sideclose{--glass-tint:var(--n-5)}
+/* アカウントのボタンは、隣の区分の溝と同じ色（glass.js の REST_COLOR） */
+.glass-on .acct{--glass-tint:#161616}
 /* タブの溝（下のタブバー・区分・詳細のタブ）は黒に近い紺。押した光は色を足さずにガラスの下の色を明るくするので、
    紺にしておくと青紫に光る（無彩色の黒だと灰色に光る）。ふだんの薄さでは黒と見分けがつかない。
    タブバーは押すと 0.94 まで濃くして（glass.js の deepenOnPress）、記録の灰色のカードの上でも白っぽく光らないようにする */

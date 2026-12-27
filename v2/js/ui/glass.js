@@ -77,7 +77,7 @@ const TOAST_SLACK = { x: 96, y: 240, fixedWidth: true };
  * 繰り返し並ぶ一覧の行（.row・.coRow）はガラスにしない（CSS の平らな材質。app.css）
  */
 /* 各層より手前にある部品。背景として写す必要がなく、それらのスクロールで下層のガラスが撮り直されないように外す */
-const TOP_EXCEPT = '#toast, #stale, #ptr, #busy';
+const TOP_EXCEPT = '#toast, #stale, #busy';
 const MENU_EXCEPT = '.dlgwrap, ' + TOP_EXCEPT;
 const SHEET_EXCEPT = '.gmenu, .gneck, ' + MENU_EXCEPT;
 const BAR_EXCEPT = '.sheet, ' + SHEET_EXCEPT;
@@ -126,7 +126,7 @@ const sheetSlack = () => cachedSlack || (updateSlack(), cachedSlack);
  * 詳細などのシートも写さない。写すと、シートを閉じたあともカードの中にシートの数字や明るさがしばらく残って、残像に見える。
  * 開いた一覧と確認のポップアップも、同じ理由で写さない
  */
-const CARD_EXCEPT = '.row, .hero, .stripitem, .pcard, .chips, #tabbar, #ptr, #stale, #toast, #busy, #sheet, #side, .sheet, .gmenu, .gneck, .dlgwrap';
+const CARD_EXCEPT = '.row, .hero, .stripitem, .pcard, .chips, #tabbar, #stale, #toast, #busy, #sheet, #side, .sheet, .gmenu, .gneck, .dlgwrap';
 /*
  * L3 の曲がり（refraction・bendDepth）は L1 より弱めて、手前の操作の部品が主役に見えるようにする
  */
@@ -311,8 +311,9 @@ const RULES = [
   /* L1：進むボタン（Action Button）。矢印（data-glass-drop）がしずくとして離れ、押すと本体に溶け込む。1画面に1つだけ */
   { sel: '.big.actbtn', kind: 'layer', look: 'button', alone: true, wire: meltOnPress, props: (el, accent) => ACTION(el, accent) },
   { sel: '.sideclose, .gh', kind: 'layer', look: 'button', alone: true, props: (el) => L1.button(el) },
-  /* 後ろはいつもページの地だけなので、写さずに済ませる（シートの中をスクロールするたびに撮り直しになるため） */
-  { sel: '.acct', kind: 'layer', look: 'button', alone: true, props: () => ({ ...L1.button(), except: BAR_EXCEPT, plainBackdrop: true }) },
+  /* 隣の区分の溝と同じ色と濃さで透かす。ふつうのボタンの灰色だと、並んだときにここだけ透けていない板に見える。
+     後ろはいつもページの地だけなので、写さずに済ませる（シートの中をスクロールするたびに撮り直しになるため） */
+  { sel: '.acct', kind: 'layer', look: 'button', alone: true, props: () => ({ ...L1.button(), tint: REST_TINT, blur: 0, except: BAR_EXCEPT, plainBackdrop: true }) },
   /* L1：まとまった操作はガラス1枚に（Button Group）。中のボタンは素のまま並べ、どれを押しても全体がふくらむ */
   { sel: '.btngroup', kind: 'layer', look: 'button', alone: true, props: (el) => L1.button(el) },
   /*
