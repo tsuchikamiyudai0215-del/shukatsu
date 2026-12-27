@@ -331,6 +331,24 @@ mod tests {
     }
 
     #[test]
+    fn 小窓は閉じる動きのあいだ残り_終わったら消える() {
+        let store = Rc::new(RefCell::new(Store::memory()));
+        store.borrow_mut().set("sk2_welcomed".into(), "1".into());
+        let (js, _) = blind(store.clone());
+        js.start(Some(0));
+        wait(&js, 700);
+        js.eval("import('./js/ui/dialog.js').then((m) => m.ask({ title: '消しますか？' }))", "小窓");
+        wait(&js, 100);
+        assert_eq!(js.ask("document.querySelectorAll('.dlgwrap').length"), "1");
+        js.eval("document.querySelector('.dlg .dlg-no').click()", "閉じる");
+        assert_eq!(js.ask("document.querySelectorAll('.dlgwrap.out').length"), "1");
+        wait(&js, 400);
+        assert_eq!(js.ask("document.querySelectorAll('.dlgwrap').length"), "0");
+        assert_eq!(*js.errors.borrow(), Vec::<String>::new());
+        js.close();
+    }
+
+    #[test]
     fn 今のアプリのコードがそのまま動き端末に残る() {
         let store = Rc::new(RefCell::new(Store::memory()));
         store.borrow_mut().set("sk2_welcomed".into(), "1".into());

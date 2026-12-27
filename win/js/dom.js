@@ -328,6 +328,37 @@
     focus() { if (this._canFocus()) setFocus(this); }
     blur() { if (active === this) setFocus(null); }
     click() { press(this, {}); }
+    /* 画面のコードは animate があるかで「動かせる画面か」を見分ける。無いと、一覧や小窓が閉じる動きを待たずに消える。
+       動きそのものは CSS が受け持ち、ここで動かすのは折りたたみの高さだけなので、px の2つの値の間だけを扱う */
+    animate([a, b], o) {
+      const from = N.now(), at = curve(o.easing), keys = Object.keys(a), was = keys.map((k) => this.style[k] || '');
+      const put = (k) => keys.forEach((p) => { const x = parseFloat(a[p]), y = parseFloat(b[p]); this.style[p] = (x + (y - x) * k) + 'px'; });
+      const end = (tell) => { over = true; keys.forEach((p, i) => { this.style[p] = was[i]; }); if (tell) tell(); };
+      let over = false;
+      const step = () => {
+        if (over) return;
+        const t = (N.now() - from) / o.duration;
+        if (t >= 1 || !this.isConnected) { end(me.onfinish); return; }
+        put(at(Math.max(0, t)));
+        G.requestAnimationFrame(step);
+      };
+      const me = { onfinish: null, oncancel: null, cancel() { if (!over) end(me.oncancel); } };
+      put(0);
+      G.requestAnimationFrame(step);
+      return me;
+    }
+  }
+  /* cubic-bezier(x1,y1,x2,y2) の、時間 t での進み具合 */
+  function curve(s) {
+    const p = (/^cubic-bezier\((.+)\)$/.exec(s || '') || [])[1];
+    if (!p) return (t) => t;
+    const [x1, y1, x2, y2] = p.split(',').map(Number);
+    const on = (a, b, u) => 3 * a * u * (1 - u) * (1 - u) + 3 * b * u * u * (1 - u) + u * u * u;
+    return (t) => {
+      let lo = 0, hi = 1;
+      for (let i = 0; i < 20; i++) { const m = (lo + hi) / 2; if (on(x1, x2, m) < t) lo = m; else hi = m; }
+      return on(y1, y2, (lo + hi) / 2);
+    };
   }
   const reflect = (names) => names.forEach(([prop, attr]) => Object.defineProperty(Element.prototype, prop, {
     get() { return this._attrs[attr || prop] || ''; }, set(v) { this.setAttribute(attr || prop, v); }, configurable: true
@@ -758,7 +789,8 @@
     cancelAnimationFrame: (id) => { frames = frames.filter((f) => f.id !== id); },
     queueMicrotask: (fn) => { Promise.resolve().then(fn); },
     matchMedia: (q) => { const m = new EventTarget(); m.media = q; m.matches = askMedia(q); media.push(m); return m; },
-    getComputedStyle: () => ({ getPropertyValue: () => '', display: '', position: '' }),
+    /* paddingTop は、折りたたみが閉じきったときの高さを出すのに使う。中身の始まる所までの幅を返す */
+    getComputedStyle: (el) => ({ getPropertyValue: () => '', display: '', position: '', get paddingTop() { const k = el.firstElementChild; return (k ? k.getBoundingClientRect().top - el.getBoundingClientRect().top : 0) + 'px'; } }),
     scrollTo: (a, b) => { const o = typeof a === 'object' ? a : { left: a, top: b }; flush(); N.scroll(0, -1, o.top || 0, o.behavior === 'smooth'); },
     fetch,
     btoa: (s) => { let o = ''; for (let i = 0; i < s.length; i += 3) { const a = s.charCodeAt(i), b = s.charCodeAt(i + 1), c = s.charCodeAt(i + 2); o += B64[a >> 2] + B64[((a & 3) << 4) | (b >> 4)] + (i + 1 < s.length ? B64[((b & 15) << 2) | (c >> 6)] : '=') + (i + 2 < s.length ? B64[c & 63] : '='); } return o; },
