@@ -154,7 +154,7 @@ const MENU = () => {
 const KNOB = () => ({ material: 'clear', tint: 0.86, blur: 6, pull: false, except: TOP_EXCEPT });
 /** 進むボタン（Action Button）。矢印をしずくにして本体から離しておき、押すと本体に溶け込む */
 const ACTION = (el, accent) => {
-  /* 保存で描き直したとき（detail.js が中身の動きを止めている）は、しずくも最初から離しておく。毎回くっついた形から離れ直すと、押していないのに動いて見える。
+  /* 保存で描き直したとき（views/detail/paint.js が中身の動きを止めている）は、しずくも最初から離しておく。毎回くっついた形から離れ直すと、押していないのに動いて見える。
      止めているかは animationName で見る。まとめ書きの animation は、Safari だと none ではなく auto と返る */
   const pane = el.closest('.tab-pane');
   return { ...(accent ? L1.accent() : L1.button(el)), droplet: 'apart', settled: !!pane && pane.style.animationName === 'none' };

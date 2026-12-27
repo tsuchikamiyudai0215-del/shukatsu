@@ -641,7 +641,7 @@ test('開いた一覧の板：角の丸みは動かさず、縦横同じ倍率�
 });
 
 test('スクロールバー：縦は細い丸いつまみ、横はどこでも出さない', () => {
-  const css = fs.readFileSync(path.join(__dirname, '../css/app.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const css = fs.readFileSync(path.join(__dirname, '../css/app.css'), 'utf8').replace(/\r\n/g, '\n').replace(/\/\*[\s\S]*?\*\//g, '');
   /* Edge・Chrome は scrollbar-width があると ::-webkit-scrollbar を無視して太くなるので、標準の指定は Firefox 向けの囲みの中だけ */
   const ff = css.indexOf('@supports not selector(::-webkit-scrollbar){');
   assert.ok(ff > 0);

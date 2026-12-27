@@ -1,6 +1,60 @@
 /*
  * ページから読み込む入口。main.js は読み込んだだけでは動かないので（テストで起動し直すため）、ここで始める。
  */
+
+/* 起動で使うファイルを、ここで全部並べて読む。iPhone の Safari と同じ種類のブラウザは、読み込みを1段たどるごとに
+   待ちが入るので、main.js から順にたどらせると、ファイルを分けた分だけ起動が遅くなる。
+   漏れても動くが遅くなるので、test/structure.test.js がそろっているかを見る */
+import './storage.js';
+import './state.js';
+import './prefs.js';
+import './sync/merge.js';
+import './local/db.js';
+import './local/records.js';
+import './local/companies.js';
+import './local/events.js';
+import './local/backend.js';
+import './api.js';
+import './store.js';
+import './logo/state.js';
+import './logo/domain.js';
+import './logo/find.js';
+import './html.js';
+import './logo/show.js';
+import './logo/save.js';
+import './logo.js';
+import './ui/notice.js';
+import './ui/sheet.js';
+import './ui/glow.js';
+import './format.js';
+import './views/list/lanes.js';
+import './views/list/parts.js';
+import './views/list/chips.js';
+import './views/list/countdown.js';
+import './views/list/filter.js';
+import './views/list/paint.js';
+import './views/list.js';
+import './app/run.js';
+import './app/mods.js';
+import './app/cloud.js';
+import './app/splash.js';
+import './app/tick.js';
+import './app/panes.js';
+import './ui/liquid.js';
+import './app/shell.js';
+import './ui/editing.js';
+import './app/gate.js';
+import './app/detail-sync.js';
+import './app/render.js';
+import './app/refresh.js';
+import './app/startup.js';
+import './app/connect.js';
+import './app/actions.js';
+import './app/events.js';
+import './app/pull.js';
+import './app/keyboard.js';
+import './app/resume.js';
+
 import { start } from './main.js';
 
 const app = start();

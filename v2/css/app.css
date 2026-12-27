@@ -401,7 +401,7 @@ input,textarea{-webkit-user-select:text;user-select:text}
 /* スマホの詳細は、カードが下から出てくる動きだけにする。見出しと中身まで同時に動かすと、出てくる動きが引っかかる。
    中身が横から入る動きは、タブを切り替えたとき（swap）だけ。PC の右パネルは出てくる動きが無いので、見出しと中身を動かす */
 .sheet .card .card-head,.sheet .card .tab-pane{animation:none}
-/* タブを切り替えたら、swap と swap-b を交互に付ける（detail.js）。名前の違う動きに替わるので、付け直しのたびに最初から流れる。
+/* タブを切り替えたら、swap と swap-b を交互に付ける（views/detail/paint.js）。名前の違う動きに替わるので、付け直しのたびに最初から流れる。
    流し直しのために見た目の計算を強制しなくて済む。中身はどちらも tabPaneIn と同じ */
 .tab-pane.swap,.sheet .card .tab-pane.swap{animation:tabPaneInA .42s var(--spring) both}
 .tab-pane.swap-b,.sheet .card .tab-pane.swap-b{animation:tabPaneInB .42s var(--spring) both}
@@ -730,7 +730,7 @@ input[type="date"],input[type="time"]{
 @supports (content-visibility:hidden){
   .view-stash{display:block;content-visibility:hidden;height:0;overflow:clip;pointer-events:none}
 }
-/* filt-in と filt-in-b は同じ動き。名前の違う動きを交互に付けると、付け直しのたびに最初から流れる（list.js の applyFilter） */
+/* filt-in と filt-in-b は同じ動き。名前の違う動きを交互に付けると、付け直しのたびに最初から流れる（views/list/filter.js の applyFilter） */
 /* 浮き上がる見出しと先頭の数枚だけを動いている間だけ別の層にして、ページ全体（数千px）の塗り直しを防ぐ */
 .view .lanes.filt-in .lane:not(.is-filt-hidden) > .lab,
 .view .lanes.filt-in .lane:not(.is-filt-hidden) > .accord-btn{
@@ -1207,7 +1207,7 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 .glass-sw[data-glass-ready] input.sw{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;cursor:pointer}
 /* お知らせの文字の箱（js/ui/notice.js）。並び方は変えない */
 .nbody{display:contents}
-/* 詳細の中身の箱（js/views/detail.js）。カードの先頭のガラスの canvas を残すために分けただけで、並び方は変えない */
+/* 詳細の中身の箱（js/views/detail/paint.js）。カードの先頭のガラスの canvas を残すために分けただけで、並び方は変えない */
 .dbody{display:contents}
 .glass-on #toast[data-tone][data-glass-ready] .nbody::before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;
   margin-right:9px;vertical-align:1px;background:var(--go)}
@@ -1520,7 +1520,7 @@ details.acc.acc-moving:not(.acc-closing) > :not(summary){animation:optIn .36s va
 .netlog > summary::after{margin-left:6px}
 
 /* ---------- 進むボタン（Action Button）---------- */
-/* 矢印は本体から離れたしずく。押すと本体に溶け込んでから進む（main.js が 0.24 秒待つ） */
+/* 矢印は本体から離れたしずく。押すと本体に溶け込んでから進む（js/app/events.js が 0.24 秒待つ） */
 .big.actbtn{position:relative;display:flex;align-items:center;justify-content:center;padding-left:52px;padding-right:52px}
 .ab-l{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ab-drop{position:absolute;right:6px;top:50%;width:36px;height:36px;margin-top:-18px;border-radius:50%;

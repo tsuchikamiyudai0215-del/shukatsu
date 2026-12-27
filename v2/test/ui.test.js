@@ -2254,7 +2254,7 @@ test('起動の幕は、ガラスの用意を待ってから外す。用意が�
   await until(() => !R.$('#splash'), 1500);
   assert.equal(R.$('#splash'), null);
   R.stop();
-  const src = fs.readFileSync(path.join(__dirname, '..', 'js', 'main.js'), 'utf8');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'js', 'app', 'splash.js'), 'utf8');
   assert.match(src, /SPLASH_WAIT_MS = 500;/);
   assert.match(src, /setTimeout\(off, glass \? SPLASH_WAIT_MS : 0\)/);
 });

@@ -95,7 +95,7 @@ function onKey(e) {
   const c = cur;
   if (!c) return;
   if (e.key === 'Escape') {
-    /* シートの Esc（main.js）まで届くと、一覧と一緒にシートも閉じるので止める */
+    /* シートの Esc（app/events.js）まで届くと、一覧と一緒にシートも閉じるので止める */
     e.preventDefault();
     e.stopPropagation();
     closeMenu('escape');

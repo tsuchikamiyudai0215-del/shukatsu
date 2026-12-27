@@ -10,7 +10,7 @@ const { pathToFileURL } = require('node:url');
 global.Domain = require('../shared/domain.js');
 
 const imp = (p) => import(pathToFileURL(path.join(__dirname, p)).href);
-let db, backend, merge, sync, transfer, e2ee, W, D1;
+let db, backend, newId, merge, records, sync, transfer, e2ee, W, D1;
 /* 実際に決めてある同期先。テストの間は空にして、作り物の同期先を使う */
 let REAL_ENDPOINTS;
 
@@ -42,7 +42,9 @@ const serverRows = () => ENV.DB.raw.prepare('SELECT * FROM records').all();
 test.before(async () => {
   db = await imp('../js/local/db.js');
   backend = await imp('../js/local/backend.js');
+  newId = (await imp('../js/local/records.js')).newId;
   merge = await imp('../js/sync/merge.js');
+  records = await imp('../js/sync/records.js');
   sync = await imp('../js/sync/engine.js');
   REAL_ENDPOINTS = sync.SYNC_ENDPOINTS.splice(0);
   transfer = await imp('../js/local/transfer.js');
@@ -578,7 +580,7 @@ test('監査 M3：別のタブが書いた分を、同期で消さない', async
   /* タブ2が同じ保存領域に書く（このタブの読み込み済みの中身は古いまま） */
   db.outbox();
   const j = JSON.parse(window.localStorage.getItem('sk2_db'));
-  const id = backend.newId();
+  const id = newId();
   j.recs.push({ id, kind: 'c', data: Domain.create(id, { name: 'タブ2の会社', stage: 'ES' }), updated_at: Date.now(), deleted_at: null, sut: 0, dirty: true });
   window.localStorage.setItem('sk2_db', JSON.stringify(j));
   await sync.syncNow('test');
@@ -799,13 +801,13 @@ test('再監査 R-M2：重なったパスワードがあっても、パスワー
   use('A');
   const c = api('addCompany', { name: '重なり', stage: 'ES', pw: 'one' }).company;
   /* 同期で入ってきた2件目のつもり */
-  const id = backend.newId();
+  const id = newId();
   db.put('p', id, { id, companyId: c.id, pw: 'two' });
   api('setPassword', { id: c.id, pw: '' });
   assert.equal(recsOf().filter((r) => r.kind === 'p' && !r.deleted_at).length, 0);
-  const id2 = backend.newId();
+  const id2 = newId();
   db.put('p', id2, { id: id2, companyId: c.id, pw: 'three' });
-  const id3 = backend.newId();
+  const id3 = newId();
   db.put('p', id3, { id: id3, companyId: c.id, pw: 'four' });
   api('deleteCompany', { id: c.id });
   assert.ok(recsOf().every((r) => r.deleted_at));
@@ -858,7 +860,7 @@ test('総点検：前の同期の返事を待つ間に別の同期キーへつ�
   await new Promise((r) => setTimeout(r, 30));
   /* 返事が来る前に「統合」でつなぎ替える（joinSync と同じ順） */
   db.reset();
-  db.markAllDirty();
+  records.markAllDirty();
   sync.setSync(EP, key2);
   const second = sync.syncNow();
   hold();

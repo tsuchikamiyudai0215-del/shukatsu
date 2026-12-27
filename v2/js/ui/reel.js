@@ -12,6 +12,7 @@
  */
 import { html, join } from '../html.js';
 import { openMenu, closeMenu, menuEl } from './popover.js';
+import { canStage } from './stage.js';
 
 /** 1項目の高さ（CSS の --item と同じ）と、見せる段の数 */
 export const ITEM = 36;
@@ -228,7 +229,7 @@ export function openReel(btn) {
      前の日も後回しにすると、足したときに位置をずらすことになり、回している途中の輪が止まってしまう */
   const first = Math.min(today, pick) - 60;
   const end = Math.max(today, pick) + 540;
-  const canDefer = typeof document.body.animate === 'function' && typeof requestAnimationFrame === 'function';
+  const canDefer = canStage(document.body);
   const last = canDefer ? Math.min(end, pick + 40) : end;
   const days = [];
   for (let n = first; n <= last; n++) days.push(dayLabel(n, today));

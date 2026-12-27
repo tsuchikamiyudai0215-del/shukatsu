@@ -176,7 +176,7 @@ export function ask(opts) {
     const onKey = (e) => {
       if (!cur || cur.wrap !== wrap) return;
       if (e.key === 'Escape') {
-        /* シートの Esc（main.js）まで届くと、確認と一緒にシートも閉じるので止める */
+        /* シートの Esc（app/events.js）まで届くと、確認と一緒にシートも閉じるので止める */
         e.preventDefault();
         e.stopPropagation();
         close(dismiss);

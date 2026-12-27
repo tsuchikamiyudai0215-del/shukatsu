@@ -6,7 +6,7 @@
  * 値は知っている項目だけを、決まった型にそろえて取り込む（知らない項目や、型の違う値をそのまま入れない）。
  */
 import * as db from './db.js';
-import { newId, viewCompanies } from './backend.js';
+import { newId, viewCompanies } from './records.js';
 
 export const FORMAT = 'shukatsu-board-export';
 

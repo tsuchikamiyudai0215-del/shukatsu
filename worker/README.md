@@ -24,6 +24,19 @@
 - ログインを使う人だけ、`logins` 表に、ID の SHA-256・「ログインの印」の SHA-256・パスワードから作った鍵で包んだ同期キーも置く（下の「ログイン」）
 - ログにはヘッダー・トークン・本文を出さない。出すのはエラーの種類（`e.name`）だけ
 
+## コードの置き場所
+
+`src/` の中を機能ごとのフォルダーに分け、受付（`api.js`。形を確かめて渡す）と処理（`data.js`）を別に置く。SQL は `data.js` にだけ書く。
+
+| | |
+|---|---|
+| `index.js` | 入り口。どの呼び出しをどの受付へ渡すかの表と、エラーの返し方 |
+| `gate.js` | 操作の前に必ず通る所（回数の制限・本人の確かめ・消された人かの確かめ） |
+| `records/` | レコードの同期と、全部消す |
+| `logins/` | ログイン |
+| `users/`・`hits/` | 使う人の覚え書き・回数の数え |
+| `auth.js`・`http.js`・`limits.js` | だれが使えるか・受け取り方と返し方・上限と値の形 |
+
 ## 使えるもの
 
 | | |
@@ -61,7 +74,7 @@
 
 ### 上限
 
-`src/index.js` の `DEFAULTS`。`wrangler.toml` の `[vars]` で変えられる。
+`src/limits.js` の `DEFAULTS`。`wrangler.toml` の `[vars]` で変えられる。
 
 - 1人の生きているレコード 500 件（会社・予定・パスワード・ロゴの合計）。数えるのと書くのを1つの SQL でやるので、同時に送ってもすり抜けない。削除の印を含めて 1500 行を超えたら、古い削除の印から片付ける
 - 本文 1MB、1件の暗号文 64KB、1回に送る件数 200、返す件数 200
@@ -102,7 +115,7 @@
    ```
    `https://shukatsu-sync.<アカウント名>.workers.dev` のような URL が出る
 6. アプリの同期先を、この URL だけに絞る。人から送られた連携リンクで、よその Worker につながせないため
-   - `v2/js/sync/engine.js` の `SYNC_ENDPOINTS` に URL を入れる（例：`['https://shukatsu-sync.<アカウント名>.workers.dev']`）。1つだけなら、アプリは URL を聞かずに同期を始め、連携リンクと QR にも URL を載せない
+   - `v2/js/sync/endpoint.js` の `SYNC_ENDPOINTS` に URL を入れる（例：`['https://shukatsu-sync.<アカウント名>.workers.dev']`）。1つだけなら、アプリは URL を聞かずに同期を始め、連携リンクと QR にも URL を載せない
    - `v2/index.html` の CSP の `connect-src` で、同期先（`https://….workers.dev`）をこの URL だけにする
    - `v2/sw.js` の `VERSION` を上げる。`v2/` の `npm test` が、この2か所がそろっているかを確かめる
 7. 使える人を決める（下）
@@ -120,7 +133,7 @@
    ```
    user_id は鍵ではないが、公開リポジトリに載せないためにこうする。シークレットは `npx wrangler deploy` をしても消えない（`wrangler.toml` の `[vars]` に同じ名前を書かないこと）
 
-誰でも登録できるようにするときは、`wrangler.toml` の `OPEN_REGISTRATION` を `"1"` にし、`ALLOWED_USER_IDS` のシークレットを消して置き直す。そのあと `v2/js/sync/engine.js` の `SIGNUP.open` を `true` にして公開すると、最初の画面に「新しく登録」が出る。人のデータを預かることになるので、無料枠と利用規約を先に考える。
+誰でも登録できるようにするときは、`wrangler.toml` の `OPEN_REGISTRATION` を `"1"` にし、`ALLOWED_USER_IDS` のシークレットを消して置き直す。そのあと `v2/js/sync/endpoint.js` の `SIGNUP.open` を `true` にして公開すると、最初の画面に「新しく登録」が出る。人のデータを預かることになるので、無料枠と利用規約を先に考える。
 
 ### 前に置いたサーバーを新しくするとき
 

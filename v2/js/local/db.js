@@ -7,6 +7,8 @@
  * 会社と予定を別のレコードにするのは、別の端末で予定と会社を同時に直したときに、
  * 「新しい方が勝つ」（LWW）でもう片方の変更を消さないようにするため。
  *
+ * ここは読み書きだけにする。会社や予定の処理は companies.js・events.js、同期のための書き換えは sync/records.js に書く。
+ *
  * 保存先は localStorage の1つのキー（sk2_db）。数百件・数百 KB で足り、jsdom のテストでもそのまま動く。
  * 書くたびに dirty（未送信）の印を付け、同期（js/sync/engine.js）が送り終えたら外す。
  *
@@ -120,117 +122,22 @@ export function remove(id, opts = {}) {
 /* 何件かをまとめて書いたあと、1回だけ保存して知らせる */
 export function commit() { save(); emit(); }
 
-// ============================================================
-// 同期から使う
-// ============================================================
-
+/* まだ送っていないレコードを、送る順に */
 export function outbox() { return merge.outbox(fresh()); }
 
-/*
- * 端末の時計が進みすぎていた間に書いた、まだ送っていないレコードの時刻を今に直す。
- * サーバーは未来の時刻を受けないので、直さないと送れないまま残る。自分の未送信の変更なので、直してよい
+/**
+ * 保存領域の今の中身を読み直してから、まとめて書き換える（同期の処理が使う。sync/records.js）。
+ * fn は中身（id → レコードの Map）の写しを受け取り、書き換えた Map を返す。変えていなければ null を返し、保存しない。
+ * 写しを渡すのは、途中で失敗したときに、書きかけを手元に残さないため。
+ * tell は、書いたことを知らせて同期を始めさせるとき
  */
-export function restampFuture(slackMs) {
-  const limit = now() + slackMs;
-  let n = 0;
-  for (const [id, r] of fresh()) {
-    if (!r.dirty || Number(r.updated_at) <= limit) continue;
-    const t = Math.floor(now());
-    const next = Object.assign({}, r, { updated_at: t, deleted_at: r.deleted_at ? t : null });
-    /* 会社の updatedAt（画面と食い違いの印）も一緒に直す。外側だけ直すと、画面の方が「未来の版」を持ち続け、
-       そのあとの変更を古いとみなして出さなくなる */
-    if (r.kind === 'c' && r.data && !r.deleted_at) next.data = Object.assign({}, r.data, { updatedAt: new Date(t).toISOString() });
-    raw = null;
-    map.set(id, next);
-    n++;
-  }
-  if (n) save();
-  return n;
-}
-
-export function accepted(list) {
-  if (!list || !list.length) return;
-  map = merge.markAccepted(fresh(), list);
+export function rewrite(fn, tell) {
+  const next = fn(new Map(fresh()));
+  if (!next) return;
+  map = next;
   raw = null;
   save();
-}
-
-/* サーバーから来た（復号済みの）レコードを合わせる。手元が変わった id を返す */
-export function mergeRemote(recs) {
-  const r = merge.mergeAll(fresh(), recs);
-  map = r.map;
-  raw = null;
-  if (r.changed.length) save();
-  return r.changed;
-}
-
-export function dropMissing(seen) {
-  const r = merge.dropMissing(fresh(), seen);
-  map = r.map;
-  if (r.dropped.length) { raw = null; save(); }
-  return r.dropped;
-}
-
-export function prune() {
-  const before = fresh().size;
-  map = merge.pruneTombstones(map, now());
-  if (map.size !== before) { raw = null; save(); }
-}
-
-/*
- * 親の会社が消えたのに残った予定・パスワード・ロゴを消す。
- * ある端末で会社を消し、オフラインの別の端末がその会社のパスワードを直すと、レコードごとの LWW では
- * パスワードだけが生き残る。画面からは見えず消せないまま、上限を使い、パスワードも残り続けるため。
- * 親が見当たらないだけのもの（まだ取っていないだけかもしれない）には触らない。
- * あわせて、重なったパスワードとロゴも片付ける。消した数を返す
- */
-export function sweepOrphans() {
-  const m = fresh();
-  let n = 0;
-  for (const [id, r] of m) {
-    if (r.deleted_at || (r.kind !== 'e' && r.kind !== 'p' && r.kind !== 'l')) continue;
-    const parent = r.data && m.get(String(r.data.companyId));
-    if (!parent || !parent.deleted_at) continue;
-    const t = merge.nextStamp(r, Math.max(now(), Number(parent.deleted_at)));
-    raw = null;
-    m.set(id, { id, kind: r.kind, data: null, updated_at: t, deleted_at: t, sut: r.sut || 0, dirty: true });
-    n++;
-  }
-  n += dropDuplicates(m);
-  if (n) { save(); emit(); }
-  return n;
-}
-
-/*
- * 会社1つにつき1件のはずのパスワードとロゴが2件以上あれば、新しい方（同じなら id の大きい方）だけ残す。
- * 2台がオフラインでそれぞれ作ると、id の違うものが並ぶため。どの端末でも同じものを残すので、同期で落ち着く
- */
-function dropDuplicates(m) {
-  const best = new Map();
-  const extra = [];
-  for (const r of m.values()) {
-    if (r.deleted_at || (r.kind !== 'p' && r.kind !== 'l') || !r.data) continue;
-    const k = r.kind + ':' + String(r.data.companyId);
-    const cur = best.get(k);
-    if (!cur) { best.set(k, r); continue; }
-    const win = r.updated_at > cur.updated_at || (r.updated_at === cur.updated_at && r.id > cur.id);
-    extra.push(win ? cur : r);
-    if (win) best.set(k, r);
-  }
-  for (const r of extra) {
-    const t = merge.nextStamp(r, now());
-    raw = null;
-    m.set(r.id, { id: r.id, kind: r.kind, data: null, updated_at: t, deleted_at: t, sut: r.sut || 0, dirty: true });
-  }
-  return extra.length;
-}
-
-/* 全部を未送信にする（別の端末の同期キーに「統合」でつなぐとき。手元の分も向こうへ送るため） */
-export function markAllDirty() {
-  fresh();
-  raw = null;
-  for (const [id, r] of map) map.set(id, Object.assign({}, r, { dirty: true, sut: 0 }));
-  save();
+  if (tell) emit();
 }
 
 /* 全部を、削除の印も残さずに消す。別の同期キーにつなぎ直すときだけに使う（つなぐ先には、もともと無い id なので）。
