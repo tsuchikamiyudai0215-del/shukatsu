@@ -193,13 +193,55 @@ function aboutSection() {
 /* 開いている「アカウント」の中身の箱。閉じる動きの途中なら null */
 const dataBody = () => document.querySelector('#sheet .sheet:not(.out) > .dataView > .dataBox');
 
+let dataChunkRaf = 0;
+let dataChunkTimer = 0;
+function cancelDataChunk() {
+  if (dataChunkRaf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(dataChunkRaf);
+  clearTimeout(dataChunkTimer);
+  dataChunkRaf = 0;
+  dataChunkTimer = 0;
+}
+
 /* 詳細や追加と同じシートで出す。×・下へのスワイプ・外側を押す・Esc で一覧に戻れる。
    もう開いていれば中身だけを差し替える（シートごと作り直すと、下から出る動きがもう一度流れる） */
 export function renderData(msg) {
-  const body = html`${msg && html`<div class="setupErr" role="alert">${msg}</div>`}${syncSection()}${placeSection()}${extSection()}${backupSection()}${aboutSection()}`;
+  cancelDataChunk();
   const box = dataBody();
   /* 押したボタンごと描き直すと、読み上げやキーボードの位置がページの先頭に戻ってしまう。見出しに移しておく */
   const move = !box || box.contains(document.activeElement);
+  const sheetBox = document.getElementById('sheet');
+  const canStage = !box && sheetBox && typeof sheetBox.animate === 'function' && typeof requestAnimationFrame === 'function';
+  if (canStage) {
+    /* スマホでアカウントのシートを新規に開く1コマ目は先頭の「ログインと同期」だけ配置し、
+       上がり始める続く2コマで残りのセクションを差し込んで初回レイアウトを軽くする */
+    const first = html`${msg && html`<div class="setupErr" role="alert">${msg}</div>`}${syncSection()}`;
+    showSheet(html`<div class="sheet"><div class="card dataView"><div class="grab"></div><button type="button" class="sideclose" data-act="d-close" aria-label="閉じる"><svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 2l8 8M10 2l-8 8"/></svg></button><div class="dhead" role="heading" aria-level="1" tabindex="-1">アカウント</div><div class="add-in dataBox">${first}</div></div></div>`);
+    const openedBox = dataBody();
+    if (!openedBox) return;
+    const appendPart = (h) => {
+      const tmp = document.createElement('div');
+      setHtml(tmp, h);
+      while (tmp.firstChild) openedBox.appendChild(tmp.firstChild);
+    };
+    const nextFrame = (fn) => {
+      dataChunkRaf = requestAnimationFrame(() => {
+        dataChunkRaf = 0;
+        dataChunkTimer = setTimeout(() => { dataChunkTimer = 0; fn(); }, 0);
+      });
+    };
+    nextFrame(() => {
+      if (!openedBox.isConnected || dataBody() !== openedBox) return;
+      appendPart(html`${placeSection()}${extSection()}`);
+      const head = move && document.querySelector('#sheet .dhead');
+      if (head) head.focus({ preventScroll: true });
+      nextFrame(() => {
+        if (!openedBox.isConnected || dataBody() !== openedBox) return;
+        appendPart(html`${backupSection()}${aboutSection()}`);
+      });
+    });
+    return;
+  }
+  const body = html`${msg && html`<div class="setupErr" role="alert">${msg}</div>`}${syncSection()}${placeSection()}${extSection()}${backupSection()}${aboutSection()}`;
   if (box) {
     const top = box.scrollTop;
     setHtml(box, body);
