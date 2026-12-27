@@ -786,7 +786,9 @@ export function glassLayer(host, props = {}) {
                   // 就活ボード：閉じる途中（.sheet.out・.gmenu.closing・.dlgwrap.out）のガラスは直前の背景絵をそのまま使って抜け、
                   // スライドアウト中に毎フレーム drawDom が走らないようにする
                   const closingOut = !!page.size && !!host.closest('.sheet.out, .gmenu.closing, .dlgwrap.out')
-                  const again = !closingOut && !!page.ctx && (page.stale || (holds ? recoloured : (moved && !rides) || (aged && !carried)))
+                  // 就活ボード：1px も動いていない（rides）非 live ガラスが、押した膨らみ（moving）だけで
+                  // 120ms ごとに drawDom を繰り返すのを防ぐ。背景変化は glass-measure / onScroll / テーマ変化で反映する
+                  const again = !closingOut && !!page.ctx && (page.stale || recoloured || (!holds && ((moved && !rides) || (aged && (live || !rides) && !carried))))
                   clearTimeout(page.timer)
                   page.timer = 0
                   if (page.ctx && again) {
@@ -1040,6 +1042,7 @@ export function glassLayer(host, props = {}) {
     ro.observe(host)
     // The host's owner resized it by hand and says so (see the top of this file).
     const onMeasure = () => {
+      page.stale = true
       syncVisible()
       dirty()
     }
@@ -1098,6 +1101,7 @@ export function glassLayer(host, props = {}) {
         const a = box.getBoundingClientRect()
         const b = canvas.getBoundingClientRect()
         if (!(a.right > b.left && a.left < b.right && a.bottom > b.top && a.top < b.bottom)) return
+        page.stale = true
       }
       view.repaint = true
       engine.wake()
