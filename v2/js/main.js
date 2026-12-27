@@ -19,21 +19,20 @@ import { initSheet, closeSheet, closeThen, dropSheet, isSheetOpen } from './ui/s
 import { attachLiquid } from './ui/liquid.js';
 import { attachPressGlow } from './ui/glow.js';
 import { renderList, tickHero, applyFilter, syncCollapsibleLane, resetListCache } from './views/list.js';
-import { renderPassport, resetPassportCache, passportUntil } from './views/passport.js';
 import { isEditing } from './ui/editing.js';
-import { ask, closeDialog } from './ui/dialog.js';
-import { closeMenu } from './ui/popover.js';
-import { installSelect } from './ui/select.js';
-import { installReel } from './ui/reel.js';
-import { installFieldFx } from './ui/fieldfx.js';
 
-/* 詳細・追加・検索・接続設定は、最初の一覧を描く瞬間には使わない。
-   一覧を画面に出した直後に裏で読み込んでおき、起動時の通信とスクリプト解釈を軽くする */
+/* 詳細・追加・検索・接続設定・記録・入力補助は、最初の一覧を描く瞬間には使わない。
+   一覧を出してガラスの初回描画が終わった直後に裏で読み込んでおき、起動時の通信とスクリプト解釈を軽くする */
 let detailMod = null, detailLoading = null;
 let addMod = null, addLoading = null;
 let searchMod = null, searchLoading = null;
 let setupMod = null, setupLoading = null;
 let dataMod = null, dataLoading = null;
+let passMod = null, passLoading = null;
+let dialogMod = null, dialogLoading = null;
+let popoverMod = null, popoverLoading = null;
+let uiMods = null, uiLoading = null;
+let runGen = 0;
 
 /* 読み込みに失敗したら控えを空に戻し、次に押したときにもう一度読みに行く。
    残したままだと、圏外で一度失敗しただけで再読み込みするまで開けなくなる */
@@ -76,6 +75,45 @@ function loadSetup() {
   if (setupMod) return Promise.resolve(setupMod);
   if (!setupLoading) setupLoading = retryable(import('./views/setup.js').then((m) => { setupMod = m; return m; }), () => { setupLoading = null; });
   return setupLoading;
+}
+
+function loadPassport() {
+  if (passMod) return Promise.resolve(passMod);
+  if (!passLoading) passLoading = retryable(import('./views/passport.js').then((m) => (passMod = m)), () => { passLoading = null; });
+  return passLoading;
+}
+
+function loadDialog() {
+  if (dialogMod) return Promise.resolve(dialogMod);
+  if (!dialogLoading) dialogLoading = retryable(import('./ui/dialog.js').then((m) => (dialogMod = m)), () => { dialogLoading = null; });
+  return dialogLoading;
+}
+
+function loadPopover() {
+  if (popoverMod) return Promise.resolve(popoverMod);
+  if (!popoverLoading) popoverLoading = retryable(import('./ui/popover.js').then((m) => (popoverMod = m)), () => { popoverLoading = null; });
+  return popoverLoading;
+}
+
+function loadUiMods() {
+  if (uiMods) return Promise.resolve(uiMods);
+  if (!uiLoading) {
+    uiLoading = retryable(
+      Promise.all([import('./ui/select.js'), import('./ui/reel.js'), import('./ui/fieldfx.js'), loadPopover()])
+        .then(([sel, reel, ffx]) => (uiMods = { sel, reel, ffx })),
+      () => { uiLoading = null; }
+    );
+  }
+  return uiLoading;
+}
+
+let deferredUiInstalledGen = 0;
+function installDeferredUi(gen) {
+  return loadUiMods().then((u) => {
+    if (gen !== runGen || deferredUiInstalledGen === gen) return;
+    deferredUiInstalledGen = gen;
+    cleanups.push(u.sel.installSelect(), u.reel.installReel(), u.ffx.installFieldFx());
+  });
 }
 
 /* 「アカウント」と最初の画面。めったに開かないので、要るときに読み込む */
@@ -149,21 +187,42 @@ function afterPaint(fn) {
   else setTimeout(fn, 0);
 }
 
-/* ガラスの用意。幕を外す所と、画面部品の先読みの両方から呼ぶので、1回だけ始めて同じ返事を返す */
+/* ガラスの用意。幕を外す所と、画面部品の先読みの両方から呼ぶので、1回だけ始めて同じ返事を返す。
+   WebGL2 がある端末では ui/glass.js が使う下位4モジュールも同時に読み始め、直列の通信待ちを省く */
 let glassUp = null;
 function loadGlass() {
-  if (!glassUp) glassUp = import('./ui/glass.js').then((m) => m.startGlass()).catch(() => false);
+  if (!glassUp) {
+    if (typeof WebGL2RenderingContext === 'undefined') {
+      glassUp = import('./ui/glass.js').then((m) => m.startGlass()).catch(() => false);
+    } else {
+      glassUp = Promise.all([
+        import('./ui/glass.js'),
+        import('./glass/engine.js'),
+        import('./glass/glass-layer.js'),
+        import('./glass/glass-lens.js'),
+        import('./glass/dom-snapshot.js')
+      ]).then(([m]) => m.startGlass()).catch(() => false);
+    }
+  }
   return glassUp;
 }
 
 /* glassOnly は最初の画面のとき。ログインするかどうかを選ぶまで、詳細などの部品は使わない */
 function warmViewsAfterPaint(glassOnly) {
+  const gen = runGen;
   return new Promise((resolve) => {
-    /* 初回描画の直後に画面部品とガラスを並列で読み込み始める（ガラスの並列シェーダーリンクも同時に進め、完了は app.ready で待たない） */
+    /* まずガラスの読み込みと初回描画を先に終わらせ、幕が消え始めてから残りの画面部品を裏で読み込む */
     const go = () => {
-      loadGlass();
-      if (glassOnly) { resolve(); return; }
-      Promise.all([loadDetail(), loadAdd(), loadSearch(), loadSetup()]).then(() => resolve(), () => resolve());
+      const g = loadGlass();
+      if (glassOnly) {
+        g.finally(() => { installDeferredUi(gen).catch(() => {}); });
+        resolve();
+        return;
+      }
+      g.finally(() => {
+        Promise.all([loadDetail(), loadAdd(), loadSearch(), loadSetup(), loadPassport(), installDeferredUi(gen)])
+          .then(() => resolve(), () => resolve());
+      });
     };
     afterPaint(go);
   });
@@ -477,11 +536,17 @@ function renderAll(pageChanged) {
     }
     const pp = activatePane('pass');
     const canReusePass = pageChanged && !passDirty && passMeta && passMeta.term === ui.term
-      && passMeta.day === jstDay() && passMeta.logSig === netlogRaw() && Date.now() < passportUntil() && pp && pp.querySelector('.pwrap') && !pp.dataset.passPending;
+      && passMeta.day === jstDay() && passMeta.logSig === netlogRaw() && Date.now() < (passMod ? passMod.passportUntil() : 0) && pp && pp.querySelector('.pwrap') && !pp.dataset.passPending;
     passDirty = false;
     if (!canReusePass) {
       passMeta = null;
-      renderPassport();
+      if (passMod) passMod.renderPassport();
+      else {
+        const gen = runGen;
+        loadPassport().then((m) => {
+          if (gen === runGen && ui.page === 'pass' && document.getElementById('view')?.dataset.pane === 'pass') m.renderPassport();
+        }).catch(() => {});
+      }
     }
   } else {
     if (pageChanged && viewNow && viewNow.dataset.pane) {
@@ -779,6 +844,7 @@ const actions = {
   },
   reload: () => window.location.reload(),
   'reset-cfg': async () => {
+    const { ask } = await loadDialog();
     if (!(await ask({ title: '接続設定をやり直しますか？', message: 'この端末に保存した URL と鍵を消して、設定の画面に戻ります。', ok: 'やり直す', tone: 'red' }))) return;
     const reset = (m) => { clearConfig(); stopTickTimer(); store.clearData(); ui.openId = null; dropStashes(); resetShellRefs(); m.renderSetup(); };
     return setupMod ? reset(setupMod) : loadSetup().then(reset);
@@ -1024,6 +1090,7 @@ function takeSyncLink() {
 }
 
 export function start() {
+  runGen++;
   cleanups = [];
   booted = false;
   detailDirty = false;
@@ -1037,7 +1104,7 @@ export function start() {
   pillCounts = [0, 0];
   lastHydrateRev = -1;
   resetListCache();
-  resetPassportCache();
+  if (passMod) passMod.resetPassportCache();
   clearTimeout(enterTimer);
   clearTimeout(splashTimer);
   clearTimeout(resumeTimer);
@@ -1077,9 +1144,8 @@ export function start() {
   cleanups.push(initSheet(closedSheet));
   /* 一覧の行は平らな材質なので、押した所から光を広げて、押せたことを見せる */
   cleanups.push(attachPressGlow(document.getElementById('app')));
-  /* 選ぶ欄・日時のリール・入力欄のしずく・開け閉めの動き（Phase 2 の部品） */
-  cleanups.push(installSelect(), installReel(), installFieldFx());
-  cleanups.push(() => { closeMenu('gone'); closeDialog(); });
+  /* 選ぶ欄・日時のリール・入力欄のしずく・開け閉めの動きは初回一覧の描画後に裏で読み込んで登録する */
+  cleanups.push(() => { if (popoverMod) popoverMod.closeMenu('gone'); if (dialogMod) dialogMod.closeDialog(); });
 
   listen(document, 'click', onClick);
   listen(document, 'input', onInput);
@@ -1148,7 +1214,7 @@ export function start() {
     /* 最初の画面・接続設定を開いている間は一覧に戻さない（入力の途中が消えるため）。閉じたときに描き直す */
     if (!document.getElementById('view')) return;
     dropStashes();
-    resetPassportCache();
+    if (passMod) passMod.resetPassportCache();
     /* アカウントは、入力の途中が消えないよう開いたままにする */
     if (!document.querySelector('#sheet .dataView')) dropSheet();
     renderAll(true);
@@ -1166,6 +1232,7 @@ export function start() {
   return {
     ready,
     stop() {
+      runGen++;
       if (document.body) document.body.classList.remove('route-dragging');
       clearTimeout(enterTimer);
       clearTimeout(splashTimer);
@@ -1179,7 +1246,7 @@ export function start() {
       cleanups = [];
       resetShellRefs();
       resetListCache();
-      resetPassportCache();
+      if (passMod) passMod.resetPassportCache();
       store.resetStore();
       sync.resetSync();
       if (addMod) addMod.resetAdd();
