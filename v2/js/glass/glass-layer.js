@@ -297,6 +297,7 @@ export function glassLayer(host, props = {}) {
       /** A scroll asked for the frame being drawn: the page went by as one piece, nothing behind the glass changed. */
       scrolled: false,
       timer: 0,
+      staleTimer: 0,
       /** The glass this one melted into when the picture was taken (COHESION): left out of it. */
       near: undefined                         ,
     }
@@ -782,10 +783,15 @@ export function glassLayer(host, props = {}) {
                   // when the colour of the page itself has changed: a theme.)
                   const aged = now - page.at > (live ? 12 : 120)
                   const carried = rides && byScroll
-                  const again = !!page.ctx && (page.stale || (holds ? recoloured : (moved && !rides) || (aged && !carried)))
+                  // 就活ボード：閉じる途中（.sheet.out・.gmenu.closing・.dlgwrap.out）のガラスは直前の背景絵をそのまま使って抜け、
+                  // スライドアウト中に毎フレーム drawDom が走らないようにする
+                  const closingOut = !!page.size && !!host.closest('.sheet.out, .gmenu.closing, .dlgwrap.out')
+                  const again = !closingOut && !!page.ctx && (page.stale || (holds ? recoloured : (moved && !rides) || (aged && !carried)))
                   clearTimeout(page.timer)
                   page.timer = 0
                   if (page.ctx && again) {
+                    clearTimeout(page.staleTimer)
+                    page.staleTimer = 0
                     page.stale = false
                     page.key = key
                     page.at = now
@@ -829,9 +835,14 @@ export function glassLayer(host, props = {}) {
                       skip: (el) => el === host || el.hasAttribute('data-glass-skip') || !!view.near?.includes(el) || (!!except && el.matches(except)),
                       full,
                       onStale: () => {
-                        page.stale = true
-                        view.dirty = true
-                        engine.wake()
+                        // 就活ボード：複数の SVG・ロゴが数 ms 差で読み終わったときに全面 drawDom を何回もやり直さないよう 1 回にまとめる
+                        if (page.staleTimer) return
+                        page.staleTimer = window.setTimeout(() => {
+                          page.staleTimer = 0
+                          page.stale = true
+                          view.dirty = true
+                          engine.wake()
+                        }, 32)
                       },
                       found,
                     })
@@ -864,7 +875,9 @@ export function glassLayer(host, props = {}) {
                   // where it rests. One glass at a time (SETTLE). A scroll is no reason for glass with
                   // room in its picture (the page is still by its own word); other glass that a scroll
                   // carried along takes one picture after it.
-                  if (kept ? !rides || (!byScroll && now - page.at > SETTLE.after) : carried && aged && !again) {
+                  // 就活ボード：atRest で静止位置の絵をすでに保持し 1px も動いていない（rides）ときは、
+                  // 押した光などの再描画のたびに whenSettled で背景を撮り直す必要がない
+                  if (!closingOut && (kept ? !rides || (!atRest && !byScroll && now - page.at > SETTLE.after) : carried && aged && !again)) {
                     whenSettled(
                       (timer) => (page.timer = timer),
                       () => {
@@ -1054,7 +1067,8 @@ export function glassLayer(host, props = {}) {
         dirty()
         return
       }
-      if (view.visible && clear && !plainBackdrop && (e.type === 'animationend' || e.propertyName === 'transform' || e.propertyName === 'translate')) {
+      // 就活ボード：atRest の板は最初から静止位置で背景を撮っているため、スライドイン完了時の撮り直しは不要
+      if (view.visible && clear && !plainBackdrop && !atRest && (e.type === 'animationend' || e.propertyName === 'transform' || e.propertyName === 'translate')) {
         view.repaint = true
         engine.wake()
       }
@@ -1094,6 +1108,7 @@ export function glassLayer(host, props = {}) {
     return () => {
       engine.remove(view)
       clearTimeout(page.timer)
+      clearTimeout(page.staleTimer)
       ctx.clearRect(0, 0, canvas.width, canvas.height)
       // 就活ボード：iOS Safari の Canvas2D メモリ上限（384MB）対策として破棄時にバッキングストアを即時解放する
       canvas.width = canvas.height = 0

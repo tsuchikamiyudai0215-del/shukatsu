@@ -3356,9 +3356,9 @@ function createEngine()                     {
         }
       }
       if (moving || glowing || v.dirty || again || relight || fading || restyle) {
-        // 就活ボード：押した光（glowing）や tint 変化（restyle）だけはシェーダーの uniform 更新だけなので、
+        // 就活ボード：押した光（glowing）・カーソル光（relight）・tint 変化（restyle）だけはシェーダーの uniform 更新だけなので、
         // 背景の DOM 再撮影（120ms ごとの drawDom・テクスチャ転送）を起こさない
-        const kept = !(moving || v.dirty || again || relight)
+        const kept = !(moving || v.dirty || again)
         const refresh = v.dirty
         v.dirty = false
         v.repaint = false
