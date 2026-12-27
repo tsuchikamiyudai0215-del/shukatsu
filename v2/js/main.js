@@ -10,9 +10,8 @@ import { ui, resetUi, saveUi, TERMS, swapTerms, isWide, unbindMedia, setSetOpen 
 import * as store from './store.js';
 import { hasConfig, clearConfig, note, netlogRaw, abortStale } from './api.js';
 import { resetLogos, hydrate, logoLoaded, logoFailed, onLogoChange, importLegacyManual, collectLogos, markReadyLogos, lockExternalImages } from './logo.js';
-import { initPrefs, isLocal, externalOn, setMode, welcomed, welcomeUnset, setWelcomed } from './prefs.js';
+import { initPrefs, isLocal, externalOn, setMode, welcomed, welcomeUnset, setWelcomed, syncEnabled } from './prefs.js';
 import * as storage from './storage.js';
-import * as sync from './sync/engine.js';
 import * as localDb from './local/db.js';
 import { toast, staleShow, staleHide, stalePull, stalePullEnd, spinHide, busy, isBusy, clearNoticeTimers } from './ui/notice.js';
 import { initSheet, closeSheet, closeThen, dropSheet, isSheetOpen } from './ui/sheet.js';
@@ -32,6 +31,8 @@ let passMod = null, passLoading = null;
 let dialogMod = null, dialogLoading = null;
 let popoverMod = null, popoverLoading = null;
 let uiMods = null, uiLoading = null;
+let syncMod = null, syncLoading = null;
+let syncWiredGen = 0;
 let runGen = 0;
 
 /* 読み込みに失敗したら控えを空に戻し、次に押したときにもう一度読みに行く。
@@ -116,11 +117,30 @@ function installDeferredUi(gen) {
   });
 }
 
+/* 同期（sync/engine.js と e2ee.js）は同期を使っていない起動では初回描画後に裏で読み込み、起動時の解釈を軽くする */
+function loadSync() {
+  if (syncMod) return Promise.resolve(syncMod);
+  if (!syncLoading) syncLoading = retryable(import('./sync/engine.js').then((m) => (syncMod = m)), () => { syncLoading = null; });
+  return syncLoading;
+}
+function wireSync(m, gen) {
+  if (!m || gen !== runGen || syncWiredGen === gen) return m;
+  syncWiredGen = gen;
+  m.onStatus(syncAcct);
+  m.onRemoteChange(() => { store.refresh().catch(() => {}); });
+  return m;
+}
+function ensureSync() {
+  const gen = runGen;
+  if (syncMod) return Promise.resolve(wireSync(syncMod, gen));
+  return loadSync().then((m) => wireSync(m, gen));
+}
+
 /* 「アカウント」と最初の画面。めったに開かないので、要るときに読み込む */
 function loadData() {
-  if (dataMod) return Promise.resolve(dataMod);
+  if (dataMod) { ensureSync().catch(() => {}); return Promise.resolve(dataMod); }
   if (!dataLoading) {
-    dataLoading = retryable(import('./views/data.js').then((m) => {
+    dataLoading = retryable(Promise.all([import('./views/data.js'), ensureSync()]).then(([m]) => {
       dataMod = m;
       Object.assign(actions, m.dataActions);
       m.setDataHooks({ restart: restartData, close: closeSheet, reload: () => window.location.reload() });
@@ -131,7 +151,7 @@ function loadData() {
 }
 
 /* はじめての端末（まだ何も選んでおらず、データも同期も無い）か */
-function needWelcome() { return !welcomed() && isLocal() && !sync.enabled() && !localDb.hasData(); }
+function needWelcome() { return !welcomed() && isLocal() && !syncEnabled() && !localDb.hasData(); }
 
 /* 最初の画面を出す。もう出ていれば、入力の途中を消さないよう描き直さない */
 async function showWelcome() {
@@ -166,7 +186,7 @@ async function restartData(opts) {
     return;
   }
   renderAll(true);
-  if (!synced) sync.syncNow('切り替え');
+  if (!synced && syncEnabled()) ensureSync().then((m) => { if (m) m.syncNow('切り替え'); }).catch(() => {});
   /* 最初の画面から来たときは、詳細などの部品をまだ読んでいない */
   warmViewsAfterPaint();
 }
@@ -220,7 +240,7 @@ function warmViewsAfterPaint(glassOnly) {
         return;
       }
       g.finally(() => {
-        Promise.all([loadDetail(), loadAdd(), loadSearch(), loadSetup(), loadPassport(), installDeferredUi(gen)])
+        Promise.all([loadDetail(), loadAdd(), loadSearch(), loadSetup(), loadPassport(), installDeferredUi(gen), ensureSync()])
           .then(() => resolve(), () => resolve());
       });
     };
@@ -365,7 +385,7 @@ function hideSplash(glass) {
 function syncAcct() {
   const el = document.getElementById('acct');
   if (!el) return;
-  const bad = sync.status().alert;
+  const bad = syncMod ? syncMod.status().alert : false;
   el.classList.toggle('warn', bad);
   el.setAttribute('aria-label', bad ? 'アカウント（同期が止まっています）' : 'アカウント');
 }
@@ -648,7 +668,10 @@ async function refreshOnce(quiet) {
   if (!quiet) staleShow();
   try {
     /* 端末内モードで同期を使っていれば、先にクラウドと合わせる（失敗しても端末の分で描く） */
-    if (sync.enabled()) await sync.syncNow(quiet ? '戻った' : '更新');
+    if (syncEnabled()) {
+      const m = await ensureSync();
+      if (m) await m.syncNow(quiet ? '戻った' : '更新');
+    }
     await store.refresh();
     lastFetch = Date.now();
     staleHide();
@@ -674,7 +697,7 @@ function showLoadError(e) {
 
 async function boot() {
   /* 前から使っている端末には、会社を全部消したあとでも最初の画面を出さない */
-  if (isLocal() && (sync.enabled() || localDb.hasData() || (welcomeUnset() && localDb.used()))) setWelcomed(true);
+  if (isLocal() && (syncEnabled() || localDb.hasData() || (welcomeUnset() && localDb.used()))) setWelcomed(true);
   if (needWelcome()) {
     note('起動', 'はじめて');
     await showWelcome();
@@ -736,7 +759,7 @@ async function bootLocal() {
   hideSplash(true);
   renderAll(true);
   /* 送れなかった操作の送り直しは、ほかの端末の変更を取り込んだあとで（refresh の中）。先に送ると、古い画面での操作が勝ってしまう */
-  if (sync.enabled()) { await Promise.all([refresh(false), warmViewsAfterPaint()]); return; }
+  if (syncEnabled()) { await Promise.all([refresh(false), warmViewsAfterPaint()]); return; }
   const n = store.replayOutbox();
   if (n) note('送り直し', n + '件');
   await warmViewsAfterPaint();
@@ -1081,12 +1104,12 @@ function closedSheet() {
   syncTickTimer();
 }
 
-/* URL のフラグメントに同期キーがあれば読み、すぐ消す。無ければ null */
-function takeSyncLink() {
+/* URL のフラグメントに同期キーがあれば取り出し、すぐ URL から消す。無ければ空文字 */
+function takeSyncHash() {
   const h = window.location.hash || '';
-  if (!/(^#|&)sync=/.test(h)) return null;
+  if (!/(^#|&)sync=/.test(h)) return '';
   try { window.history.replaceState(null, '', window.location.pathname + window.location.search); } catch (e) { /* 何もしない */ }
-  return sync.parseLink(h);
+  return h;
 }
 
 export function start() {
@@ -1118,8 +1141,9 @@ export function start() {
   /* 外部サービスが OFF の間は、外の画像を読ませない */
   if (!externalOn()) lockExternalImages();
   /* 連携リンク（#sync=…）は読んだらすぐ URL から消す（履歴やスクリーンショットに鍵を残さない） */
-  const link = takeSyncLink();
-  sync.resetSync();
+  const syncHash = takeSyncHash();
+  syncWiredGen = 0;
+  if (syncMod) syncMod.resetSync();
   localDb.reset();
   resetUi();
   store.resetStore();
@@ -1135,10 +1159,9 @@ export function start() {
   store.onChange(() => { if (hasConfig() && document.getElementById('view')) renderAll(); });
   store.onError(onStoreError);
   /* ほかの端末の変更を取り込んだら、手元の一覧を読み直して描き直す */
-  sync.onStatus(syncAcct);
-  sync.onRemoteChange(() => { store.refresh().catch(() => {}); });
+  if (syncMod) wireSync(syncMod, runGen);
   /* 書き換えたら少し待ってから送る。オフラインでも書き換えは端末に残り、次の機会に送る */
-  cleanups.push(localDb.onWrite(() => sync.schedule()));
+  cleanups.push(localDb.onWrite(() => { if (syncEnabled()) ensureSync().then((m) => { if (m) m.schedule(); }).catch(() => {}); }));
   onLogoChange(() => renderAll());
   if (detailMod) detailMod.onDetailRerender((changed) => renderAll(!!changed));
   cleanups.push(initSheet(closedSheet));
@@ -1174,12 +1197,12 @@ export function start() {
          閉じるとき（pagehide）は全部送る */
       store.flush(true, { keepDurable: true });
       /* 裏に回る前に、まだ送っていない変更を送っておく（スマホは裏に回ると止まるため） */
-      if (sync.enabled() && localDb.outbox().length) sync.syncNow('裏へ');
+      if (syncEnabled() && localDb.outbox().length) ensureSync().then((m) => { if (m) m.syncNow('裏へ'); }).catch(() => {});
       return;
     }
     syncTickTimer();
     /* 戻ったら、ほかの端末の変更を取りに行く */
-    if (sync.enabled()) sync.syncNow('戻った');
+    if (syncEnabled()) ensureSync().then((m) => { if (m) m.syncNow('戻った'); }).catch(() => {});
     /* 裏にいる間に止まっていた通信は、時計も止まっていて打ち切られていない。ここで打ち切ってやり直させる */
     abortStale();
     if (!isEditing() && hasConfig() && document.getElementById('view')) {
@@ -1202,11 +1225,11 @@ export function start() {
   listen(window, 'pagehide', () => store.flush(true));
   /* 開いたまま連携リンクを開いたとき（# の後ろだけ変わるので読み込み直さない）も、読んで URL から消す */
   listen(window, 'hashchange', () => {
-    const l = takeSyncLink();
-    if (l) loadData().then((m) => m.joinSync(l, { opened: true }));
+    const h = takeSyncHash();
+    if (h) ensureSync().then((m) => { const l = m && m.parseLink(h); if (l) return loadData().then((d) => d.joinSync(l, { opened: true })); }).catch(() => {});
   });
   /* オンラインに戻ったら、すぐ送って取る */
-  listen(window, 'online', () => { if (sync.enabled()) sync.syncNow('オンライン'); });
+  listen(window, 'online', () => { if (syncEnabled()) ensureSync().then((m) => { if (m) m.syncNow('オンライン'); }).catch(() => {}); });
   let wasWide = isWide();
   listen(window, 'resize', () => {
     if (isWide() === wasWide) return;
@@ -1223,10 +1246,17 @@ export function start() {
   keyboardWatch();
   syncTickTimer();
 
-  const ready = boot().then(() => {
-    if (link) return loadData().then((m) => m.joinSync(link, { opened: true }));
+  const ready = boot().then(async () => {
+    if (syncHash) {
+      const m = await ensureSync();
+      const link = m && m.parseLink(syncHash);
+      if (link) return loadData().then((d) => d.joinSync(link, { opened: true }));
+    }
     /* 控えがあった起動は、さっきの取り直しで同期している。2回走らせない */
-    if (sync.enabled() && Date.now() - (Number(sync.meta().last) || 0) > 5000) sync.syncNow('起動');
+    if (syncEnabled()) {
+      const m = await ensureSync();
+      if (m && Date.now() - (Number(m.meta().last) || 0) > 5000) m.syncNow('起動');
+    }
     return undefined;
   });
   return {
@@ -1248,7 +1278,7 @@ export function start() {
       resetListCache();
       if (passMod) passMod.resetPassportCache();
       store.resetStore();
-      sync.resetSync();
+      if (syncMod) syncMod.resetSync();
       if (addMod) addMod.resetAdd();
       if (searchMod) searchMod.resetSearch();
       clearNoticeTimers();

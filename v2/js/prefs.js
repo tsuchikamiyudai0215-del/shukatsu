@@ -34,3 +34,8 @@ export function setWelcomed(on) { storage.set('welcomed', on ? '1' : '0'); }
 export function externalOn() { return storage.get('ext', '0') === '1'; }
 
 export function setExternal(on) { storage.set('ext', on ? '1' : '0'); }
+
+/* クラウド同期が有効か。起動時に sync/engine.js（と e2ee.js）を読み込まずに判定するためにここに置く */
+export function syncEnabled() {
+  return isLocal() && !!storage.get('sync_ep', '') && !!storage.get('sync_key', '');
+}
