@@ -397,7 +397,24 @@ function scheduleWarmSnapshot(drawDom) {
     } catch (e) { release(); return; }
     step++;
     if (step < bands) next(800);
-    else release();
+    else {
+      release();
+      /* 予定タブや設定を初めて開くコマでスイッチ用 WebGL2 の生成（約 40ms）が止まらないよう、空き時間に予熱しておく */
+      const warmSw = () => {
+        warmIdle = 0;
+        warmTimer = 0;
+        if (!started || !mods || document.hidden) return;
+        import('../glass/glass-switch.js').then((sw) => {
+          if (!started || !mods) return;
+          mods.sw = sw;
+          return import('../glass/controls/runtime.js').then((rt) => {
+            if (started && mods) return rt.getGlassRuntime();
+          });
+        }).catch(() => {});
+      };
+      if (typeof requestIdleCallback === 'function') warmIdle = requestIdleCallback(warmSw, { timeout: 1200 });
+      else warmTimer = setTimeout(warmSw, 300);
+    }
   };
   /* 起動幕が消え終わったあとの空き時間に始める */
   warmTimer = setTimeout(() => { warmTimer = 0; next(1500); }, 420);
