@@ -190,7 +190,7 @@ function dayFields(ev) {
   return html`<div class="ig-body"><div class="ilab">${lab[0]}</div>${dtField('dayAt', ev.startAt, '10:00', ev.allDay, { quick: 'event' })}<div class="ilab" style="margin-top:14px">${lab[1]}</div>${dtField('dayEnd', ev.endAt, '17:00', ev.allDay, { quick: 'end:dayAt', optional: true })}</div><div class="ig-row ibtns"><button data-act="set-day" data-v="${ev.id}">実施日を保存</button></div>`;
 }
 
-function infoTopHtml(c, now, nowDate, st, evs) {
+function infoTopParts(c, now, nowDate, st, evs) {
   const parts = [];
 
   if (st === 'todo') {
@@ -244,7 +244,11 @@ function infoTopHtml(c, now, nowDate, st, evs) {
   }
   if (st === 'todo' || st === 'waiting') more.push(rowBtn('skip', '見送りにする', 'red'));
   if (more.length) parts.push(section('more', 'var(--n-7)', 'そのほか', more));
-  return join(parts);
+  return parts;
+}
+
+function infoTopHtml(c, now, nowDate, st, evs) {
+  return join(infoTopParts(c, now, nowDate, st, evs));
 }
 
 /* Chrome で開くかどうかは鍵に入れない。入れると切り替えのたびに設定欄ごと作り直され、スイッチのつまみが滑らずに飛ぶ。
@@ -381,7 +385,17 @@ export function sideEmpty() {
 /* 同じ会社を描き直すときは、前と同じ HTML なら触らない（保存完了の応答で2回描き直さない）。
    変わった部分も .tab-pane 自体は残して中身だけ差し替える。要素を作り直して scrollTop を書き戻すと強制リフローになるため。
    見出しとタブの中身の動きも止める。保存のたびに流れ直すと、画面が跳ねて見えるので */
+let detailChunkRaf = 0;
+let detailChunkTimer = 0;
+function cancelDetailChunk() {
+  if (detailChunkRaf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(detailChunkRaf);
+  clearTimeout(detailChunkTimer);
+  detailChunkRaf = 0;
+  detailChunkTimer = 0;
+}
+
 function paintInto(card, c, force) {
+  cancelDetailChunk();
   const same = card.dataset.id === c.id;
   const head = same ? card.querySelector('.card-head') : null;
   const pane = same ? card.querySelector('.tab-pane') : null;
@@ -446,6 +460,7 @@ function paintInto(card, c, force) {
 export function renderDetail(force) {
   const c = current();
   if (!c) {
+    cancelDetailChunk();
     ui.openId = null;
     if (isWide()) sideEmpty(); else closeSheet();
     return;
@@ -463,15 +478,68 @@ export function renderDetail(force) {
   }
   const card = document.querySelector('#sheet .sheet .card');
   if (card && card.classList.contains('detail')) { paintInto(card, c, force); return; }
-  const parts = fullParts(c, false, '');
-  showSheet(html`<div class="sheet"><div class="card detail" data-id="${c.id}"><div class="dbody">${parts.full}</div></div></div>`);
-  const openedCard = document.querySelector('#sheet .sheet .card.detail');
-  if (openedCard) {
-    openedCard._headHtml = parts.head.s;
-    openedCard._paneHtml = parts.pane.s;
-    openedCard._infoTopHtml = parts.top ? parts.top.s : '';
-    openedCard._setKey = parts.setKey;
+  cancelDetailChunk();
+  const sheetBox = document.getElementById('sheet');
+  const canStage = ui.tab === 'info' && sheetBox && typeof sheetBox.animate === 'function' && typeof requestAnimationFrame === 'function';
+  if (!canStage) {
+    const parts = fullParts(c, false, '');
+    showSheet(html`<div class="sheet"><div class="card detail" data-id="${c.id}"><div class="dbody">${parts.full}</div></div></div>`);
+    const openedCard = document.querySelector('#sheet .sheet .card.detail');
+    if (openedCard) {
+      openedCard._headHtml = parts.head.s;
+      openedCard._paneHtml = parts.pane.s;
+      openedCard._infoTopHtml = parts.top ? parts.top.s : '';
+      openedCard._setKey = parts.setKey;
+    }
+    return;
   }
+  /* スマホで詳細シートを新規に開く1コマ目は、見出しと先頭の主カードだけ配置して初回レイアウトを軽くする。
+     シートは2コマ目から下から上がり始めるため、中段と下段・設定欄を続く2コマへ分けて差し込んでも見え方は変わらない */
+  const now = Date.now();
+  const nowDate = new Date(now);
+  const st = Domain.viewStatus(c, nowDate);
+  const evs = store.eventsOf(c.id);
+  const head = headInnerHtml(c, st, evs.length);
+  const topList = infoTopParts(c, now, nowDate, st, evs);
+  const firstPart = topList[0] || '';
+  const midParts = topList.slice(1, 3);
+  const tailParts = topList.slice(3);
+  const setKey = settingsKeyOf(c);
+  showSheet(html`<div class="sheet"><div class="card detail" data-id="${c.id}"><div class="dbody"><div class="card-head">${head}</div><div class="tab-pane">${firstPart}</div></div></div></div>`);
+  const openedCard = document.querySelector('#sheet .sheet .card.detail');
+  if (!openedCard) return;
+  openedCard._headHtml = head.s;
+  openedCard._paneHtml = '';
+  openedCard._infoTopHtml = '';
+  openedCard._setKey = '';
+  const id = c.id;
+  const alive = () => openedCard.isConnected && !openedCard.closest('.sheet.out') && ui.openId === id && ui.tab === 'info';
+  const appendPart = (pane, h) => {
+    const box = document.createElement('div');
+    setHtml(box, h);
+    while (box.firstChild) pane.appendChild(box.firstChild);
+  };
+  const nextFrame = (fn) => {
+    detailChunkRaf = requestAnimationFrame(() => {
+      detailChunkRaf = 0;
+      detailChunkTimer = setTimeout(() => { detailChunkTimer = 0; fn(); }, 0);
+    });
+  };
+  nextFrame(() => {
+    if (!alive()) return;
+    const pane = openedCard.querySelector('.tab-pane');
+    if (!pane) return;
+    if (midParts.length) appendPart(pane, join(midParts));
+    nextFrame(() => {
+      if (!alive()) return;
+      const setH = settingsHtml(c);
+      appendPart(pane, html`${join(tailParts)}${setH}`);
+      const topFull = join(topList);
+      openedCard._infoTopHtml = topFull.s;
+      openedCard._paneHtml = topFull.s + setH.s;
+      openedCard._setKey = setKey;
+    });
+  });
 }
 
 /* 詳細を開く。同じ会社を開き直したときも、開いたときの動きは見せる */
@@ -486,6 +554,7 @@ export function openDetail(id) {
 }
 
 export function closeDetail() {
+  cancelDetailChunk();
   if (isWide()) { ui.openId = null; sideEmpty(); rerenderAll(false); } else closeSheet();
 }
 
@@ -628,6 +697,7 @@ async function addEvent() {
 export const detailActions = {
   'close-detail': () => closeDetail(),
   tab: (el) => {
+    cancelDetailChunk();
     /* 今のタブをもう一度押しても、中身は同じなので作り直さない */
     if (ui.tab === el.dataset.v && root() && root().querySelector('.tab-pane')) return;
     ui.tab = el.dataset.v;
