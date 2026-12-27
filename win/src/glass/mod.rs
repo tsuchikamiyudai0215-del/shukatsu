@@ -106,10 +106,10 @@ impl Pointer {
 /// 無いとただの板に見える
 #[derive(Clone, Copy)]
 pub struct Look { pub color: [f32; 3], pub tint: f32, pub blur: f32, pub line: f32, pub glow: f32, pub crisp: bool, pub band: f32 }
-/// 縁の線の濃さと、内側へ薄れる深さ（px）。iPhone のバーと同じく、ほぼ見えないくらいにする：上下の辺だけの細い光で、角を回る所で消えて、左右には出ない。
+/// 縁の線の濃さと、内側へ薄れる深さ（px）。タイル・カード・板・ボタンのどれも同じで、iPhone の部品と同じく、ほぼ見えないくらいにする：上下の辺だけの細い光で、角を回る所で消えて、左右には出ない。
 /// まわりを映す帯（band）と縁の光は、縁だけが明るくなって枠に見えるので、線を持つ板では使わない
-const HAIR: f32 = 0.7;
-const HAIR_DEPTH: f32 = 0.5;
+pub const HAIR: f32 = 0.8;
+const HAIR_DEPTH: f32 = 0.3;
 /// つまみの乗る溝（下のタブバー・上の区分・詳細のタブ）の色と濃さ。縁の線がほぼ無いので、地と同じ黒だと形が見えない
 const TRACK: Look = Look { color: [22.0 / 255.0; 3], tint: 0.73, blur: 0.0, line: HAIR, glow: 0.99, crisp: false, band: 0.0 };
 /// 下のタブバー。ぼかさずに、後ろを一律に暗くして文字を読ませる（iPhone のバーと同じ。後ろの明るさは約27%残る）。
@@ -276,13 +276,13 @@ pub fn tinted(g: &mut Glass, c: [f32; 3]) {
 /// 曇ったガラスの板（元の Dialog）の、部品ごとの違い
 /// crisp は縁の細い帯をぼかさずに見せる割合、curve は曲がりが縁に寄る強さ、bright は後ろの明るさ
 #[derive(Clone, Copy)]
-pub struct Haze { pub tint: f32, pub blur: f32, pub mix: f32, pub line: f32, pub width: f32, pub pull: f32, pub crisp: f32, pub curve: f32, pub bright: f32 }
+pub struct Haze { pub tint: f32, pub blur: f32, pub mix: f32, pub pull: f32, pub crisp: f32, pub curve: f32, pub bright: f32 }
 /// 文字を並べる板は、縁まで全体を曇らせて、後ろの文字を見せない。透かすのは、この上に乗るタブやボタンのほう
-pub const PANE: Haze = Haze { tint: 0.50, blur: 12.0, mix: 1.0, line: 0.95, width: 0.9, pull: 0.7, crisp: 0.0, curve: 7.0, bright: 1.35 };
-pub const MENU: Haze = Haze { tint: 0.50, blur: 12.0, mix: 1.0, line: 0.8, width: 0.9, pull: 0.5, crisp: 0.0, curve: 7.0, bright: 1.3 };
-pub const TOAST: Haze = Haze { tint: 0.62, blur: 0.0, mix: 0.0, line: 0.6, width: 0.7, pull: 0.8, crisp: 0.9, curve: 6.0, bright: 1.1 };
+pub const PANE: Haze = Haze { tint: 0.50, blur: 12.0, mix: 1.0, pull: 0.7, crisp: 0.0, curve: 7.0, bright: 1.35 };
+pub const MENU: Haze = Haze { tint: 0.50, blur: 12.0, mix: 1.0, pull: 0.5, crisp: 0.0, curve: 7.0, bright: 1.3 };
+pub const TOAST: Haze = Haze { tint: 0.62, blur: 0.0, mix: 0.0, pull: 0.8, crisp: 0.9, curve: 6.0, bright: 1.1 };
 /// 「更新中…」の札。低いので、縁の帯は入れない
-pub const BADGE: Haze = Haze { tint: 0.72, blur: 0.0, mix: 0.0, line: 0.45, width: 0.6, pull: 0.6, crisp: 0.0, curve: 12.0, bright: 1.0 };
+pub const BADGE: Haze = Haze { tint: 0.72, blur: 0.0, mix: 0.0, pull: 0.6, crisp: 0.0, curve: 12.0, bright: 1.0 };
 /// 下のバーで選んでいる項目の楕円。バーと同じくぼかさず、少しだけ明るくする
 pub fn chosen(rect: [f32; 4], s: f32) -> Glass {
     let [x, y, w, h] = rect;
@@ -295,7 +295,7 @@ pub fn chosen(rect: [f32; 4], s: f32) -> Glass {
         surface: [5.0 / 255.0, 5.0 / 255.0, 5.0 / 255.0, 1.0],
         depth: [12.0, 0.35, 1.0, 1.0],
         rim: [0.0, 1.0, 0.0, 0.0],
-        line: [0.8, 0.12, 0.0, 0.0],
+        line: [0.0; 4],
         aim: [0.0, -1.0, 0.0, 0.0],
         mirror: [0.0, 0.0, 1.0, 0.0],
         glow: [0.0, 0.0, 1.0, 0.0],
@@ -316,7 +316,8 @@ pub fn pane(rect: [f32; 4], window: (f32, f32), radius: f32, squircle: bool, s: 
         tint: [0.0, 0.0, 0.0, k.tint],
         surface: [5.0 / 255.0, 5.0 / 255.0, 5.0 / 255.0, k.bright],
         depth: [50.4_f32.min(u(radius) * 1.2), 0.35 * 0.7, 1.15, 1.0],
-        line: [u(k.width), k.line, u(0.065 * window.0 * k.pull), u(0.065 * window.1 * k.pull)],
+        shadow: [0.0, 0.0, 0.0, 1.0],
+        line: [u(HAIR_DEPTH), HAIR, u(0.065 * window.0 * k.pull), u(0.065 * window.1 * k.pull)],
         aim: [0.0, -1.0, 0.0, 0.0],
         mirror: [0.0, 0.0, 1.0, 0.0],
         rim: [0.0, 1.0, 0.0, 0.0],
@@ -326,15 +327,6 @@ pub fn pane(rect: [f32; 4], window: (f32, f32), radius: f32, squircle: bool, s: 
     }
 }
 
-/// カードの縁の線（元の GlassCard）。白い線を引き、いちばん外側に細い影の線を重ねる
-pub const CARD_LINE: (f32, f32) = (0.95, 0.45);
-const OUTLINE: f32 = 0.17;
-/// 上の2本を重ねた結果を、1本の輪の色にしたもの（濃さ込み）。止まっているカードはこの輪で描く
-pub fn card_edge() -> [f32; 4] {
-    let a = 1.0 - (1.0 - CARD_LINE.1) * (1.0 - OUTLINE);
-    let c = CARD_LINE.1 * (1.0 - OUTLINE) / a;
-    [c, c, c, a]
-}
 /// 後ろに何も無いカード（元の GlassCard）。黒い地の上では、曲げて見せるものが無いので、平らな色と縁の線だけになる。
 /// 色は、地に重ね終えたもの
 pub fn card(rect: [f32; 4], radius: f32, squircle: bool, color: [f32; 3], s: f32) -> Glass {
@@ -348,10 +340,11 @@ pub fn card(rect: [f32; 4], radius: f32, squircle: bool, color: [f32; 3], s: f32
         surface: [5.0 / 255.0, 5.0 / 255.0, 5.0 / 255.0, 1.0],
         depth: [22.0, 0.35, 1.0, 1.0],
         rim: [0.0, 1.0, 0.0, 0.0],
-        line: [CARD_LINE.0, CARD_LINE.1, 0.0, 0.0],
+        shadow: [0.0, 0.0, 0.0, 1.0],
+        line: [HAIR_DEPTH, HAIR, 0.0, 0.0],
         aim: [0.0, -1.0, 0.0, 0.0],
         mirror: [0.0, 0.0, 1.0, 0.0],
-        extra: [1.0, OUTLINE, 0.0, 0.0],
+        extra: [1.0, 0.0, 0.0, 0.0],
         glow: [0.0, 0.0, 1.0, 0.0],
         press: [0.0, 0.0, 1.0, 0.0],
         ..Default::default()
@@ -629,7 +622,7 @@ mod tests {
             p.rect = [0.0, 0.0, 320.0, 47.0];
             let g = p.glass(1.0, Pointer { x: 0.0, y: 0.0, mix: 0.0 });
             assert!(g.mirror[0] == 0.0 && g.mirror[1] == 0.0 && g.rim[0] == 0.0, "縁だけが明るいと、真ん中に影が落ちて見える");
-            assert!(g.shadow[3] == 1.0 && g.line[0] * g.at[2] <= 0.5, "縁の線は細い光");
+            assert!(g.shadow[3] == 1.0 && g.line[0] * g.at[2] <= 0.31, "縁の線は細い光");
             assert!(g.tint[3] > 0.6 && g.tint[0] > 0.08, "線がほぼ無いので、板の灰色で形を見せる");
         }
         assert_eq!(chosen([0.0, 0.0, 88.0, 37.0], 1.0).blur[2], 0.0);

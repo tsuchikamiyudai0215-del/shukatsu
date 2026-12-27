@@ -1383,7 +1383,9 @@ void main() {
   // Outside the glass the shadow (and the halo) is the whole pixel: about half of every canvas
   // stops here, before the bevel, the bend and the light are worked out.
   float aa = max(fwidth(dist), 1e-4);
-  float mask = 1.0 - smoothstep(-aa, aa, dist);
+  // 就活ボード：細い線を引く板は、外側のにじみも半分にする。にじむ分だけ線が太く見えるため
+  float soft = uHairline > 0.0 ? aa * 0.5 : aa;
+  float mask = 1.0 - smoothstep(-soft, soft, dist);
   // Past the line, the neighbour's own canvas draws the body: here only this glass's share of the
   // shadow the two cast together. Along the line the two canvases cross-fade over a few px: the
   // one beneath draws its glass a little past the line, and the one above fades in over it, so

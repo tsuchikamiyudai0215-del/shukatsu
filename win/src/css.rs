@@ -683,11 +683,10 @@ fn gradient(v: &str, cx: &Cx) -> Option<Paint> {
     }
     Some(Paint::Linear(angle, out))
 }
-/// 後ろの塗り。縁（border-box）の層は、細い縁の光として別に描くので捨てる
+/// 後ろの塗り
 fn background(v: &str, cx: &Cx) -> Vec<Paint> {
     split(v, ',').into_iter().filter_map(|l| {
         let w: Vec<&str> = words(l);
-        if w.contains(&"border-box") { return Some(Paint::Linear(-1.0, Vec::new())); }
         w.iter().find_map(|x| gradient(x, cx).or_else(|| color(x, cx).map(Paint::Color)))
     }).filter(|p| !matches!(p, Paint::Color(c) if c[3] == 0.0)).collect()
 }

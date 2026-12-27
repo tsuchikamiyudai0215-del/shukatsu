@@ -20,30 +20,31 @@ export function glassAllowed() {
 }
 
 /*
- * ライブラリの部品ごとの値（数字は各部品のファイルのまま）。
+ * 縁の線。どの板も iPhone の部品と同じく、上下の辺だけに細い光を置き、角を回る所で消して、左右には出さない（hairline）。
+ * まわりを映す帯（mirror）と縁の光（rim）は、縁だけが明るくなって枠に見えるので使わない。
+ * 暗いガラスでは optics.dark が上に重なるので、dark にも同じ線を入れる。CSS で描く部品の線は app.css の --hair
+ */
+const HAIR = { borderColor: '#ffffff', borderAlpha: 0.8, borderWidth: 0.3 };
+const EDGE = { ...HAIR, dark: HAIR, hairline: true, rim: 0, mirror: 0 };
+/*
+ * ライブラリの部品ごとの値（数字は各部品のファイルのまま。縁だけは上の EDGE にそろえる）。
  * CARD は glass-card.tsx、PANE は glass-dialog.tsx（Card のガラスをさらに曇らせたもの）、FIELD は glass-input.tsx
  */
 const CARD_OPTICS = {
-  bendMode: 'radial', borderColor: '#000000', borderAlpha: 0, borderWidth: 0.95, outlineColor: '#000000', outlineAlpha: 0,
-  outlineWidth: 0.1, frostMix: 1, frostEdge: 1, saturation: 1.5, refraction: 1, bendDepth: 0.7, bendCurve: 12, dispersion: 0,
+  ...EDGE, bendMode: 'radial', frostMix: 1, frostEdge: 1, saturation: 1.5, refraction: 1, bendDepth: 0.7, bendCurve: 12, dispersion: 0,
   magnify: 0, light: 0, cursorLight: false, shadow: 0
 };
-const CARD_DARK = { tintColor: '#262626', tint: 0.62, borderColor: '#ffffff', borderAlpha: 0.45, outlineColor: '#000000', outlineAlpha: 0.17 };
-const PANE = { borderColor: '#000000', borderAlpha: 0.08, borderWidth: 0.3, frostMix: 0.89, frostEdge: 1.15, bendDepth: 0.7, bendCurve: 12 };
-const PANE_DARK = { tintColor: '#000000', borderColor: '#ffffff', borderAlpha: 0.79 };
+const CARD_DARK = { tintColor: '#262626', tint: 0.62, ...HAIR };
+const PANE = { frostMix: 0.89, frostEdge: 1.15, bendDepth: 0.7, bendCurve: 12 };
 const PANE_TINT = 0.6;
 const PANE_BLUR = 10.25;
 /** GlassCard が Dialog の値をまとめる形（glass-card.tsx の useMemo と同じ順で重ねる） */
 const paneOptics = () => ({
   ...CARD_OPTICS, ...PANE,
-  dark: {
-    tintColor: PANE_DARK.tintColor, tint: PANE_TINT, borderColor: PANE_DARK.borderColor, borderAlpha: PANE_DARK.borderAlpha,
-    outlineColor: CARD_DARK.outlineColor, outlineAlpha: CARD_DARK.outlineAlpha
-  }
+  dark: { tintColor: '#000000', tint: PANE_TINT, ...HAIR }
 });
 const FIELD = {
-  outlineColor: '#000000', outlineAlpha: 0.13, outlineWidth: 0.85, inner: 0.25, reflection: 0.25, caustic: 0.25, rim: 0.75,
-  mirror: 0.25, saturation: 2, shadow: 1.74, shadowSoftness: 4.17, shadowOffset: 1.82, shadowFlush: true
+  ...EDGE, inner: 0.25, reflection: 0.25, caustic: 0.25, saturation: 2, shadow: 1.74, shadowSoftness: 4.17, shadowOffset: 1.82, shadowFlush: true
 };
 /*
  * つまみの乗る溝（下のタブバー・上の区分・詳細のタブ）のふだんの色・濃さと、押した時の濃さ（deepenOnPress）。
@@ -55,13 +56,6 @@ const REST_COLOR = '#161616';
 const REST_TINT = 0.73;
 const TABS_TINT = 0.82;
 const PRESS_TINT = 0.94;
-/*
- * 縁は iPhone のバーと同じく、ほぼ見えないくらいにする：上下の辺だけに細い光を置き、角を回る所で消して、左右には出さない（hairline）。
- * まわりを映す帯（mirror）と縁の光（rim）は、縁だけが明るくなって枠に見えるので使わない。
- * 暗いガラスでは optics.dark が上に重なるので、dark にも同じ線を入れる
- */
-const HAIR = { borderColor: '#ffffff', borderAlpha: 0.7, borderWidth: 0.5 };
-const EDGE = { ...HAIR, dark: HAIR, hairline: true, rim: 0, mirror: 0 };
 const barOptics = (tint) => ({
   ...EDGE, rest: { color: REST_COLOR, tint, deep: PRESS_TINT },
   refraction: 1.17, dispersion: 0.14, clearBlurEdge: 1.2, bevel: 1.27, inner: 0.4, caustic: 0, saturation: 1.1
@@ -79,7 +73,7 @@ const TOAST_SLACK = { x: 96, y: 240, fixedWidth: true };
  *       透け・曲がり・光・溶け合い・ばねを全部効かせる
  *   L2：シート・パネル・検索・確認（Dialog）の土台。よく曇らせて暗くし、色は足さない（saturation 1）。
  *       中の文字と L1 の部品が映える舞台にする
- *   L3：主役のカード（次の締切・上の帯・記録のカード）。縁と曲がりを L1 より1段弱めて、ガラスの上にガラスが重なってもうるさくならないようにする
+ *   L3：主役のカード（次の締切・上の帯・記録のカード）。曲がりを L1 より1段弱めて、ガラスの上にガラスが重なってもうるさくならないようにする
  * 繰り返し並ぶ一覧の行（.row・.coRow）はガラスにしない（CSS の平らな材質。app.css）
  */
 /* 各層より手前にある部品。背景として写す必要がなく、それらのスクロールで下層のガラスが撮り直されないように外す */
@@ -134,26 +128,24 @@ const sheetSlack = () => cachedSlack || (updateSlack(), cachedSlack);
  */
 const CARD_EXCEPT = '.row, .hero, .stripitem, .pcard, .chips, #tabbar, #ptr, #stale, #toast, #busy, #sheet, #side, .sheet, .gmenu, .gneck, .dlgwrap';
 /*
- * L3 の縁と曲がり。Card の白い縁（.45）は1枚なら映えるが、カードが何枚も並ぶと白い線ばかりが目立つので、うっすらにする。
- * 曲がり（refraction・bendDepth）も L1 より弱めて、手前の操作の部品が主役に見えるようにする
+ * L3 の曲がり（refraction・bendDepth）は L1 より弱めて、手前の操作の部品が主役に見えるようにする
  */
-const L3_DARK = { ...CARD_DARK, borderAlpha: 0.12 };
 /* L3 カードは CARD_EXCEPT で周囲・上層の要素をすべて外しているため背後にページの地（#050505）しか残らない。plainBackdrop で drawDom とスクロール監視を省く */
 const L3 = () => ({
   material: 'clear', tint: CARD_DARK.tint, blur: 3, pull: false, swell: false, except: CARD_EXCEPT, plainBackdrop: true,
-  optics: { ...CARD_OPTICS, refraction: 0.7, bendDepth: 0.55, saturation: 1.2, dark: L3_DARK }
+  optics: { ...CARD_OPTICS, refraction: 0.7, bendDepth: 0.55, saturation: 1.2, dark: CARD_DARK }
 });
 
 /*
  * 4段目：開いた一覧（選ぶ欄・日時のリール・会社名の候補）。ライブラリの Select は、首がちぎれたあと
- * Card のすりガラスに落ち着き、光は持たず、細い線で縁を描いて柔らかい影で浮かせる。
+ * Card のすりガラスに落ち着き、光は持たず、柔らかい影で浮かせる。
  * シートの上に重なるので、L2 と同じく後ろはよく曇らせ、色は足さない。中の文字が読めることを先にする
  */
 const MENU_TINT = 0.8;
 const MENU = () => {
   const o = paneOptics();
   return { material: 'clear', tint: MENU_TINT, blur: 14, swell: false, pull: false, except: MENU_EXCEPT,
-    optics: { ...o, saturation: 1, borderColor: '#ffffff', borderAlpha: 0.16, borderWidth: 0.6, dark: { ...o.dark, tint: MENU_TINT, borderAlpha: 0.16 } } };
+    optics: { ...o, saturation: 1, dark: { ...o.dark, tint: MENU_TINT } } };
 };
 /*
  * つまみを引いて決める（Slide to Confirm）のつまみ。ふだんは白いすりガラスで、引いている間だけ透けて下の文字を曲げる。

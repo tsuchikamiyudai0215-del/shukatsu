@@ -18,8 +18,10 @@
   /* 一覧の行（平らな材質）。白を薄く重ねるだけの1枚にする。地が無地の黒なので重ねても安く、ガラスの絵にもそのまま写る */
   --surface:linear-gradient(180deg, rgba(255,255,255,.14) 0%, rgba(255,255,255,.08) 100%);
   --surface-hi:linear-gradient(180deg, rgba(255,255,255,.22) 0%, rgba(255,255,255,.14) 100%);
-  /* 行とカードの縁。全周に髪の毛くらいの輪と、上の辺だけ少し明るい線 */
-  --tile-rim:inset 0 0 0 .5px rgba(255,255,255,.09), inset 0 1px 0 rgba(255,255,255,.11);
+  /* 縁の線。タイル・カード・板・ボタン・札のどれも、上下の辺だけに細く引き、左右には出さない（iPhone の部品と同じ。ガラスの縁は js/ui/glass.js の HAIR）。
+     広がりをマイナスにした内側の影を縦にずらすと、線は上下の辺でいちばん太く、角を回る途中で消える。
+     影は縁（border）の内側に出るので、縁の幅を持つ部品は、塗りも縁の内側だけ（padding-box）にして、線をいちばん外に置く */
+  --hair:inset 0 .85px 0 -.5px rgba(255,255,255,.3), inset 0 -.85px 0 -.5px rgba(255,255,255,.3);
   /* 主役のカード（L3）を CSS だけで描く時の材質。ガラスが付くまでと、ガラスが無い時に使う */
   --mat-card:linear-gradient(180deg, rgba(255,255,255,.075) 0%, rgba(255,255,255,.035) 100%), var(--n-1);
   /* 浮いている小さな札（引き下げの丸など） */
@@ -48,20 +50,13 @@
     0 2px 10px -4px rgba(0,0,0,0.4),
     0 10px 28px -14px rgba(0,0,0,0.5);
   --glass-drop-lg:0 20px 56px -10px rgba(0,0,0,0.8);
-  /* 詳細・右パネル・検索・接続設定・お知らせの板。無地の濃い灰色に、縁の全周に細い光の輪を付ける。
-     輪は上の辺がいちばん明るく、左右へ下りるにつれて消える（iOS のシートやアイコンの縁の光り方に合わせた）。
-     上だけに白い線を引くと、無地の板では線だけが浮いて見える */
-  /* 縁の輪と重ねて塗るので、色1つでもグラデーションの形で書く（重ねる下の段以外に色だけは書けない） */
+  /* 詳細・右パネル・検索・接続設定・お知らせの板。無地の濃い灰色 */
   --panel:linear-gradient(var(--n-2),var(--n-2));
   /* 板の中のまとまり・ボタンの塗り・区切り線・2番目の文字 */
   --ios-group:var(--n-4);
   --ios-fill:var(--n-5);
   --ios-sep:rgba(84,84,84,.65);
   --ios-label2:rgba(235,235,235,.6);
-  --rim:linear-gradient(180deg, rgba(255,255,255,.30) 0%, rgba(255,255,255,.10) 10%, rgba(255,255,255,.05) 45%, rgba(255,255,255,.07) 100%);
-  /* ボタンの縁。板と同じく全周に淡い輪を付け、上の辺だけ少し明るくする。
-     ボタンは色を style で直接塗るので、板のように border-box へグラデーションは敷けない。細い影を2本重ねて同じ見え方にする */
-  --btn-rim:inset 0 0 0 1px rgba(255,255,255,.08), inset 0 1px 0 rgba(255,255,255,.22);
 
   --spring:cubic-bezier(0.32, 0.72, 0, 1);
   --spring-soft:cubic-bezier(0.16, 1, 0.3, 1);
@@ -201,7 +196,7 @@ input,textarea{-webkit-user-select:text;user-select:text}
 /* 見出しの下に区切り線は引かない（iPhone の大きな見出しと同じく、余白だけで区切る） */
 /* 次の締切は主役のカード（L3）。ガラスが付くまでと、ガラスが無い時は、同じ形の CSS のカードで描く */
 .hero{position:relative;padding:18px 20px 20px;margin-bottom:2px;cursor:pointer;
-  border-radius:var(--r-card);background:var(--mat-card);box-shadow:var(--tile-rim);
+  border-radius:var(--r-card);background:var(--mat-card);box-shadow:var(--hair);
   transition:transform .5s var(--spring),opacity .2s var(--ease)}
 /* 帯と次の締切は別のまとまりなので、段落の間くらい空ける（狭いと、押して縮む帯と見出しが近すぎて窮屈に見えた） */
 .strip + .hero{margin-top:var(--gap-section)}
@@ -221,12 +216,12 @@ input,textarea{-webkit-user-select:text;user-select:text}
 .stripitem{display:inline-flex;align-items:center;gap:10px;width:100%;
   text-align:left;cursor:pointer;background:var(--surface);
   border:none;border-radius:var(--r-card);padding:13px 16px;color:var(--text);
-  box-shadow:var(--tile-rim),var(--tile-shadow);
+  box-shadow:var(--hair),var(--tile-shadow);
   transition:transform .5s var(--spring),opacity .2s var(--ease)}
 .stripitem:active{transform:scale(.965);transition:transform .1s var(--press)}
 .stripitem .k{font-family:var(--mono);font-size:9px;letter-spacing:.12em;color:var(--muted);
-  border:1px solid var(--line);border-radius:999px;padding:3px 9px;flex:0 0 auto;
-  background:rgba(255,255,255,.07)}
+  border:1px solid transparent;border-radius:999px;padding:3px 9px;flex:0 0 auto;
+  background:rgba(255,255,255,.07) padding-box;box-shadow:var(--hair)}
 .stripitem .n{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .stripitem .d{margin-left:auto;font-family:var(--disp);font-size:15px;font-weight:600;flex:0 0 auto}
 .stripitem .w{font-family:var(--mono);font-size:10px;color:var(--dim);flex:0 0 auto}
@@ -234,7 +229,7 @@ input,textarea{-webkit-user-select:text;user-select:text}
 .row[data-act]{cursor:pointer}
 /* 一覧の行は平らな材質（ガラスにしない）。繰り返し並ぶ行までガラスにすると、60社分の絵を描くことになって重く、
    ガラスどうしが重なってうるさい（本家の案内も「繰り返す行・表・長い一覧は平らなまま」）。
-   半透明の白を1枚重ね、縁に細い輪を付けるだけにする */
+   半透明の白を1枚重ね、上下の辺に細い線を引くだけにする */
 .row{
   position:relative;
   content-visibility:auto;
@@ -242,7 +237,7 @@ input,textarea{-webkit-user-select:text;user-select:text}
   contain:layout paint style;
   background:var(--surface);
   border:none;border-radius:var(--r-tile);
-  box-shadow:var(--tile-rim),var(--tile-shadow);
+  box-shadow:var(--hair),var(--tile-shadow);
   margin-bottom:9px;overflow:hidden;overflow:clip;cursor:pointer;
   padding:15px 17px 14px;display:flex;align-items:center;gap:13px;
   opacity:var(--base-op, 1);
@@ -251,7 +246,7 @@ input,textarea{-webkit-user-select:text;user-select:text}
 .row:active{transform:scale(.975);background:var(--surface-hi);
   transition:transform .1s var(--press)}
 /* iPhone は影を外して縁の輪だけにする。60社分の影は、スクロールのたびに塗り直して重い */
-.ios .row,.ios .stripitem{box-shadow:var(--tile-rim)}
+.ios .row,.ios .stripitem{box-shadow:var(--hair)}
 /* 押した所から光がふわっと広がる（js/ui/glow.js が座標を --gx/--gy に入れ、glow-a / glow-b を付ける）。
    動かすのは opacity と transform だけにして、GPU の合成で済ませる。文字とロゴの下（z-index:-1）に敷く */
 .row::after,.coRow::after{content:'';position:absolute;z-index:-1;pointer-events:none;opacity:0;
@@ -267,18 +262,15 @@ input,textarea{-webkit-user-select:text;user-select:text}
   background:linear-gradient(180deg, rgba(64,214,120,0.24) 0%, rgba(40,150,90,0.1) 100%), rgba(18,34,26,0.4)}
 .row.is-offer{
   background:linear-gradient(180deg, rgba(72,222,130,0.32) 0%, rgba(44,164,98,0.14) 100%), rgba(18,38,28,0.44);
-  box-shadow:var(--tile-rim), var(--tile-shadow), 0 0 24px -8px rgba(48,209,88,.35)}
-.ios .row.is-offer{box-shadow:var(--tile-rim)}
+  box-shadow:var(--hair), var(--tile-shadow), 0 0 24px -8px rgba(48,209,88,.35)}
+.ios .row.is-offer{box-shadow:var(--hair)}
 /* iPhone では、見えるときだけ描く仕組みが、スクロールのたびに描き始めと描き止めを繰り返して逆に重くなる。Android では効くので残す */
 .ios .row,.ios .pcard{content-visibility:visible}
 .row.is-muted{--base-op:0.5}
 /* つまみを指で動かしている間も、すりガラスにしない。ぼかしは一番重い塗り方で、指に付いてくる動きがカクつく */
 .ios .grabbing .pill{backdrop-filter:none;-webkit-backdrop-filter:none;background:rgba(72,72,72,.92) !important;
   box-shadow:0 2px 8px rgba(0,0,0,.35) !important}
-.ios .tabbar::after,.ios .seg::after{
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.85),inset 0 -1px 0 rgba(255,255,255,.12),
-             inset 1px 0 0 rgba(255,255,255,.16),inset -1px 0 0 rgba(255,255,255,.16),
-             0 8px 20px rgba(0,0,0,.5)}
+.ios .tabbar::after,.ios .seg::after{box-shadow:var(--hair),0 8px 20px rgba(0,0,0,.5)}
 /* 上に留まる絞り込みの列は、スクロール中ずっと塗り直すので、ボタンの影を外す */
 .ios .chiprow button,.ios .chiprow button.on{box-shadow:none}
 /* 締切まで2日以内。赤い数字だけでなく、面そのものにも熱を持たせる。
@@ -293,13 +285,12 @@ input,textarea{-webkit-user-select:text;user-select:text}
 .day b{font-family:var(--disp);font-size:33px;font-weight:600;letter-spacing:-.04em;line-height:1;display:block;
   text-shadow:0 1px 0 rgba(255,255,255,.16)}
 .day s{font-family:var(--mono);font-size:9px;color:var(--muted);letter-spacing:.12em;margin-top:4px;display:block;text-decoration:none}
-/* 札は軽い CSS のカプセル。地と縁は字の色（参加の緑・終了の灰色）を薄めて作り、色の付いた札に見せる */
+/* 札は軽い CSS のカプセル。地は字の色（参加の緑・終了の灰色）を薄めて作り、色の付いた札に見せる */
 .day .tag{display:inline-block;font-family:var(--mono);font-size:10px;letter-spacing:.1em;line-height:1;
   padding:5px 9px;border-radius:var(--r-chip);white-space:nowrap;
-  background:rgba(255,255,255,.07);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.16)}
+  background:rgba(255,255,255,.07);box-shadow:var(--hair)}
 @supports (background:color-mix(in srgb,red 10%,transparent)){
-  .day .tag{background:color-mix(in srgb,currentColor 14%,transparent);
-    box-shadow:inset 0 0 0 .5px color-mix(in srgb,currentColor 38%,transparent)}
+  .day .tag{background:color-mix(in srgb,currentColor 14%,transparent)}
 }
 .day .today{display:inline-block;font-family:var(--disp);font-size:12.5px;font-weight:700;
   letter-spacing:.08em;padding:6px 11px;border-radius:var(--r-chip);
@@ -311,15 +302,15 @@ input,textarea{-webkit-user-select:text;user-select:text}
 .name{font-size:17.5px;font-weight:var(--w-semibold);letter-spacing:-.022em;line-height:1.2;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .stage{font-family:var(--mono);font-size:10.5px;letter-spacing:.04em;color:rgba(255,255,255,.72);
-  background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.1);
+  background:rgba(255,255,255,.08) padding-box;border:1px solid transparent;box-shadow:var(--hair);
   border-radius:var(--r-chip);padding:3px 9px;flex:0 0 auto;white-space:nowrap}
 .stage.mgmt{color:var(--dim)}
 /* 行の高さは等幅フォントの値に任せると日本語には足りず、折り返した2行目が上の行に重なるので決めておく */
 .sub{font-family:var(--mono);font-size:11.5px;color:rgba(255,255,255,.62);margin-top:6px;
   letter-spacing:-.005em;line-height:var(--lh-body)}
-.gh{background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.18);color:var(--muted);
+.gh{background:rgba(255,255,255,.09) padding-box;border:1px solid transparent;color:var(--muted);
   border-radius:var(--r-chip);padding:6px 14px;font-size:12px;cursor:pointer;text-decoration:none;
-  display:inline-block;box-shadow:var(--btn-rim);
+  display:inline-block;box-shadow:var(--hair);
   transition:transform .42s var(--spring),background .16s var(--ease),color .16s var(--ease)}
 .gh:active{transform:scale(.9);transition:transform .1s var(--press)}
 /* 再描画のたびに img は作り直される。画像が乗る前に白い下地が見えると
@@ -329,7 +320,7 @@ input,textarea{-webkit-user-select:text;user-select:text}
   box-shadow:0 0 0 .5px rgba(0,0,0,.25);transition:background .12s var(--ease)}
 .logo.rdy{background:#fff;box-shadow:0 0 0 .5px rgba(0,0,0,.4)}
 .logo img{width:86%;height:86%;object-fit:contain}
-.logo.mono{background:rgba(255,255,255,.14);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.25)}
+.logo.mono{background:rgba(255,255,255,.14);box-shadow:var(--hair)}
 .logo.mono span{color:#EDEDED;font-weight:600}
 
 /* ---------- sheet / card ---------- */
@@ -352,8 +343,8 @@ input,textarea{-webkit-user-select:text;user-select:text}
   border-radius:var(--r-sheet);border:none;
   /* すりガラスにはしない。後ろの一覧の赤い締切などを拾って色味が変わり、
      後ろのカウントダウンが動くたびにぼかしを計算し直して、中の操作がカクつくため */
-  border:1px solid transparent;background:var(--panel) padding-box,var(--rim) border-box;
-  box-shadow:var(--glass-drop-lg);
+  border:1px solid transparent;background:var(--panel) padding-box;
+  box-shadow:var(--hair),var(--glass-drop-lg);
   padding:12px 20px calc(14px + env(safe-area-inset-bottom));
   transform:translate3d(0,105%,0);
   transition:transform .58s var(--spring);
@@ -382,10 +373,10 @@ input,textarea{-webkit-user-select:text;user-select:text}
 .sheet .card.fly{transition:transform .26s var(--out);will-change:transform;backface-visibility:hidden}
 .sheet.out .card.fly{transition:transform .26s var(--out) !important}
 .sideclose{position:absolute;top:14px;right:14px;width:32px;height:32px;border-radius:16px;
-  background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.2);color:var(--muted);
+  background:rgba(255,255,255,.12) padding-box;border:1px solid transparent;color:var(--muted);
   /* × は文字でなく線で描く。文字だと字体ごとに上下の余白が違い、丸の真ん中からずれる */
   padding:0;cursor:pointer;display:flex;align-items:center;justify-content:center;
-  z-index:5;box-shadow:inset 0 1px 0 rgba(255,255,255,.35);
+  z-index:5;box-shadow:var(--hair);
   transition:transform .42s var(--spring),background .16s var(--ease),color .16s var(--ease)}
 .sideclose:active{transform:scale(.88);transition:transform .1s var(--press)}
 .sideclose:hover{background:rgba(255,255,255,.22);color:var(--text)}
@@ -449,7 +440,7 @@ button.kv.idrow:active{transform:scale(.985);background:rgba(255,255,255,.06);
   transition:transform .1s var(--press)}
 .idval{display:flex;align-items:center;gap:9px;font-family:var(--mono);font-size:12.5px}
 .idval i{font-family:var(--body);font-style:normal;font-size:10.5px;color:var(--muted);
-  border:1px solid var(--line);border-radius:999px;padding:3px 9px;flex:0 0 auto}
+  border:1px solid transparent;box-shadow:var(--hair);border-radius:999px;padding:3px 9px;flex:0 0 auto}
 .f{width:100%;background:rgba(0,0,0,.32);border:1px solid rgba(255,255,255,.15);border-radius:var(--r-field);
   padding:13px 15px;color:var(--text);font-size:14px;outline:none;
   box-shadow:inset 0 1px 2px rgba(0,0,0,.4);
@@ -466,7 +457,7 @@ input[type="date"],input[type="time"]{
 .card .big{border-radius:var(--r-in-sheet)}
 .big{width:100%;padding:14px 0;border-radius:var(--r-field);border:none;font-size:14px;font-weight:600;
   cursor:pointer;margin-top:12px;display:block;text-align:center;text-decoration:none;
-  box-shadow:0 4px 14px rgba(0,0,0,.4), var(--btn-rim);
+  box-shadow:0 4px 14px rgba(0,0,0,.4), var(--hair);
   transition:transform .5s var(--spring),opacity .2s var(--ease)}
 .big:active{transform:scale(.94);transition:transform .1s var(--press)}
 .big[disabled]{opacity:.4;cursor:default}
@@ -484,16 +475,16 @@ input[type="date"],input[type="time"]{
   position:relative;isolation:isolate;
   /* 持ち上げたときの見た目に切り替えるのに、背景と大きくぼかした影を transition で変えると、その間ずっと塗り直しになる。
      本体の背景は持ち上げたときのものにしておき、ふだんの背景は ::before、持ち上げたときの影は ::after に置いて、
-     どちらも opacity だけで出し入れする。持ち上げたときの明るい縁も ::after に持たせる。
-     本体の縁の色を変えると、iPhone ではその間ずっと本体（影ごと1枚の層）を描き直してしまうため */
+     どちらも opacity だけで出し入れする。
+     本体の影を変えると、iPhone ではその間ずっと本体（影ごと1枚の層）を描き直してしまうため */
   background:linear-gradient(180deg, rgba(255,255,255,0.16) 0%, rgba(255,255,255,0.03) 100%), rgba(28,28,28,0.3);
-  border:1px solid rgba(255,255,255,0.14);
+  border:1px solid transparent;background-clip:padding-box;
   box-shadow:var(--glass-edge);
   transition:transform .5s var(--spring);
 }
 .tabbar::before,.seg::before{
   content:'';position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:-1;
-  transition:opacity .3s var(--ease)}
+  box-shadow:var(--hair);transition:opacity .3s var(--ease)}
 .tabbar.lifted::before,.seg.lifted::before{opacity:0}
 /* すりガラス（backdrop-filter）は、切り替えのつまみを指で動かしている間だけに使う。
    下のタブバーも無地にしてある：画面の下に固定なので、すりガラスだと一覧をスクロールするたびに後ろをぼかし直して重いため */
@@ -519,7 +510,7 @@ input[type="date"],input[type="time"]{
 /* 隣のつまみの溝と同じ高さの正円にする。端末の字の高さで片方だけ変わらないよう、どちらも --seg-h で決める */
 .acct{flex:none;width:var(--seg-h);height:var(--seg-h);padding:0;border-radius:var(--r-chip);position:relative;cursor:pointer;
   display:inline-flex;align-items:center;justify-content:center;color:var(--text);
-  background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.18);box-shadow:var(--btn-rim);
+  background:rgba(255,255,255,.09) padding-box;border:1px solid transparent;box-shadow:var(--hair);
   transition:transform .42s var(--spring)}
 .acct:active{transform:scale(.9);transition:transform .1s var(--press)}
 .acct svg{width:22px;height:22px;display:block}
@@ -552,14 +543,11 @@ input[type="date"],input[type="time"]{
 .seg .pill{left:4px;top:4px;height:calc(100% - 8px);width:calc((100% - 8px) / 2)}
 .seg.i1 .pill{transform:translate3d(100%,0,0)}
 
-/* 本体の縁（1px）にぴったり重ねるため、1px 外へ広げて自分の縁を持たせる */
 .tabbar::after,.seg::after{
-  content:'';position:absolute;inset:-1px;border:1px solid rgba(255,255,255,.36);
+  content:'';position:absolute;inset:0;
   border-radius:inherit;pointer-events:none;z-index:3;
   opacity:0;transition:opacity .25s var(--ease);
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.5),inset 0 -1px 0 rgba(255,255,255,.12),
-             inset 1px 0 0 rgba(255,255,255,.16),inset -1px 0 0 rgba(255,255,255,.16),
-             inset 0 1px 0 rgba(255,255,255,.7),inset 0 -1px 0 rgba(0,0,0,.4),
+  box-shadow:var(--hair),
              0 0 30px rgba(255,255,255,.14),0 18px 46px rgba(0,0,0,.6)}
 .tabbar.lifted::after,.seg.lifted::after{opacity:1}
 .tabbar.lifted{transform:translateX(-50%) scale(1.055)}
@@ -588,7 +576,7 @@ input[type="date"],input[type="time"]{
 .po1{order:1}.po2{order:2}.po3{order:3}.po4{order:4}.po5{order:5}.po6{order:6}.po7{order:7}
 .pcard{border-radius:var(--r-card);padding:20px;position:relative;overflow:hidden;overflow:clip;
   contain:layout paint style;content-visibility:auto;contain-intrinsic-size:auto 240px;
-  box-shadow:var(--tile-rim),var(--glass-edge)}
+  box-shadow:var(--hair),var(--glass-edge)}
 .pcard.flat{background:var(--surface)}
 /* 記録の色付きカード（パスポートは青紫、いちばん多い終わり方は赤、結果待ちは青）。状態色の仲間として色を残す。
    ガラスの色（--glass-tint）とガラスが無いときの塗りを同じ --stat から作る。別々に書くと、ガラスが付く瞬間に色が跳ぶ */
@@ -601,8 +589,8 @@ input[type="date"],input[type="time"]{
 /* 記録の下の操作（Button Group）。ガラスが無いときも1つのカプセルに見えるよう、箱に塗りと縁を付ける。
    中のボタンの角は外と同じ丸端（外 999・内 999、間 4px）で同心にする */
 .pacts{text-align:center;margin:28px 0 8px}
-.btngroup{display:inline-flex;align-items:center;padding:4px;border-radius:999px;background:rgba(255,255,255,.09);
-  border:1px solid rgba(255,255,255,.18);position:relative;color:var(--muted)}
+.btngroup{display:inline-flex;align-items:center;padding:4px;border-radius:999px;background:rgba(255,255,255,.09) padding-box;
+  border:1px solid transparent;box-shadow:var(--hair);position:relative;color:var(--muted)}
 .btngroup>button{appearance:none;background:none;border:0;border-radius:999px;padding:7px 14px;font:var(--w-semibold) 12px/1.2 var(--body);
   color:inherit;cursor:pointer;position:relative}
 .btngroup>button:active{opacity:.6}
@@ -641,7 +629,7 @@ input[type="date"],input[type="time"]{
 .xBlk:last-child{border-bottom:none;padding-bottom:2px}
 .xHd{display:flex;align-items:center;gap:7px;font-size:13px;font-weight:600;margin-bottom:9px}
 .xGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(78px,1fr));gap:6px}
-.xCell{background:rgba(255,255,255,.05);border:1px solid var(--line-soft);
+.xCell{background:rgba(255,255,255,.05) padding-box;border:1px solid transparent;box-shadow:var(--hair);
   border-radius:12px;padding:7px 8px;text-align:center}
 .xCell span{display:block;font-family:var(--mono);font-size:9.5px;color:var(--muted);
   letter-spacing:.02em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -653,10 +641,10 @@ input[type="date"],input[type="time"]{
 .spdco{margin-top:14px;padding-top:10px;border-top:1px solid var(--line-soft)}
 .spdco > summary{font-family:var(--mono);font-size:11px;letter-spacing:.06em}
 .coNote{font-size:10.5px;color:var(--dim);margin-top:4px}
-/* 会社ごとの行も、一覧の行と同じ平らな材質。線で区切らず、薄い面と細い縁で1社ずつまとめ、押した所から光らせる */
+/* 会社ごとの行も、一覧の行と同じ平らな材質。線で区切らず、薄い面と細い線で1社ずつまとめ、押した所から光らせる */
 .coRow{position:relative;cursor:pointer;padding:10px 12px;margin:0 -4px 6px;contain:layout paint style;
   overflow:hidden;overflow:clip;border-radius:var(--r-row-in);
-  background:rgba(255,255,255,.04);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.08);
+  background:rgba(255,255,255,.04);box-shadow:var(--hair);
   transition:transform .42s var(--spring)}
 .coRow:last-child{margin-bottom:0}
 .coRow:active{transform:scale(.985);background:rgba(255,255,255,.08);transition:transform .1s var(--press)}
@@ -689,9 +677,9 @@ input[type="date"],input[type="time"]{
 .chiprow::after{content:'';flex:0 0 32px}
 .chiprow button{flex:0 0 auto;
   background:linear-gradient(180deg, rgba(255,255,255,0.12) 0%, rgba(255,255,255,0.03) 100%), rgba(24,24,24,0.6);
-  border:1px solid rgba(255,255,255,.16);color:var(--muted);border-radius:var(--r-chip);
+  border:1px solid transparent;background-clip:padding-box;color:var(--muted);border-radius:var(--r-chip);
   padding:8px 16px;font-size:12px;font-weight:500;cursor:pointer;display:flex;align-items:center;gap:7px;
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.3), 0 2px 8px rgba(0,0,0,.3);
+  box-shadow:var(--hair), 0 2px 8px rgba(0,0,0,.3);
   transition:color .24s var(--ease),transform .5s var(--spring)}
 .chiprow button:active{transform:scale(.88);transition:transform .1s var(--press)}
 .chiprow button b{font-family:var(--disp);font-size:16px;font-weight:600;line-height:1}
@@ -749,7 +737,7 @@ input[type="date"],input[type="time"]{
   transition:transform .42s var(--spring),opacity .2s var(--ease)}
 /* Accordion：見出しは L3 の小さなピル。矢印は開くと下を向く */
 .lane > .accord-btn{display:inline-flex;width:auto;padding:7px 13px 7px 12px;border-radius:var(--r-chip);
-  background:var(--surface);box-shadow:var(--tile-rim);font-family:var(--body);font-size:12.5px;font-weight:var(--w-semibold)}
+  background:var(--surface);box-shadow:var(--hair);font-family:var(--body);font-size:12.5px;font-weight:var(--w-semibold)}
 .accord-btn .acc-ch{flex:0 0 auto;transition:transform .45s var(--spring)}
 .accord-btn[aria-expanded="true"] .acc-ch{transform:rotate(90deg)}
 .lane > .rows.acc-in{animation:accRows .42s var(--spring) both}
@@ -760,8 +748,8 @@ input[type="date"],input[type="time"]{
 /* ---------- spotlight ---------- */
 .sheet.spot{align-items:flex-start;padding-top:14vh}
 .spotbox{width:100%;max-width:520px;margin:0 16px;border-radius:var(--r-card);overflow:hidden;overflow:clip;
-  background:var(--panel) padding-box,var(--rim) border-box;
-  border:1px solid transparent;box-shadow:var(--glass-drop-lg);
+  background:var(--panel) padding-box;
+  border:1px solid transparent;box-shadow:var(--hair),var(--glass-drop-lg);
   animation:popIn .42s var(--spring)}
 /* 検索の欄（Search）。虫めがね・打つ所・区分のしずくを1列に並べる */
 .qfield{position:relative;display:flex;align-items:center;gap:10px;padding:0 12px 0 18px;border-bottom:1px solid var(--line-soft)}
@@ -899,11 +887,11 @@ input[type="date"],input[type="time"]{
 /* ---------- toast / setup ---------- */
 /* 空のときの案内も、主役のカード（L3）と同じ CSS の材質に置く。後ろに何も無いのでガラスにはしない */
 .emptyNote{color:var(--muted);font-size:13px;line-height:var(--lh-body);text-align:center;padding:30px 20px;
-  margin:4px 0;border-radius:var(--r-card);background:var(--mat-card);box-shadow:var(--tile-rim)}
+  margin:4px 0;border-radius:var(--r-card);background:var(--mat-card);box-shadow:var(--hair)}
 .setup{display:flex;align-items:center;justify-content:center;min-height:70vh;padding:20px 0}
-.setupBox{width:100%;max-width:420px;background:var(--panel) padding-box,var(--rim) border-box;
+.setupBox{width:100%;max-width:420px;background:var(--panel) padding-box;
   border:1px solid transparent;border-radius:var(--r-card);padding:28px 24px 26px;
-  box-shadow:var(--glass-drop-lg);animation:rise .42s var(--spring)}
+  box-shadow:var(--hair),var(--glass-drop-lg);animation:rise .42s var(--spring)}
 .setupMark{outline:none;font-size:26px;font-weight:700;letter-spacing:.24em;padding-left:.24em;text-align:center}
 .setupLead{font-size:12px;color:var(--muted);line-height:var(--lh-body);margin-top:14px;text-align:center}
 .setupErr{margin-top:14px;padding:10px 12px;border-radius:12px;font-size:12px;line-height:1.7;
@@ -911,14 +899,14 @@ input[type="date"],input[type="time"]{
 .setupBox .lab{margin:18px 0 8px}
 #toast{position:fixed;left:50%;transform:translate3d(-50%,26px,0) scale(.9);
   bottom:calc(96px + env(safe-area-inset-bottom));z-index:var(--z-notice);opacity:0;pointer-events:none;
-  background:var(--panel) padding-box,var(--rim) border-box;
+  background:var(--panel) padding-box;
   border:1px solid transparent;border-radius:var(--r-field);padding:12px 20px;font-size:13px;font-weight:500;
-  box-shadow:var(--glass-drop-lg);transition:opacity .3s var(--ease),transform .58s var(--spring);max-width:88vw}
+  box-shadow:var(--hair),var(--glass-drop-lg);transition:opacity .3s var(--ease),transform .58s var(--spring);max-width:88vw}
 #toast.on{opacity:1;transform:translate3d(-50%,0,0) scale(1)}
 #ptr{position:fixed;top:calc(6px + env(safe-area-inset-top));left:50%;will-change:transform,opacity;
   transform:translate3d(-50%,-40px,0) scale(.7);opacity:0;z-index:var(--z-notice);pointer-events:none;
   width:34px;height:34px;border-radius:17px;display:flex;align-items:center;justify-content:center;
-  background:var(--chrome);border:1px solid rgba(255,255,255,.18);box-shadow:var(--glass-edge)}
+  background:var(--chrome);background-clip:padding-box;border:1px solid transparent;box-shadow:var(--hair),var(--glass-edge)}
 .ptrRing{width:15px;height:15px;border-radius:50%;
   border:2px solid rgba(255,255,255,.28);border-top-color:#fff}
 #ptr.spin .ptrRing{animation:ptrSpin .7s linear infinite}
@@ -1044,8 +1032,8 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
   /* 下の余白はスクロールする欄に持たせ、欄をカードの下の端まで伸ばす（途中で水平に切れて見えないように） */
   #side .tab-pane{padding-bottom:calc(32px + 24px);border-radius:0 0 var(--r-in-sheet) var(--r-in-sheet)}
   /* 会社を選ぶ前（#sideEmpty）は .card が無いので、#side に板を残す */
-  #side:not(:has(> .card)){background:var(--panel) padding-box,var(--rim) border-box;border:1px solid transparent;
-    border-radius:var(--r-card);box-shadow:var(--glass-drop-lg);padding:22px 20px 24px;overflow:hidden}
+  #side:not(:has(> .card)){background:var(--panel) padding-box;border:1px solid transparent;
+    border-radius:var(--r-card);box-shadow:var(--hair),var(--glass-drop-lg);padding:22px 20px 24px;overflow:hidden}
   #side .grab{display:none}
   /* 最初の画面では選ぶ会社がまだ無いので、右の空の板は出さない */
   body:has(.setup) #side{display:none}
@@ -1098,9 +1086,9 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
   color:var(--dim);touch-action:none;cursor:grab;-webkit-user-select:none;user-select:none}
 .rgrip svg{width:20px;height:20px}
 /* つかんでいる行は浮かせて、指にそのまま付いてこさせる。ほかの行は動いてすき間を空ける */
-/* 持ち上げた行は、無彩色の明るい面と上の縁の光で、ほかの行より手前に浮いて見せる */
+/* 持ち上げた行は、無彩色の明るい面と縁の線で、ほかの行より手前に浮いて見せる */
 .rrow.lift{z-index:5;transition:none;will-change:transform;background:var(--lift-fill);
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.14),inset 0 0 0 .5px rgba(255,255,255,.1),0 10px 28px -6px rgba(0,0,0,.65);cursor:grabbing}
+  box-shadow:var(--hair),0 10px 28px -6px rgba(0,0,0,.65);cursor:grabbing}
 .rrow.swipe{transition:none;will-change:transform;background:rgba(255,69,58,.2)}
 .rrow.swipe.far{background:rgba(255,69,58,.42)}
 .rjoint{display:flex;align-items:center;gap:10px;height:44px}
@@ -1260,7 +1248,7 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
   padding:24px 20px calc(24px + env(safe-area-inset-bottom))}
 .dlgveil{position:absolute;inset:0;background:rgba(0,0,0,.55);animation:glassFade .2s var(--ease) both}
 .dlg{position:relative;width:100%;max-width:360px;padding:24px var(--pad-card) var(--pad-card);border-radius:var(--r-card);
-  border:1px solid transparent;background:var(--panel) padding-box,var(--rim) border-box;box-shadow:var(--glass-drop-lg);
+  border:1px solid transparent;background:var(--panel) padding-box;box-shadow:var(--hair),var(--glass-drop-lg);
   animation:dlgIn .45s var(--spring) both}
 /* 少し大きく出て、落ち着く（ライブラリの Dialog：「サイズを少し越えてから止まる」） */
 .glass-on .dlg{animation:glassGrow .6s var(--glass-bounce) both,glassFade .2s var(--ease) both}
@@ -1282,7 +1270,7 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 
 /* ---------- ⑤ つまみを右端まで引いて決める（Slide to Confirm）---------- */
 .slide{--knob:52px;position:relative;height:60px;margin-top:22px;padding:4px;border-radius:var(--r-chip);
-  background:rgba(255,255,255,.08);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.14),inset 0 1px 2px rgba(0,0,0,.35);
+  background:rgba(255,255,255,.08);box-shadow:var(--hair),inset 0 1px 2px rgba(0,0,0,.35);
   overflow:hidden;overflow:clip;touch-action:none;-webkit-user-select:none;user-select:none;
   transition:transform .5s var(--spring)}
 /* 指の下で溝が少しふくらむ（ライブラリ：「膜のように溝と塗りがふくらむ」） */
@@ -1322,8 +1310,8 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 /* ---------- ④ 開いた一覧（Popover・Dropdown Menu・Select の一覧・日時のリール）---------- */
 .gmenu{position:fixed;left:0;top:0;z-index:var(--z-menu);max-height:60vh;display:flex;flex-direction:column;overflow:hidden;overflow:clip;
   padding:6px;border-radius:var(--r-card);border:1px solid transparent;
-  background:linear-gradient(180deg,rgba(46,46,46,.97) 0%,rgba(34,34,34,.97) 100%) padding-box,var(--rim) border-box;
-  box-shadow:0 18px 48px -12px rgba(0,0,0,.8);transform-origin:var(--menu-origin,50% 0);-webkit-tap-highlight-color:transparent;
+  background:linear-gradient(180deg,rgba(46,46,46,.97) 0%,rgba(34,34,34,.97) 100%) padding-box;
+  box-shadow:var(--hair),0 18px 48px -12px rgba(0,0,0,.8);transform-origin:var(--menu-origin,50% 0);-webkit-tap-highlight-color:transparent;
   --menu-from:-10px}
 /*
  * スクロールは板の中の箱でする。板そのものをスクロールさせると、スクロールバーの溝にはガラス（板の子の canvas）が描かれず、
@@ -1407,11 +1395,11 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 .wheel.wd .wi{font-size:15px}
 .wcolon{position:relative;z-index:1;align-self:center;font-family:var(--mono);font-size:17px;color:var(--muted)}
 .wband{position:absolute;left:0;right:0;top:calc(var(--item) * 2);height:var(--item);border-radius:14px;
-  background:rgba(255,255,255,.1);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.1);pointer-events:none}
+  background:rgba(255,255,255,.1);box-shadow:var(--hair);pointer-events:none}
 /* すぐ選べるボタン（「明日 23:59」など） */
 .rquick{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 .rq{flex:1 1 auto;padding:9px 12px;border:none;border-radius:var(--r-chip);background:rgba(255,255,255,.1);color:var(--text);
-  font-size:12.5px;font-weight:var(--w-semibold);cursor:pointer;box-shadow:var(--btn-rim);
+  font-size:12.5px;font-weight:var(--w-semibold);cursor:pointer;box-shadow:var(--hair);
   transition:transform .42s var(--spring),background .14s var(--ease)}
 .rq:active{transform:scale(.94);background:rgba(255,255,255,.18);transition:transform .1s var(--press)}
 .rfoot{display:flex;gap:8px;margin-top:10px}
@@ -1423,7 +1411,7 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 
 /* ---------- 入力欄（Input・L3）---------- */
 /* シートの中の入力欄は、L2 の板の上でも文字が読めるよう、白をうっすら重ねた L3 の地に細い縁を付ける */
-.card .f,#side .f{box-shadow:var(--tile-rim)}
+.card .f,#side .f{box-shadow:var(--hair)}
 [data-glass-look="pane"][data-glass-ready] .f,
 [data-glass-look="pane"][data-glass-ready] .ig .f{background:linear-gradient(180deg,rgba(255,255,255,.1) 0%,rgba(255,255,255,.065) 100%)}
 [data-glass-look="pane"][data-glass-ready] .f:focus{background:linear-gradient(180deg,rgba(255,255,255,.12) 0%,rgba(255,255,255,.08) 100%)}
@@ -1432,7 +1420,7 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 .f.has-drop,#q.has-drop{padding-right:44px}
 .fclear{position:absolute;z-index:2;width:26px;height:26px;padding:0;border:none;border-radius:50%;
   display:grid;place-items:center;color:var(--text);cursor:pointer;
-  background:rgba(255,255,255,.22);box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 1px 3px rgba(0,0,0,.3);
+  background:rgba(255,255,255,.22);box-shadow:var(--hair),0 1px 3px rgba(0,0,0,.3);
   opacity:0;pointer-events:none;transform:translate3d(9px,0,0) scale(.2);
   transition:transform .26s var(--ease),opacity .22s var(--ease)}
 .fclear.on{opacity:1;pointer-events:auto;transform:none;transition:transform .6s var(--spring),opacity .14s var(--ease)}
@@ -1449,7 +1437,7 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 .qbuds{display:flex;align-items:center;gap:6px;flex:0 0 auto}
 /* ふだんは欄の端に溶けていて、幅も無い。空のまま待つと、近いものから順に芽吹く */
 .qbud{height:30px;max-width:0;margin-left:-6px;padding:0;overflow:hidden;white-space:nowrap;border:none;border-radius:var(--r-chip);
-  background:rgba(255,255,255,.14);box-shadow:var(--btn-rim);color:var(--text);font-size:12px;font-weight:var(--w-semibold);cursor:pointer;
+  background:rgba(255,255,255,.14);box-shadow:var(--hair);color:var(--text);font-size:12px;font-weight:var(--w-semibold);cursor:pointer;
   opacity:0;transform:translate3d(-10px,0,0) scale(.3);
   transition:max-width .3s var(--ease),padding .3s var(--ease),margin .3s var(--ease),opacity .18s var(--ease),transform .3s var(--ease)}
 .qfield.budding .qbud,.qbud[aria-pressed="true"]{max-width:120px;margin-left:0;padding:0 12px;opacity:1;transform:none;
@@ -1462,7 +1450,7 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 /* ---------- 開け閉めする欄（Accordion・L3）---------- */
 /* 見出しは L3 のピルの形の板。矢印は開くと下を向く */
 details.acc > summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px;
-  padding:12px 16px;border-radius:var(--r-in-sheet);background:var(--mat-card);box-shadow:var(--tile-rim);color:var(--muted);
+  padding:12px 16px;border-radius:var(--r-in-sheet);background:var(--mat-card);box-shadow:var(--hair);color:var(--muted);
   transition:color .18s var(--ease),transform .42s var(--spring)}
 details.acc > summary::-webkit-details-marker{display:none}
 details.acc > summary::after{content:'';flex:0 0 auto;margin-left:auto;width:7px;height:7px;
@@ -1483,7 +1471,7 @@ details.acc.acc-moving:not(.acc-closing) > :not(summary){animation:optIn .36s va
 .big.actbtn{position:relative;display:flex;align-items:center;justify-content:center;padding-left:52px;padding-right:52px}
 .ab-l{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ab-drop{position:absolute;right:6px;top:50%;width:36px;height:36px;margin-top:-18px;border-radius:50%;
-  display:grid;place-items:center;background:rgba(255,255,255,.2);box-shadow:inset 0 1px 0 rgba(255,255,255,.3);
+  display:grid;place-items:center;background:rgba(255,255,255,.2);box-shadow:var(--hair);
   transition:transform .5s var(--spring),opacity .3s var(--ease),background .2s var(--ease)}
 .big.actbtn.merging .ab-drop{transform:translate3d(-14px,0,0) scale(.55);opacity:0}
 /* ガラスが描けたら、しずくの丸はガラスが描く */
@@ -1508,8 +1496,8 @@ details.acc.acc-moving:not(.acc-closing) > :not(summary){animation:optIn .36s va
 /* 透明度を下げる設定では、開いた一覧と確認の板を不透明にし、後ろの暗幕は濃くする。
    上の部品の規則より後ろに置かないと、同じ強さの規則に負けて半透明のままになる */
 @media (prefers-reduced-transparency:reduce){
-  .gmenu{background:linear-gradient(var(--n-3),var(--n-3)) padding-box,var(--rim) border-box}
-  .dlg{background:linear-gradient(var(--n-2),var(--n-2)) padding-box,var(--rim) border-box}
+  .gmenu{background:linear-gradient(var(--n-3),var(--n-3)) padding-box}
+  .dlg{background:linear-gradient(var(--n-2),var(--n-2)) padding-box}
   .dlgveil{background:rgba(0,0,0,.85)}
   .gneck{background:var(--n-3)}
 }

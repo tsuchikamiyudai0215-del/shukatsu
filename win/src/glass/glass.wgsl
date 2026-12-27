@@ -154,7 +154,9 @@ fn frosted_radial(q: vec2f, dq: f32, sigma: f32) -> vec3f {
     sh = clamp((near + far) * L.shadow.x * fade * outside, 0.0, 0.85);
   }
   let outside_col = vec4f(0.0, 0.0, 0.0, 1.0 - dim1(1.0 - sh));
-  let mask = 1.0 - smoothstep(-aa, aa, dist);
+  // 細い線を引く板は、外側のにじみも半分にする。にじむ分だけ線が太く見えるため
+  let soft = select(aa, aa * 0.5, L.shadow.w > 0.0);
+  let mask = 1.0 - smoothstep(-soft, soft, dist);
   if (mask <= 0.0) { return outside_col * L.fade.x; }
 
   // 1枚板の真ん中は、曲がりも縁の光も届かない。面積の大半なので、ここで済ませて軽くする
@@ -304,8 +306,9 @@ fn frosted_radial(q: vec2f, dq: f32, sigma: f32) -> vec3f {
   // 縁の線
   let line = select(smoothstep(-L.line.x - aa, -L.line.x + aa, dist), dir.y * dir.y * dir.y * dir.y * exp(min(dist, 0.0) / max(L.line.x, 1e-4)), L.shadow.w > 0.0);
   var line_col = vec4f(1.0, 1.0, 1.0, L.line.y);
-  if (L.shadow.w > 0.0 && line > 0.01) {
-    // すぐ外とすぐ内に明るい物があると、線がその色を拾って少し明るくなる。太さは変えない
+  if (L.shadow.w > 0.0 && L.tint.w < 1.0 && line > 0.01) {
+    // すぐ外とすぐ内に明るい物があると、線がその色を拾って少し明るくなる。太さは変えない。
+    // 色を塗り切ったカードは、止まると平らな四角で描くので、拾うと止まった瞬間に線の色が変わって見える
     let edge_at = local - dir * dist;
     let near = max(around(edge_at + dir * 9.0 * L.at.w, 14.0 * L.at.w), around(edge_at - dir * 9.0 * L.at.w, 14.0 * L.at.w));
     let bright = max(max(near.r, near.g), near.b);

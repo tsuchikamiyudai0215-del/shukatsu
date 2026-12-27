@@ -100,11 +100,11 @@ test('ガラス：表どおりに付き、部品が消えたら外れる', async
   /* 一覧の行は平らな材質で、ガラスを付けない（60社分の絵を描かない） */
   assert.equal(log.layer.some((l) => l.host.classList && l.host.classList.contains('row')), false);
   assert.equal(document.querySelector('.row[data-glass-host]'), null);
-  /* L3：次の締切・上の帯・記録のカード。縁と曲がりは L1 より控えめで、近くのガラスと溶け合わない */
+  /* L3：次の締切・上の帯・記録のカード。曲がりは L1 より控えめで、近くのガラスと溶け合わない */
   const card = (id) => log.layer.find((l) => l.host.id === id);
   for (const id of ['hero', 'st1', 'p1', 'p3']) {
     const o = card(id).props.optics;
-    assert.ok(o.dark.borderAlpha <= 0.14, id);
+    assert.ok(o.hairline && o.mirror === 0 && o.rim === 0 && o.dark.borderAlpha > 0 && o.dark.borderWidth <= 0.3, id);
     assert.ok(o.refraction < 1 && o.bendDepth < 0.7, id);
     assert.ok(document.getElementById(id).hasAttribute('data-glass-alone'), id);
   }
@@ -131,7 +131,7 @@ test('ガラス：表どおりに付き、部品が消えたら外れる', async
   const barProps = log.layer.find((l) => l.host.id === 'tabbar').props;
   assert.ok(!barProps.blur && barProps.tint >= 0.6 && barProps.tint <= 0.8);
   /* 縁はほぼ見えない：上下の辺の細い光にして、まわりを映す帯と縁の光は使わない */
-  for (const o of [barProps.optics, seg.props.optics]) assert.ok(o.hairline && o.mirror === 0 && o.rim === 0 && o.borderWidth <= 0.5);
+  for (const o of [barProps.optics, seg.props.optics]) assert.ok(o.hairline && o.mirror === 0 && o.rim === 0 && o.borderWidth <= 0.3);
   /* 押すと紺へ移って青紫に光る。移り終わりは押した濃さと同じ */
   assert.equal(barProps.optics.rest.tint, barProps.tint);
   assert.ok(barProps.optics.rest.deep > 0.9);

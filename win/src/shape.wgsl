@@ -8,12 +8,14 @@ struct Inst {
   @location(1) clip: vec4f,    // 左, 上, 右, 下
   @location(2) c0: vec4f,      // 上の色
   @location(3) c1: vec4f,      // 下の色
-  @location(4) shape: vec4f,   // 角の丸み, 角の形（2=丸 / 4=スクワークル）, 上の辺の光の濃さ, 予備
+  @location(4) shape: vec4f,   // 角の丸み, 角の形（2=丸 / 4=スクワークル）, 上の辺の光の濃さ, 上下の辺だけの細い線の濃さ
   @location(5) edge: vec4f,    // 縁の輪の色
   @location(6) shadow: vec4f,  // ぼかし, 下へのずれ, 濃さ, 縁の太さ
   @location(7) glow: vec4f,    // 押した所 x, y, 半径, 濃さ
-  @location(8) more: vec4f,    // 色のぼかしの始まりと終わり, 板の縁のグラデーションにするか, 横向きか
+  @location(8) more: vec4f,    // 色のぼかしの始まりと終わり, 予備, 横向きか
 };
+/// 線が内側へ薄れる深さ（px）。glass/mod.rs の HAIR_DEPTH と同じ
+const HAIR_DEPTH: f32 = 0.3;
 struct V {
   @builtin(position) pos: vec4f,
   @location(0) p: vec2f,
@@ -72,10 +74,16 @@ fn over(top: vec4f, under: vec4f) -> vec4f { return top + under * (1.0 - top.a);
   // 全周の細い輪と、上の辺だけ明るい線
   let ring = clamp(d + w + 0.5, 0.0, 1.0) * step(1e-3, w);
   let lit = clamp(sd(p - vec2f(0.0, G.scale), half, r, v.shape.y) + 0.5, 0.0, 1.0);
-  var rim = ring * v.edge.a;
-  if (v.more.z > 0.5) {
-    let y = (v.p.y - v.rect.y) / v.rect.w;
-    rim *= select(select(mix(0.05, 0.07, (y - 0.45) / 0.55), mix(0.10, 0.05, (y - 0.10) / 0.35), y < 0.45), mix(0.30, 0.10, y / 0.10), y < 0.10);
+  let rim = ring * v.edge.a;
+  // 上下の辺だけの細い線。角を回る所で消える。濃さの落ち方はガラスの板（glass.wgsl）と同じ
+  if (v.shape.w > 0.0) {
+    let q = abs(p) - half + r;
+    let m = max(q, vec2f(0.0));
+    var g = select(m, m * m * m, v.shape.y > 2.5);
+    if (g.x + g.y <= 0.0) { g = select(vec2f(1.0, 0.0), vec2f(0.0, 1.0), q.y > q.x); }
+    let up = g.y / length(g);
+    let hair = up * up * up * up * exp(min(d, 0.0) / (HAIR_DEPTH * G.scale)) * v.shape.w;
+    col = over(vec4f(hair), col);
   }
   col = over(vec4f(vec3f(lit * v.shape.z), lit * v.shape.z), col);
   col = over(vec4f(v.edge.rgb * rim, rim), col) * cover;
