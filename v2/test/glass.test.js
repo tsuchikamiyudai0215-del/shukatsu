@@ -502,14 +502,18 @@ test('残りの部品の重なり：一覧とリールは4段目、確認は5段
   /* squircle は同じ半径だと丸より尖って見えるので、角の形が効くときだけ大きくする。部品の規則より後ろに置く */
   const sq = css.lastIndexOf('@supports (corner-shape: squircle){');
   assert.ok(sq > css.lastIndexOf('\n.ig{') && sq > css.lastIndexOf('\n.gmenu{'), 'squircle の大きさ合わせが部品の規則より前にある');
-  assert.match(css.slice(sq), /\.ig,details\.acc > summary\{border-radius:var\(--r-in-sheet-sq\)\}/);
+  assert.match(css.slice(sq), /\.ig\{border-radius:var\(--r-in-sheet-sq\)\}/);
   /* 板・検索・小窓・開いた一覧は、一覧のカードと同じ丸さ（iPhone のウィジェット） */
   for (const sel of ['.card', '.spotbox', '.pcard', '.dlg', '.gmenu']) {
     assert.match(css, new RegExp('\\n\\' + sel + '\\{[^}]*border-radius:var\\(--r-widget\\)'), sel);
   }
   /* 入力欄は iPhone の検索の候補と同じ丸さ。板の中では塗りを縁の内側で止める（はみ出すと角が二重に見える） */
   assert.match(css, /\n\.f\{[^}]*border-radius:var\(--r-input\)/);
-  assert.match(css, /\n  \.f\{corner-shape:superellipse\(1\.38\)\}/);
+  assert.match(css, /\n  \.f,\.setupErr,details\.acc > summary\{corner-shape:superellipse\(1\.38\)\}/);
+  assert.match(css, /\ndetails\.acc > summary\{[^}]*border-radius:var\(--r-input\)/);
+  /* 接続設定・最初の画面の板はカードと同じ丸さ。ボタンと上の帯は、ガラスが付く前から丸い端 */
+  assert.match(css, /\n\.setupBox\{[^}]*border-radius:var\(--r-widget\)/);
+  for (const s of ['big', 'stripitem']) assert.match(css, new RegExp('\\n\\.' + s + '\\{[^}]*border-radius:999px'), s);
   for (const m of css.matchAll(/\n(?:\.card|\[data-glass-look="pane"\])[^{}]* \.f(?::focus)?\{([^}]*background:[^}]*)\}/g)) assert.match(m[1], /padding-box/, m[0]);
   /* 動きを減らす設定では、ふくらむ・しずくの動きも止まる（全体の animation・transition を止める規則がある） */
   assert.match(css, /@media \(prefers-reduced-motion:reduce\)\{\s*\*,\*::before,\*::after\{animation-duration:\.01ms !important/);
@@ -550,7 +554,7 @@ test('スクロールバー：縦は細い丸いつまみ、横はどこでも�
   assert.match(css, /\.add-in::-webkit-scrollbar-thumb\{background:rgba\(255,255,255,\.2\);border-radius:999px\}/);
   /* ガラスを付けた板はスクロールさせない（canvas が中身と一緒に動いて、枠がずれる）。スクロールは中の箱でする */
   assert.equal(/#addCard\{[^}]*overflow-y:auto/.test(css), false);
-  assert.match(css, /#addCard > \.add-in\{[^}]*overflow-y:auto/);
+  assert.match(css, /\.card > \.add-in\{[^}]*overflow-y:auto/);
   /* 横に送る所は、バーを出さない */
   for (const m of css.matchAll(/([^{}]+)\{[^}]*overflow-x:(auto|scroll)[^}]*\}/g)) {
     assert.match(m[0], /scrollbar-width:none/, m[1].trim() + ' に横のバーが出る');

@@ -137,6 +137,12 @@ async function boot(opts = {}) {
   return R;
 }
 
+/* 「アカウント」を閉じて、シートが消えるまで待つ */
+async function closeData(R) {
+  R.click('#sheet [data-act="d-close"]');
+  await until(() => !R.$('#sheet .sheet'));
+}
+
 async function openData(R) {
   R.click('#tb-pass');
   await until(() => R.$('[data-act="data-open"]'));
@@ -244,10 +250,34 @@ test('アカウント：記録タブの下から開いて戻れる。置き場�
   await openData(R);
   const text = R.$('.dataBox').textContent;
   for (const s of ['データの置き場所', 'ログインと同期', '外部サービス', 'バックアップ', '説明と免責', '元に戻す方法はありません']) assert.ok(text.includes(s), s);
-  assert.equal(R.$('#tabbar').style.display, 'none');
-  R.click('[data-act="d-close"]');
-  await until(() => R.$('.ptitle') || R.$('#view'));
-  assert.equal(R.$('#tabbar').style.display, '');
+  /* 詳細と同じシートで出し、後ろの画面は残しておく */
+  assert.ok(R.$('#sheet .sheet > .card.dataView'));
+  assert.ok(R.$('#view .ptitle') || R.$('#view'));
+  assert.ok(R.$('#tabbar').classList.contains('sheet-hidden'));
+  await closeData(R);
+  assert.ok(!R.$('#tabbar').classList.contains('sheet-hidden'));
+  R.stop();
+});
+
+test('アカウント：Esc と、外側を押したときも閉じる。描き直しても開いたままで、スクロールの位置を保つ', async () => {
+  const R = await boot({ seed: [{ name: 'A社', stage: 'ES' }] });
+  const view = R.$('#view');
+  await openData(R);
+  R.d.dispatchEvent(new R.w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await until(() => !R.$('#sheet .sheet'));
+  await openData(R);
+  const sheet = R.$('#sheet .sheet');
+  sheet.dispatchEvent(new R.w.Event('pointerdown', { bubbles: true }));
+  sheet.dispatchEvent(new R.w.MouseEvent('click', { bubbles: true }));
+  await until(() => !R.$('#sheet .sheet'));
+  await openData(R);
+  const box = R.$('.dataBox');
+  box.scrollTop = 120;
+  (await imp('../js/views/data.js')).renderData('つながりませんでした。');
+  assert.equal(R.$('.dataBox'), box, '箱は作り直さない');
+  assert.equal(box.scrollTop, 120);
+  assert.match(R.$('.dataBox .setupErr').textContent, /つながりません/);
+  assert.ok(view.isConnected, '後ろの一覧は作り直さない');
   R.stop();
 });
 
@@ -411,7 +441,7 @@ test('クラウドのデータを完全に消す：つまみを引いて確か�
   R.click('[data-act="d-cloud-delete"]');
   await until(() => R.env.DB.raw.prepare('SELECT COUNT(*) AS n FROM records').get().n === 0);
   await until(() => R.w.localStorage.getItem('sk2_sync_key') == null);
-  R.click('[data-act="d-close"]');
+  await closeData(R);
   await until(() => R.$('[data-act="page"]') && R.rows !== null);
   R.click('#tb-list');
   await until(() => R.rows().length);
@@ -510,7 +540,7 @@ test('QR：同期している端末で出すと、連携リンクの QR が出�
   Object.defineProperty(R.d, 'hidden', { value: false, configurable: true });
   R.click('[data-act="d-sync-qr"]');
   assert.ok(R.$('.dqr'));
-  R.click('[data-act="d-close"]');
+  await closeData(R);
   await openData(R);
   assert.ok(!R.$('.dqr'), '開き直したら出ていない');
   R.stop();
@@ -594,7 +624,7 @@ test('QR：同期先を1つに決めてあれば、URL を入れずに始めら�
   R.sync.SYNC_ENDPOINTS.push(SYNC_EP);
   try {
     await openData(R);
-    R.d.querySelector('[data-act="d-close"]').click();
+    await closeData(R);
     await openData(R);
     assert.ok(!R.$('#dEp'), 'URL の欄を出さない');
     R.click('[data-act="d-sync-new"]');
@@ -964,7 +994,7 @@ test('ログアウト：同期に失敗していたあとでも、やめたら�
   await R.answerWhenAsked();
   await until(() => R.$('form[data-submit="d-login"]'));
   assert.ok(!R.$('.derr'));
-  R.click('[data-act="d-close"]');
+  await closeData(R);
   assert.equal(R.$('#acct').classList.contains('warn'), false);
   R.stop();
 });
@@ -1087,7 +1117,7 @@ test('同期の開始：待っている間に一覧へ戻ったら、終わっ�
   const h = holdNet(R, (p) => p === '/v1/sync');
   R.click('[data-act="d-sync-new"]');
   await until(() => h.waiting);
-  R.click('[data-act="d-close"]');
+  await closeData(R);
   assert.ok(R.$('#view'));
   h.go();
   await R.sync.whenIdle();
@@ -1196,7 +1226,7 @@ test('最初の画面：詳細などの部品を待たずに起動を終える�
   assert.deepEqual(S.sent.map((x) => x.url.replace(SYNC_EP, '')), ['/v1/sync']);
   /* 戻ると、押したアイコンに位置が戻る */
   S.$('[data-act="d-close"]').focus();
-  S.click('[data-act="d-close"]');
+  await closeData(S);
   assert.equal(S.d.activeElement.id, 'acct');
   S.stop();
 });

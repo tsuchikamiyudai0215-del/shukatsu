@@ -85,7 +85,7 @@ function loadData() {
     dataLoading = retryable(import('./views/data.js').then((m) => {
       dataMod = m;
       Object.assign(actions, m.dataActions);
-      m.setDataHooks({ restart: restartData, close: closeData, reload: () => window.location.reload() });
+      m.setDataHooks({ restart: restartData, close: closeSheet, reload: () => window.location.reload() });
       return m;
     }), () => { dataLoading = null; });
   }
@@ -133,16 +133,14 @@ async function restartData(opts) {
   warmViewsAfterPaint();
 }
 
-/* 「アカウント」を閉じる */
-function closeData() {
-  const app = document.getElementById('app');
-  const back = app.contains(document.activeElement);
-  resetShellRefs();
-  setHtml(app, html``);
-  renderAll(true);
-  /* 「戻る」ごと消えるので、開くときに押したアイコンへ戻す（キーボードと読み上げのため） */
-  const acct = back && document.getElementById('acct');
-  if (acct) acct.focus({ preventScroll: true });
+/* 「アカウント」を開くときに押したボタン。閉じると中の × ごと消えるので、キーボードと読み上げの位置をここへ戻す */
+let dataFrom = null;
+function focusBack() {
+  if (!dataFrom) return;
+  const el = dataFrom.isConnected ? dataFrom : document.getElementById('acct');
+  dataFrom = null;
+  const at = document.activeElement;
+  if (el && (!at || at === document.body)) el.focus({ preventScroll: true });
 }
 
 /* glassOnly は最初の画面のとき。ログインするかどうかを選ぶまで、詳細などの部品は使わない */
@@ -731,9 +729,9 @@ const actions = {
     });
   },
   setup: () => connect(),
-  'data-open': () => {
-    const open = (m) => { ui.openId = null; dropStashes(); dropSheet(); resetShellRefs(); m.openAccount(); };
-    return dataMod ? open(dataMod) : loadData().then(open);
+  'data-open': (el) => {
+    dataFrom = el;
+    return dataMod ? dataMod.openAccount() : loadData().then((m) => m.openAccount());
   },
   /* 接続設定の画面から、GAS を使わずに端末内保存で始める */
   'use-local': () => { setMode('local'); ['cache', 'outbox'].forEach((k) => { try { window.localStorage.removeItem('sk2_' + k); } catch (e) { /* 何もしない */ } }); return restartData(); },
@@ -843,8 +841,8 @@ function onChange(e) {
 function onKey(e) {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault();
-    /* 最初の画面・アカウント・接続設定では、探すものが後ろに無い */
-    if (!document.getElementById('view')) return;
+    /* 最初の画面・接続設定では、探すものが後ろに無い。アカウントは入力の途中かもしれないので、検索に替えない */
+    if (!document.getElementById('view') || document.querySelector('#sheet .dataView')) return;
     if (searchMod) searchMod.openSearch(); else loadSearch().then((m) => m.openSearch());
     return;
   }
@@ -1001,7 +999,8 @@ function keyboardWatch() {
 function closedSheet() {
   if (document.body) document.body.classList.remove('route-dragging');
   if (!isWide()) ui.openId = null;
-  if (listDirty || !document.getElementById('view')) { listDirty = false; renderAll(); return; }
+  if (listDirty || !document.getElementById('view')) { listDirty = false; renderAll(); focusBack(); return; }
+  focusBack();
   syncPills();
   if (ui.page === 'list') tickHero(() => { if (!isEditing()) renderAll(); });
   syncTickTimer();
@@ -1137,11 +1136,12 @@ export function start() {
   listen(window, 'resize', () => {
     if (isWide() === wasWide) return;
     wasWide = isWide();
-    /* 最初の画面・アカウント・接続設定を開いている間は一覧に戻さない（入力の途中が消えるため）。閉じたときに描き直す */
+    /* 最初の画面・接続設定を開いている間は一覧に戻さない（入力の途中が消えるため）。閉じたときに描き直す */
     if (!document.getElementById('view')) return;
     dropStashes();
     resetPassportCache();
-    dropSheet();
+    /* アカウントは、入力の途中が消えないよう開いたままにする */
+    if (!document.querySelector('#sheet .dataView')) dropSheet();
     renderAll(true);
   });
   pullToRefresh();

@@ -130,19 +130,19 @@
 @supports (corner-shape: squircle){
   /* iPhone のウィジェットの角を測ると、squircle の 53px だった。行は高さの半分より丸くできないので、高さの違う行でも角がそろう大きさにする */
   :root{--r-tile:46px;--r-widget:53px;--r-input:21px}
-  .row,.coRow,.hero,.stripitem,.pcard,.card,.spotbox,#qres,.setupBox,.ig,
-  .gh,.big,.tabbar,.seg,.pill,.chiprow button,
-  #side,.setupErr,.logo.mono,
-  .dlg,.gmenu,.gopt,.wband,details.acc > summary{
+  .row,.coRow,.hero,.pcard,.card,.spotbox,#qres,.setupBox,.ig,
+  .tabbar,.seg,.pill,.chiprow button,
+  #side,.logo.mono,
+  .dlg,.gmenu,.gopt,.wband{
     corner-shape:squircle;
   }
   /* 正円はただの円。ピル（丸い端）は、直線から少しずつ曲がり始める形にする。ただの半円だと、つなぎ目でがくっと折れて見える。
      値は、ガラスのピル（js/glass/engine.js の pillEnd。iPhone のバーを測った形）にいちばん近い丸み。squircle だと端が平たくなる */
   .acct,.sideclose,#ptr,.slide-knob,.qbud,.fclear,.ab-drop,.lane > .accord-btn{corner-shape:round}
-  .tabbar,.seg,.pill,.chiprow button,.gh,.btngroup,.tabseg,.glass-on .big,
+  .tabbar,.seg,.pill,.stripitem,.chiprow button,.gh,.btngroup,.tabseg,.big,
   .slide,.rq,.rfoot button,.dlg-btns .big,.stage,.day .tag,#toast,#stale{corner-shape:superellipse(1.12)}
   /* 入力欄は、丸と squircle の間の曲がり方（指数 2.6。iPhone の候補を測った形）。低い部品は squircle だと四角く見える */
-  .f{corner-shape:superellipse(1.38)}
+  .f,.setupErr,details.acc > summary{corner-shape:superellipse(1.38)}
   [data-glass-highlight]{corner-shape:inherit}
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -223,10 +223,12 @@ input,textarea{-webkit-user-select:text;user-select:text}
 .cd s{font-family:var(--mono);font-size:12px;color:var(--muted);margin:0 10px 0 3px;text-decoration:none}
 
 /* ---------- strip & rows ---------- */
-.strip{display:flex;gap:10px;flex-wrap:wrap;margin:16px 0 4px}
+.strip{display:flex;gap:10px;flex-wrap:wrap;margin:16px var(--strip-in) 4px;--strip-in:3px}
+/* 端は丸く抜く。低い帯の角を下のカードと同じ形にすると角が立ち、まっすぐな辺が長く残るので、同じ幅なのにカードより横に長く見える。
+   丸くしても、低い帯は同じ幅のカードより少し長く見えるので、左右をほんの少し（--strip-in）詰めて、見た目の幅をそろえる */
 .stripitem{display:inline-flex;align-items:center;gap:10px;width:100%;
   text-align:left;cursor:pointer;background:var(--surface);
-  border:none;border-radius:var(--r-card);padding:13px 16px;color:var(--text);
+  border:none;border-radius:999px;padding:13px 20px 13px 16px;color:var(--text);
   box-shadow:var(--hair),var(--tile-shadow);
   transition:transform .5s var(--spring),opacity .2s var(--ease)}
 .stripitem:active{transform:scale(.965);transition:transform .1s var(--press)}
@@ -465,8 +467,8 @@ input[type="date"],input[type="time"]{
   text-align:left}
 .f{max-width:100%;min-width:0}
 .card .f{margin-top:8px}
-.card .big{border-radius:var(--r-in-sheet)}
-.big{width:100%;padding:14px 0;border-radius:var(--r-field);border:none;font-size:14px;font-weight:600;
+/* ボタンはどこでも丸い端。ガラスが付く前だけ四角いと、最初の画面で付いた瞬間に形が変わって見える */
+.big{width:100%;padding:14px 0;border-radius:999px;border:none;font-size:14px;font-weight:600;
   cursor:pointer;margin-top:12px;display:block;text-align:center;text-decoration:none;
   box-shadow:0 4px 14px rgba(0,0,0,.4), var(--hair);
   transition:transform .5s var(--spring),opacity .2s var(--ease)}
@@ -901,11 +903,11 @@ input[type="date"],input[type="time"]{
   margin:4px 0;border-radius:var(--r-widget);background:var(--mat-card);box-shadow:var(--hair)}
 .setup{display:flex;align-items:center;justify-content:center;min-height:70vh;padding:20px 0}
 .setupBox{width:100%;max-width:420px;background:var(--panel) padding-box;
-  border:1px solid transparent;border-radius:var(--r-card);padding:28px 24px 26px;
+  border:1px solid transparent;border-radius:var(--r-widget);padding:28px 24px 26px;
   box-shadow:var(--hair),var(--glass-drop-lg);animation:rise .42s var(--spring)}
 .setupMark{outline:none;font-size:26px;font-weight:700;letter-spacing:.24em;padding-left:.24em;text-align:center}
 .setupLead{font-size:12px;color:var(--muted);line-height:var(--lh-body);margin-top:14px;text-align:center}
-.setupErr{margin-top:14px;padding:10px 12px;border-radius:12px;font-size:12px;line-height:1.7;
+.setupErr{margin-top:14px;padding:10px 14px;border-radius:var(--r-input);font-size:12px;line-height:1.7;
   background:rgba(255,69,58,.16);border:1px solid rgba(255,69,58,.4);color:var(--hot-text)}
 .setupBox .lab{margin:18px 0 8px}
 #toast{position:fixed;left:50%;transform:translate3d(-50%,26px,0) scale(.9);
@@ -989,8 +991,12 @@ body.kb-open .card{height:auto;max-height:calc(100dvh - var(--kb,0px) - 40px)}
  * スクロールバーを板の端の近くに置き、ボタンの影が箱の端で切れないようにする
  */
 #addCard{height:auto;max-height:88dvh}
-#addCard > .add-in{flex:1 1 auto;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;
+.card > .add-in{flex:1 1 auto;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;
   margin:0 -12px -8px;padding:0 12px 8px}
+/* アカウントは長いので、詳細と同じく下の端まで中身を流す。見出しと × は動かさない */
+.card.dataView{padding-bottom:0}
+.dataView > .add-in{margin-bottom:0;padding-bottom:calc(24px + env(safe-area-inset-bottom))}
+.dhead{flex:0 0 auto;padding:0 44px 4px 0;font-size:22px;font-weight:700;outline:none}
 body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 /* 詳細などを開いても、後ろの一覧は縮めない（暗幕で暗くするだけ）。影の付いたタイルが並ぶ一覧全体を毎フレーム縮めると、
    スマホでは出てくる動きがカクつき、一覧の左右の端が内側へ動くので、詳細が横から出てくるようにも見えるため */
@@ -1025,7 +1031,7 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
     padding:28px calc(32px + env(safe-area-inset-right)) 110px calc(36px + env(safe-area-inset-left));}
   #app{flex:1 1 auto;min-width:0;max-width:none}
   #sheet{display:contents}
-  .strip{flex-direction:row;flex-wrap:wrap}
+  .strip{--strip-in:0px}
   .stripitem{width:auto;flex:0 0 340px;max-width:360px}
   .lanes,.lanes.single,.hero,.chips{max-width:none}
   .rows{grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:0 20px}
@@ -1175,7 +1181,7 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
    後ろを流れる中身だけを隠す。少しでも地より明るいと、帯の形が四角く浮いて見える */
 [data-glass-look="pane"][data-glass-ready]{--l2-veil:rgba(0,0,0,.88)}
 /* ボタン：ライブラリのボタンは丸い端（rounded-full） */
-.glass-on .big,.glass-on .gh{border-radius:999px}
+.glass-on .gh{border-radius:999px}
 /* 「取り消す」のお知らせ：Toast のガラスに合わせて丸い端 */
 .glass-on #toast{border-radius:999px}
 /* 切り替え：ガラスのつまみが描けたら、元の白い丸と緑の面は消す（押す・キーボードは input のまま） */
@@ -1459,9 +1465,9 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 .qbud:active{scale:.92}
 
 /* ---------- 開け閉めする欄（Accordion・L3）---------- */
-/* 見出しは L3 のピルの形の板。矢印は開くと下を向く */
+/* 見出しは L3 の板。高さが入力欄と同じくらいなので、角も入力欄にそろえる。矢印は開くと下を向く */
 details.acc > summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px;
-  padding:12px 16px;border-radius:var(--r-in-sheet);background:var(--mat-card);box-shadow:var(--hair);color:var(--muted);
+  padding:12px 16px;border-radius:var(--r-input);background:var(--mat-card);box-shadow:var(--hair);color:var(--muted);
   transition:color .18s var(--ease),transform .42s var(--spring)}
 details.acc > summary::-webkit-details-marker{display:none}
 details.acc > summary::after{content:'';flex:0 0 auto;margin-left:auto;width:7px;height:7px;
@@ -1499,7 +1505,7 @@ details.acc.acc-moving:not(.acc-closing) > :not(summary){animation:optIn .36s va
 /* ---------- squircle の角の大きさ合わせ ----------
    上の部品の規則より後ろに置く（同じ強さなので、前に置くと負ける）。角の形が効かないブラウザは丸のまま、元の半径で描く。 */
 @supports (corner-shape: squircle){
-  .ig,details.acc > summary{border-radius:var(--r-in-sheet-sq)}
+  .ig{border-radius:var(--r-in-sheet-sq)}
 }
 
 /* 透明度を下げる設定では、開いた一覧と確認の板を不透明にし、後ろの暗幕は濃くする。
@@ -1512,9 +1518,8 @@ details.acc.acc-moving:not(.acc-closing) > :not(summary){animation:optIn .36s va
 }
 
 /* ---------- データと同期（js/views/data.js） ---------- */
-/* 接続設定と同じ板に、詳細と同じまとまり（.ig）を並べる */
-.dataView{align-items:flex-start}
-.dataBox{max-width:520px}
+/* 「アカウント」は追加と同じシート、最初の画面は接続設定と同じ板。どちらも、詳細と同じまとまり（.ig）を並べる */
+.setupBox.dataBox{max-width:520px}
 .dataBox .ig{background:var(--ios-group)}
 .dnote{font-size:13px;line-height:var(--lh-body);color:var(--ios-label2);margin:2px 0}
 .dnote + .dnote{margin-top:6px}

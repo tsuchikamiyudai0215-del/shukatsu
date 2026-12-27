@@ -12,6 +12,7 @@ import { html, setHtml } from '../html.js';
 import { section, rowBtn } from './ig.js';
 import { ask } from '../ui/dialog.js';
 import { toast, busy, copyText } from '../ui/notice.js';
+import { showSheet } from '../ui/sheet.js';
 import * as storage from '../storage.js';
 import * as db from '../local/db.js';
 import * as store from '../store.js';
@@ -60,7 +61,7 @@ function closeQr() {
 function hideQr() {
   if (!document.hidden || !qrOpen) return;
   closeQr();
-  if (document.querySelector('.dqr')) renderData();
+  update();
 }
 
 function qrBlock() {
@@ -136,10 +137,12 @@ function syncSection() {
 
 /* 画面を開く。ほかの端末で ID を決めた・変えたかもしれないので、開いたときに1回だけ聞く */
 export function openAccount(msg) {
+  /* 下へ引いて閉じたときも、開き直したら QR はしまっておく */
+  if (!dataBody()) closeQr();
   renderData(msg);
   /* つながらなくても、前に聞いた分で出してあるので黙っておく */
   sync.checkLogin().then((changed) => {
-    if (!changed || !document.querySelector('.dataView') || isEditing()) return;
+    if (!changed || !dataBody() || isEditing()) return;
     /* 見ている間に描き直すので、開いた所は開いたままにする */
     const opened = Array.from(document.querySelectorAll('.dataView details[open] > summary'), (s) => s.textContent);
     renderData(msg);
@@ -187,8 +190,30 @@ function aboutSection() {
   return section('flag', 'var(--n-8)', '説明と免責', html`<div class="ig-body">${aboutDetails('読む')}</div>`);
 }
 
+/* 開いている「アカウント」の中身の箱。閉じる動きの途中なら null */
+const dataBody = () => document.querySelector('#sheet .sheet:not(.out) > .dataView > .dataBox');
+
+/* 詳細や追加と同じシートで出す。×・下へのスワイプ・外側を押す・Esc で一覧に戻れる。
+   もう開いていれば中身だけを差し替える（シートごと作り直すと、下から出る動きがもう一度流れる） */
 export function renderData(msg) {
-  showBox('dataView', html`${mark('アカウント')}${msg && html`<div class="setupErr" role="alert">${msg}</div>`}${syncSection()}${placeSection()}${extSection()}${backupSection()}${aboutSection()}<button type="button" class="big dclose" data-act="d-close">戻る</button>`);
+  const body = html`${msg && html`<div class="setupErr" role="alert">${msg}</div>`}${syncSection()}${placeSection()}${extSection()}${backupSection()}${aboutSection()}`;
+  const box = dataBody();
+  /* 押したボタンごと描き直すと、読み上げやキーボードの位置がページの先頭に戻ってしまう。見出しに移しておく */
+  const move = !box || box.contains(document.activeElement);
+  if (box) {
+    const top = box.scrollTop;
+    setHtml(box, body);
+    box.scrollTop = top;
+  } else {
+    showSheet(html`<div class="sheet"><div class="card dataView"><div class="grab"></div><button type="button" class="sideclose" data-act="d-close" aria-label="閉じる"><svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 2l8 8M10 2l-8 8"/></svg></button><div class="dhead" role="heading" aria-level="1" tabindex="-1">アカウント</div><div class="add-in dataBox">${body}</div></div></div>`);
+  }
+  const head = move && document.querySelector('#sheet .dhead');
+  if (head) head.focus({ preventScroll: true });
+}
+
+/* 開いているときだけ描き直す。待っている間に閉じていたら、開き直さない */
+function update(msg) {
+  if (dataBody()) renderData(msg);
 }
 
 function val(id) {
@@ -228,7 +253,7 @@ async function safeToWipe() {
 async function logout() {
   const safe = await safeToWipe();
   /* 確かめたら、ほかの端末でクラウドのデータが消されていて同期が止まった。やめるものがもう無いので、理由だけ出す */
-  if (!sync.enabled()) { renderData(); return; }
+  if (!sync.enabled()) { update(); return; }
   let wipe = false;
   if (safe && db.hasData()) {
     const keep = await ask({ title: 'ログアウトしますか？', message: 'この端末のデータを残すか、消すかを選んでください。クラウドのデータとほかの端末はそのままで、またログインすれば戻ります。', ok: '残してログアウト', cancel: '消してログアウト', dismiss: null });
@@ -246,13 +271,13 @@ async function logout() {
   }
   /* 選んでいる間に、別のタブで変えたりクラウドが消されたりしたかもしれない。消すと戻せないので、直前にもう一度確かめる */
   if (wipe && !(await safeToWipe())) {
-    renderData();
+    update();
     toast('クラウドに全部あるかを確かめられなかったので、消しませんでした。もう一度試してください。');
     return;
   }
   sync.clearSync();
   closeQr();
-  if (!wipe) { renderData(); return; }
+  if (!wipe) { update(); return; }
   db.wipe();
   dropModeCaches();
   /* 選んだ画像も、その会社を見ていた跡なので残さない */
@@ -407,10 +432,10 @@ const acts = {
     const ok = await ask({ title: '同期を始めますか？', message: '新しい同期キーを作り、この端末のデータを暗号化して送ります。同期キーをなくすと、クラウドから元に戻す方法はありません。始めたら、ID とパスワードを決めてください。', ok: '始める' });
     if (!ok) return;
     const done = sync.startNew(ep);
-    renderData();
+    update();
     await done;
-    /* 待っている間に一覧へ戻っていたら、引き戻さない（失敗は人のアイコンの印で分かる） */
-    if (document.querySelector('.dataView')) renderData(sync.status().error);
+    /* 待っている間に閉じていたら出さない（失敗は人のアイコンの印で分かる） */
+    update(sync.status().error);
   },
 
   'w-signup': () => renderWelcome(true),
@@ -445,7 +470,7 @@ const acts = {
     showPw(form, false);
     busy(true);
     try { await sync.setLogin(f.id, f.pw); } finally { busy(false); }
-    renderData();
+    update();
     toast('決めました。ほかの端末でログインできます。', true);
   },
 
@@ -461,7 +486,7 @@ const acts = {
     if (!ok) return;
     busy(true);
     try { await sync.removeLogin(); } finally { busy(false); }
-    renderData();
+    update();
   },
 
   'd-sync-join': async () => {
@@ -481,19 +506,19 @@ const acts = {
   },
 
   'd-sync-qr': () => {
-    if (qrOpen) { closeQr(); renderData(); return; }
+    if (qrOpen) { closeQr(); update(); return; }
     qrOpen = true;
     clearTimeout(qrTimer);
     document.addEventListener('visibilitychange', hideQr);
-    qrTimer = setTimeout(() => { if (qrOpen && document.querySelector('.dqr')) { closeQr(); renderData(); } else closeQr(); }, QR_MS);
-    renderData();
+    qrTimer = setTimeout(() => { closeQr(); update(); }, QR_MS);
+    update();
   },
 
   'd-uid': () => copyText(sync.userId(), 'user_id'),
 
   'd-sync-now': async () => {
     await sync.syncNow('手で');
-    renderData(sync.status().error);
+    update(sync.status().error);
     if (!sync.status().error) toast('同期しました。', true);
   },
 
@@ -519,7 +544,7 @@ const acts = {
       sync.clearSync();
       closeQr();
       busy(false);
-      renderData();
+      update();
       toast('クラウド上のデータを消しました。', true);
     } catch (e) {
       busy(false);
@@ -533,7 +558,7 @@ const acts = {
       lockExternalImages();
       /* 前に読んだロゴの控えも捨てる（OFF の間に、控えから外の画像を出さないように） */
       try { const sw = navigator.serviceWorker && navigator.serviceWorker.controller; if (sw) sw.postMessage('clearLogoCache'); } catch (e) { /* 何もしない */ }
-      renderData();
+      update();
       toast('外部サービスを OFF にしました。', true);
       return;
     }
