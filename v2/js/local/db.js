@@ -84,13 +84,6 @@ export function list(kind) {
   return out;
 }
 
-/* 生きているレコードの数（会社・予定・パスワードの合計）。サーバーの上限と合わせて見る */
-export function liveCount() {
-  let n = 0;
-  for (const r of load().values()) if (!r.deleted_at) n++;
-  return n;
-}
-
 /* この端末で一度でも使ったか（会社を全部消したあとでも true） */
 export function used() { return !!storage.get(KEY, ''); }
 

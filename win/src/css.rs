@@ -118,7 +118,6 @@ impl Style {
             cursor: p.cursor, hits: p.hits, shown: p.shown, text_shadow: p.text_shadow, vars: p.vars.clone(), ..Default::default()
         }
     }
-    pub fn stacks(&self) -> bool { self.pos == Pos::Fixed || self.pos == Pos::Sticky || self.z.is_some() }
 }
 
 /// 子へ受け継ぐ値（と子に影響する親の display・radius）が同じか

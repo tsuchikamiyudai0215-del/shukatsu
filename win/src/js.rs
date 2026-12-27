@@ -239,7 +239,6 @@ impl Js {
     pub fn watching_move(&self) -> bool { self.move_watch.get() }
     /// 止められたら true
     pub fn pointer(&self, kind: &str, id: u32, m: Mouse) -> bool { self.dirty.set(true); self.page("pointer", |_, f| { let o = Self::mouse(f.ctx(), m)?; f.call((kind, id, o)) }) }
-    pub fn captured(&self) -> bool { self.page("captured", |_, f| f.call(())) }
     pub fn click(&self, id: u32, m: Mouse) { self.dirty.set(true); self.page::<()>("click", |_, f| { let o = Self::mouse(f.ctx(), m)?; f.call((id, o)) }) }
     pub fn wheel(&self, id: u32, dx: f32, dy: f32, m: Mouse) -> bool { self.dirty.set(true); self.page("wheel", |_, f| { let o = Self::mouse(f.ctx(), m)?; f.call((id, dx, dy, o)) }) }
     pub fn key(&self, down: bool, key: &str, m: Mouse, repeat: bool, ime: bool) -> bool {

@@ -21,8 +21,6 @@ const OUT_MS = 180;
 /** 引き切ったあと、チェックの印を見せてから閉じるまで */
 const DONE_MS = 380;
 
-export function isDialogOpen() { return !!cur; }
-
 const CHEVRON = html`<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="slide-ch" d="M9 5.5l6.5 6.5L9 18.5"/><path class="slide-ok" d="M5.5 12.5l4.5 4.5 8.5-10"/></svg>`;
 
 /* 後ろを触れないようにする。もともと inert のものは閉じたときもそのままにする */

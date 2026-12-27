@@ -12,7 +12,7 @@ import { call } from '../api.js';
 import { isLocal } from '../prefs.js';
 import { logo, keepLogos, manualValue, setManualUrl, refetch, fromFile, forgetLogo, copyFileLogo } from '../logo.js';
 import { toast, toastUndo, busy, copyText } from '../ui/notice.js';
-import { showSheet, closeSheet, isSheetOpen } from '../ui/sheet.js';
+import { showSheet, closeSheet } from '../ui/sheet.js';
 import { bindReorder } from '../ui/reorder.js';
 import { dtField, dtValue, snapFields, restoreFields } from './fields.js';
 import { syncDts } from '../ui/reel.js';
@@ -138,8 +138,6 @@ function railHtml(c) {
 
 /* 進むボタンの矢印（しずく） */
 const ARROW = html`<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h13M13 6.5l5.5 5.5-5.5 5.5"/></svg>`;
-
-const btn = (style, act, text, extra) => html`<button class="big" style="${style}" data-act="${act}"${extra || ''}>${text}</button>`;
 
 
 /* 結果待ちの目安。全社の履歴を毎回見て回るのは重いので、store の版と会社の日時が変わらない間は控える */

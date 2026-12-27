@@ -27,11 +27,6 @@ export function instant(s) {
   return w == null ? null : w - JST_MS;
 }
 
-function wall(s) {
-  const w = parseWallCached(s);
-  return w == null ? null : new Date(w);
-}
-
 const p2 = (n) => ('0' + n).slice(-2);
 
 /* 同じ日付の表示文字列も1回の描画で何度も作るので、日付部分（YYYY-MM-DD）ごとに控えて new Date の連発を避ける */

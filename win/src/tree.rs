@@ -180,11 +180,6 @@ impl Tree {
         }
         false
     }
-    pub fn text_of(&self, id: u32, out: &mut String) {
-        let Some(n) = self.nodes.get(&id) else { return };
-        if let Some(t) = &n.text { out.push_str(t); }
-        for &k in &n.kids { self.text_of(k, out); }
-    }
 }
 
 pub fn kind(n: &Node) -> Option<Kind> {

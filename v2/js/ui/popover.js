@@ -20,7 +20,6 @@ const OUT_MS = 220;
 /** 開いている一覧：{ el, neck, anchor, opts, raf } */
 let cur = null;
 
-export function isMenuOpen() { return !!cur; }
 export function menuAnchor() { return cur ? cur.anchor : null; }
 export function menuEl() { return cur ? cur.el : null; }
 

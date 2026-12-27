@@ -45,6 +45,7 @@ impl Site {
     pub fn real() -> Self { Self { url: PAGE.into(), dev: false } }
     /// 手元の URL でなければ None。本番のふりをした試しをさせないため
     pub fn dev(url: &str) -> Option<Self> { is_local(&Url::parse(url)?).then(|| Self { url: url.into(), dev: true }) }
+    #[cfg(test)]
     pub fn origin(&self) -> String { Url::parse(&self.url).map(|u| u.origin()).unwrap_or_default() }
 }
 

@@ -801,7 +801,6 @@
       }
       return e.defaultPrevented;
     },
-    captured: () => !!captured,
     click(id, a) { const n = node(id); if (n) press(n, mouse(a)); },
     key(type, a) {
       const at = active && active.isConnected ? active : doc.body;
