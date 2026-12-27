@@ -41,7 +41,12 @@ function place() {
   const el = c.el;
   const w = Math.min(vw - EDGE * 2, Math.max(r.width, c.opts.minWidth || 0, c.opts.width || 0));
   el.style.width = w + 'px';
-  const h = el.offsetHeight || 0;
+  /*
+   * 板の高さは、中に隠れている分も足して測る。今の高さ（max-height で切られた高さ）のまま置く場所を決めると、
+   * このあと max-height を広げたときに板が伸びて、開いたボタンに重なる
+   */
+  const box = el.querySelector('.gmenu-in');
+  const h = (el.offsetHeight || 0) + (box ? Math.max(0, box.scrollHeight - box.clientHeight) : 0);
   const below = vh - r.bottom - GAP - EDGE;
   const above = r.top - GAP - EDGE;
   const up = h > below && above > below;

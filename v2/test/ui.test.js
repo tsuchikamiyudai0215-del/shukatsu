@@ -2760,6 +2760,27 @@ test('日時のリール（Date Reel）：上の層に開き、すぐ選べる�
   R.stop();
 });
 
+test('開いた一覧：項目が多くて切れているときも、隠れた分まで測って置き、ボタンに重ねない', async () => {
+  const R = await boot();
+  R.click('[data-act="add"]');
+  await sleep(100);
+  const btn = R.$('#addCard .gsel-btn');
+  /* 画面の高さ 956、ボタンは 778 から。一覧は中身 614 ＋ 余白 18 で、CSS の上限（574）で切れている */
+  R.w.innerHeight = 956;
+  btn.getBoundingClientRect = () => ({ left: 20, right: 420, top: 778, bottom: 824, width: 400, height: 46 });
+  const P = R.w.HTMLElement.prototype;
+  const size = (name, menu, inner) => Object.defineProperty(P, name, { configurable: true,
+    get() { return this.classList.contains('gmenu') ? menu : this.classList.contains('gmenu-in') ? inner : 0; } });
+  size('offsetHeight', 574, 556);
+  size('clientHeight', 572, 556);
+  size('scrollHeight', 572, 614);
+  btn.click();
+  const el = R.$('.gmenu');
+  assert.equal(el.dataset.side, 'top');
+  const top = parseFloat(el.style.top), gap = 778 - (top + 632);
+  assert.ok(gap > 0 && gap < 20, 'ボタンとのすき間 ' + gap);
+});
+
 test('選ぶ欄（Select）：ボタンから一覧が上の層に開き、矢印キーで動いて選べる。選ぶと change が流れ、Esc は何も変えない', async () => {
   const R = await boot();
   R.click(`.row[data-id="${R.ids.b}"]`);
