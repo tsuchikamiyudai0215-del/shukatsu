@@ -25,6 +25,17 @@ const LANES = [
 ];
 /* 切り替えたときに浮き上がらせるタイルの数。スマホの1画面に見えるのはこのくらい */
 const MOVE_ROWS = 10;
+/* 画面外にある行の塊ごと描画を省く単位。行単体に content-visibility:auto を付けても箱の角丸（squircle）自体は描かれるため、数行ずつの塊に付ける */
+const ROW_CHUNK = 6;
+function chunkRows(items) {
+  if (!items.length) return '';
+  const out = [];
+  for (let i = 0; i < items.length; i += ROW_CHUNK) {
+    const part = items.slice(i, i + ROW_CHUNK);
+    out.push(html`<div class="rblk" style="contain-intrinsic-size:auto ${part.length * 94}px">${join(part)}</div>`);
+  }
+  return join(out);
+}
 /* 終了・見送りの欄を閉じる動きの長さ（app.css の accRowsOut と同じ） */
 const ACC_OUT_MS = 160;
 const LANE_OF = { todo: 'todo', waiting: 'wait', offer: 'offer', joined: 'fixed', failed: 'end', skipped: 'skip' };
@@ -249,7 +260,7 @@ export function renderList(onEmptyReset) {
 
   /* 画面に並ぶ順に番号を振る（レーンは G の順に組み立てるので、そのまま上からの順になる） */
   let ri = 0;
-  const rows = (k) => join(k === 'event'
+  const rows = (k) => chunkRows(k === 'event'
     ? groups.event.map((a) => eventRowHtml(a.ev, a.c, now, ri++))
     : groups[k].map((c) => rowHtml(c, evs, nowDate, ri++, statusOf.get(c.id), k === 'todo' ? todoRem.get(c.id) : null)));
   const total = groups.event.length + groups.todo.length + groups.offer.length + groups.fixed.length + groups.wait.length;
@@ -426,7 +437,7 @@ export function syncCollapsibleLane(k) {
       wrap = document.createElement('div');
       wrap.className = 'rows';
       const st = k === 'end' ? 'failed' : 'skipped';
-      const rowsHtml = join(list.map((c, i) => rowHtml(c, null, col.nowDate, i, st, null)));
+      const rowsHtml = chunkRows(list.map((c, i) => rowHtml(c, null, col.nowDate, i, st, null)));
       keepLogos(wrap, () => setHtml(wrap, rowsHtml));
       if (col.built) col.built[k] = wrap;
     }
@@ -481,7 +492,15 @@ export function applyFilter(move = true) {
     if (!rowsBox) continue;
     const rs = rowsBox.children;
     for (let j = 0; j < rs.length && nextAnim.length < MOVE_ROWS; j++) {
-      if (rs[j].classList && rs[j].classList.contains('row')) nextAnim.push(rs[j]);
+      const ch = rs[j];
+      if (!ch.classList) continue;
+      if (ch.classList.contains('row')) nextAnim.push(ch);
+      else if (ch.classList.contains('rblk')) {
+        const sub = ch.children;
+        for (let k = 0; k < sub.length && nextAnim.length < MOVE_ROWS; k++) {
+          if (sub[k].classList && sub[k].classList.contains('row')) nextAnim.push(sub[k]);
+        }
+      }
     }
   }
   /* 画面に見えている先頭 MOVE_ROWS 行だけを動かす。前回の先頭行から外れた行だけ data-still に戻す */

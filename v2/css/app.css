@@ -271,7 +271,12 @@ input,textarea{-webkit-user-select:text;user-select:text}
   box-shadow:var(--hair), var(--tile-shadow), 0 0 24px -8px rgba(48,209,88,.35)}
 .ios .row.is-offer{box-shadow:var(--hair)}
 /* iPhone では、見えるときだけ描く仕組みが、スクロールのたびに描き始めと描き止めを繰り返して逆に重くなる。Android では効くので残す */
-.ios .row,.ios .pcard{content-visibility:visible}
+.ios .row,.ios .rblk,.ios .pcard{content-visibility:visible}
+@media (max-width:819.98px){
+  /* 1列の一覧は数行ごとの塊に content-visibility:auto を掛け、画面外の行の角丸（squircle）や影まで含めて描画を省く */
+  .rblk{content-visibility:auto;contain-intrinsic-size:auto 564px;contain:layout style}
+  .ios .rblk{content-visibility:visible}
+}
 .row.is-muted{--base-op:0.5}
 /* つまみを指で動かしている間も、すりガラスにしない。ぼかしは一番重い塗り方で、指に付いてくる動きがカクつく */
 .ios .grabbing .pill{backdrop-filter:none;-webkit-backdrop-filter:none;background:rgba(72,72,72,.92) !important;
@@ -1020,6 +1025,7 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
   .sheet.out{transition:opacity .28s var(--ease)}
   .lanes{display:block}
   .rows{display:grid;grid-template-columns:1fr 1fr;gap:0 24px;align-items:stretch}
+  .rblk{display:contents}
   .lanes.single .rows{grid-template-columns:1fr;max-width:620px}
   .pwrap{display:grid;grid-template-columns:1fr 1fr;gap:20px;align-items:start}
   .pcol{display:flex;flex-direction:column;gap:14px}
