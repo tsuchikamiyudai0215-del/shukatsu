@@ -2230,6 +2230,21 @@ test('絞り込みを続けて押すと、入場の動きの印を filt-in と f
   R.stop();
 });
 
+test('終了・見送りを開け閉めしても、上に並ぶ欄のタイルは動かさない（入場の動きを流すのは絞り込みを切り替えたときだけ）', async () => {
+  const R = await boot();
+  const moving = () => ['filt-in', 'filt-in-b'].some((k) => R.$('.lanes').classList.contains(k));
+  assert.equal(moving(), false);
+  R.click('[data-act="toggle-lane"][data-v="end"]');
+  assert.ok(R.$('.lane[data-lane="end"] > .rows').classList.contains('acc-in'));
+  assert.equal(moving(), false);
+  R.click('[data-act="toggle-lane"][data-v="end"]');
+  assert.equal(R.$('.lane[data-lane="end"] > .rows'), null);
+  assert.equal(moving(), false);
+  R.click('.chiprow [data-v="todo"]');
+  assert.equal(moving(), true);
+  R.stop();
+});
+
 test('面接の予定を足すとき、締切が別の日時なら聞いてから変える。つながったら締切と予定の両方に書く', async () => {
   let ids = {};
   const R = await boot({ after: (T) => {

@@ -441,15 +441,16 @@ export function syncCollapsibleLane(k) {
   return true;
 }
 
-/* 絞り込みを切り替える。描き直さずに、レーンの表示だけを変える */
-export function applyFilter() {
+/* 絞り込みを切り替える。描き直さずに、レーンの表示だけを変える。
+   move に false を渡すと、入場の動きもチップの寄せもせず、レーンと行の印だけを今の並びに合わせる */
+export function applyFilter(move = true) {
   const view = document.getElementById('view');
   if (!view) return;
   /* クラスだけを直接変えたので、次の renderList で古い HTML 文字列と取り違えないように消しておく */
   view._lastHtml = '';
   const chips = view.querySelectorAll('.chiprow button');
   for (let i = 0; i < chips.length; i++) chips[i].classList.toggle('on', chips[i].dataset.v === ui.filt);
-  ensureChipVisible(view, true);
+  if (move) ensureChipVisible(view, true);
   const box = view.querySelector('.lanes');
   if (!box) return;
   box.classList.toggle('single', ui.filt !== 'all');
@@ -488,6 +489,7 @@ export function applyFilter() {
     if (r.hasAttribute('data-still')) r.removeAttribute('data-still');
   }
   view._animRows = nextAnim;
+  if (!move) return;
   clearTimeout(filtTimer);
   filtFlip = !filtFlip;
   box.classList.remove('filt-in', 'filt-in-b');

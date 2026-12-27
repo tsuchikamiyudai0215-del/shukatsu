@@ -710,7 +710,8 @@ const actions = {
     if (ui.filt === el.dataset.v) return;
     if (el.dataset.v === 'end') ui.endOpen = !ui.endOpen; else ui.skipOpen = !ui.skipOpen;
     if (!syncCollapsibleLane(el.dataset.v)) renderAll();
-    applyFilter();
+    /* 開け閉めした欄だけを動かす。上に並ぶほかの欄のタイルまで出し直すと、押していない所が消えて見える */
+    applyFilter(false);
   },
   pick: (el) => {
     const id = el.dataset.id;
