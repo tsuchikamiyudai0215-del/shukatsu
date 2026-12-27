@@ -69,7 +69,10 @@
      中に入れる部品の丸みは「外の丸み − 外の内側の余白」にして、外と内の角の中心をそろえる（同心）。
      ただし小さすぎると角ばって見えるので、--r-min より小さくはしない */
   --r-sheet:40px;
-  --r-tile:28px;
+  /* 一覧の行と、幅いっぱいのカード（次の締切・記録・空の案内）。iPhone のウィジェットと同じ丸さ。
+     角の形が効くブラウザでは、同じ丸さに見える squircle の大きさに替える（下の corner-shape の一覧の所） */
+  --r-tile:26px;
+  --r-widget:30px;
   --r-card:24px;
   --r-field:16px;
   --r-row-in:14px;   /* カードの中に並べる行（.coRow など） */
@@ -124,6 +127,8 @@
   }
 }
 @supports (corner-shape: squircle){
+  /* iPhone のウィジェットの角を測ると、squircle の 53px だった。行は高さの半分より丸くできないので、高さの違う行でも角がそろう大きさにする */
+  :root{--r-tile:46px;--r-widget:53px}
   .row,.coRow,.hero,.stripitem,.pcard,.card,.spotbox,.setupBox,.ig,
   .gh,.big,.f,.tabbar,.seg,.pill,.chiprow button,
   .sideclose,#toast,#stale,#ptr,#side,.setupErr,.logo.mono,
@@ -199,7 +204,7 @@ input,textarea{-webkit-user-select:text;user-select:text}
 /* 見出しの下に区切り線は引かない（iPhone の大きな見出しと同じく、余白だけで区切る） */
 /* 次の締切は主役のカード（L3）。ガラスが付くまでと、ガラスが無い時は、同じ形の CSS のカードで描く */
 .hero{position:relative;padding:18px 20px 20px;margin-bottom:2px;cursor:pointer;
-  border-radius:var(--r-card);background:var(--mat-card);box-shadow:var(--hair);
+  border-radius:var(--r-widget);background:var(--mat-card);box-shadow:var(--hair);
   transition:transform .5s var(--spring),opacity .2s var(--ease)}
 /* 帯と次の締切は別のまとまりなので、段落の間くらい空ける（狭いと、押して縮む帯と見出しが近すぎて窮屈に見えた） */
 .strip + .hero{margin-top:var(--gap-section)}
@@ -577,7 +582,7 @@ input[type="date"],input[type="time"]{
 .pwrap{display:flex;flex-direction:column;gap:12px}
 .pcol{display:contents}
 .po1{order:1}.po2{order:2}.po3{order:3}.po4{order:4}.po5{order:5}.po6{order:6}.po7{order:7}
-.pcard{border-radius:var(--r-card);padding:20px;position:relative;overflow:hidden;overflow:clip;
+.pcard{border-radius:var(--r-widget);padding:20px;position:relative;overflow:hidden;overflow:clip;
   contain:layout paint style;content-visibility:auto;contain-intrinsic-size:auto 240px;
   box-shadow:var(--hair),var(--glass-edge)}
 .pcard.flat{background:var(--surface)}
@@ -890,7 +895,7 @@ input[type="date"],input[type="time"]{
 /* ---------- toast / setup ---------- */
 /* 空のときの案内も、主役のカード（L3）と同じ CSS の材質に置く。後ろに何も無いのでガラスにはしない */
 .emptyNote{color:var(--muted);font-size:13px;line-height:var(--lh-body);text-align:center;padding:30px 20px;
-  margin:4px 0;border-radius:var(--r-card);background:var(--mat-card);box-shadow:var(--hair)}
+  margin:4px 0;border-radius:var(--r-widget);background:var(--mat-card);box-shadow:var(--hair)}
 .setup{display:flex;align-items:center;justify-content:center;min-height:70vh;padding:20px 0}
 .setupBox{width:100%;max-width:420px;background:var(--panel) padding-box;
   border:1px solid transparent;border-radius:var(--r-card);padding:28px 24px 26px;

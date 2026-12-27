@@ -907,7 +907,7 @@ mod tests {
         let body = walk(&mut css, &t, &[1, 2]);
         assert_eq!((body.display, body.gap, body.pad[3].px, body.pad[0].px), (Display::Flex, [28.0; 2], 36.0, 28.0));
         let row = walk(&mut css, &t, &[1, 2, 3]);
-        assert_eq!((row.radius.px, row.squircle, row.pad[0].px, row.shadow.len(), row.bg.len()), (28.0, true, 15.0, 3, 2));
+        assert_eq!((row.radius.px, row.squircle, row.pad[0].px, row.shadow.len(), row.bg.len()), (46.0, true, 15.0, 3, 2));
         assert_eq!(row.moves.len(), 2);
         let name = walk(&mut css, &t, &[1, 2, 3, 4]);
         assert_eq!((name.weight, name.white, name.dots), (600, White::Nowrap, true));
