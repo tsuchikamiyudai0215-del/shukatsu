@@ -3,7 +3,7 @@
 // 就活ボードへの移植：Liquid Glass UI の glass-layer.tsx を React 抜きで動くようにしたもの。
 // useEffect の本体はそのまま使い、React の殻（props・ref・<canvas>）だけを glassLayer() に置き換えた。
 // 型は Node の stripTypeScriptTypes で外しただけ。見た目の数字は1つも変えていない。
-// 7か所だけ足した（「就活ボード：」の印）：
+// 8か所だけ足した（「就活ボード：」の印）：
 // 1. host の CSS の corner-shape が squircle なら、エンジンに squircle を渡す
 //    （engine.js の uSquircle）。描けたあとの角を、描ける前の CSS の角と同じ連続曲線にするため。
 // 2. 自分の内側のスクロールや except に含まれる上層のスクロール・画面外のガラスでは、背景の撮り直しを起こさない（onScroll / ignoresScroll）。
@@ -12,6 +12,7 @@
 // 5. slack.viewport で固定シートの背景撮影をビューポート内に収め（772×4864 → 772×1728）、plainBackdrop で単色背景のみの L3 カードの drawDom を省略する。
 // 6. 破棄時に canvas と page.canvas のサイズを 0 にして Canvas2D バッキングストアを即時解放し、tinted / plainBackdrop では page.canvas を作らない。
 // 7. optics.hairline（縁の線を上下の辺だけの細い光にする）と optics.rest（ふだんの色。濃くするにつれて --glass-tint の色へ移す）を渡せる
+// 8. settled：付けた瞬間から、しずく（droplet）が離れ終わった形で出す
 //
 // 元の説明：
 // GlassLayer — turns any positioned element (a button, a link, a pill) into liquid glass.
@@ -194,6 +195,8 @@ export function glassLayer(host, props = {}) {
     disabled = false, swell = true, pulse, pulseHold, pull = true, restHeight, optics, plainBackdrop = false,
     // 就活ボード：つまみの乗る溝。中身と同じ割合でだけふくらませ、つまみとの隙間をどの向きも同じに保つ
     even = false,
+    // 就活ボード：付けた瞬間から、しずくが離れ終わった形で出す
+    settled = false,
   } = props
   const canvas = document.createElement('canvas')
   canvas.setAttribute('aria-hidden', 'true')
@@ -295,7 +298,8 @@ export function glassLayer(host, props = {}) {
     const growX         = { x: 0, v: 0 }
     const growY         = { x: 0, v: 0 }
     const scale         = { x: 1, v: 0 }
-    const drop         = { x: 0, v: 0 }
+    // 就活ボード：settled なら、しずくを最初から離しておく（描き直しのたびに離れる動きを見せない）
+    const drop         = { x: settled && droplet === 'apart' ? 1 : 0, v: 0 }
     // A row of droplets (more than one `data-glass-drop`): where each one rests, from the host's
     // centre, and its radius; how far the body pulls back for them; one spring each, and the
     // seconds since they were let out (BUD).

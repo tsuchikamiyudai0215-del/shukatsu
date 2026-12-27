@@ -2110,10 +2110,12 @@ test('動きは開いたとき・切り替えたときだけ（PC）。区分を
   R.click('#side [data-act="done"]');
   assert.equal(R.$('#side .card-head').style.animation, 'none');
   assert.equal(R.$('#view').classList.contains('enter'), false);
-  R.click(`.row[data-id="${R.ids.b}"]`);               // 同じ会社を開き直したときも動く
-  assert.equal(R.$('#side .card-head').style.animation, '');
+  R.click(`.row[data-id="${R.ids.b}"]`);               // 右に出ている会社をもう一度押しても、中身は同じなので動かさない
+  assert.equal(R.$('#side .card-head').style.animation, 'none');
   R.click('#side [data-act="close-detail"]');          // 閉じても一覧は流れ直さない
   assert.equal(R.$('#view').classList.contains('enter'), false);
+  R.click(`.row[data-id="${R.ids.b}"]`);               // 閉じてから開き直したときは動く
+  assert.equal(R.$('#side .card-head').style.animation, '');
   R.stop();
 });
 
@@ -2242,6 +2244,60 @@ test('終了・見送りを開け閉めしても、上に並ぶ欄のタイル�
   assert.equal(moving(), false);
   R.click('.chiprow [data-v="todo"]');
   assert.equal(moving(), true);
+  R.stop();
+});
+
+test('選んである「すべて」をもう一度押しても、入場の動きを流し直さない', async () => {
+  const R = await boot();
+  const moving = () => ['filt-in', 'filt-in-b'].some((k) => R.$('.lanes').classList.contains(k));
+  const row = R.$('#view .row');
+  R.click('.chiprow [data-v="all"]');
+  assert.equal(moving(), false);
+  assert.equal(R.$('#view .row'), row);
+  R.stop();
+});
+
+test('検索から同じ区分の会社を開いても、後ろの一覧は出し直さない。区分が変わるときだけ切り替えの動きを見せる', async () => {
+  const R = await boot({ width: 1280 });
+  await until(() => !R.$('#view').classList.contains('enter'), 2500);
+  const { ui } = await import(pathToFileURL(path.join(__dirname, '../js/state.js')).href);
+  const D = R.w.Domain || globalThis.Domain;
+  const all = R.T.api('getData', {}).companies.filter((c) => c.kind !== 'mgmt');
+  const same = all.find((c) => D.termOf(c.term) === ui.term), other = all.find((c) => D.termOf(c.term) !== ui.term);
+  const pick = async (id) => {
+    R.click('#tabbar [data-act="search"]');
+    await until(() => R.$('.spotbox input'));
+    const b = R.document ? R.document.createElement('button') : document.createElement('button');
+    b.dataset.act = 'pick'; b.dataset.id = id;
+    R.$('.spotbox').appendChild(b);
+    b.click();
+    await until(() => ui.openId === id && R.$('#side .card') && R.$('#side .card').dataset.id === id);
+  };
+  const row = R.$('#view .row');
+  await pick(same.id);
+  assert.equal(R.$('#view').classList.contains('enter'), false);
+  assert.equal(R.$('#view .row'), row);
+  if (other) {
+    await pick(other.id);
+    assert.equal(R.$('#view').classList.contains('enter'), true);
+  }
+  R.stop();
+});
+
+test('広い画面で、右に出ている会社をもう一度押しても詳細を組み立て直さない。ほかのタブなら概要へ戻す', async () => {
+  const R = await boot({ width: 1280 });
+  const id = R.$('#view .row').dataset.id;
+  R.click('#view .row');
+  await until(() => R.$('#side .card') && R.$('#side .card').dataset.id === id);
+  const head = R.$('#side .card-head'), pane = R.$('#side .tab-pane');
+  const first = pane.firstElementChild;
+  R.click('#view .row');
+  assert.equal(R.$('#side .card-head'), head);
+  assert.equal(R.$('#side .tab-pane').firstElementChild, first);
+  R.click('#side .tabs [data-v="route"]');
+  R.click('#view .row');
+  assert.equal(R.$('#side .card-head'), head);
+  assert.ok(R.$('#side .tabs [data-v="info"]').classList.contains('on'));
   R.stop();
 });
 

@@ -476,9 +476,11 @@ export function renderDetail(force) {
 
 /* 詳細を開く。同じ会社を開き直したときも、開いたときの動きは見せる */
 export function openDetail(id) {
+  const card = isWide() ? document.querySelector('#side .card') : null;
+  /* 右に出ている会社をもう一度押したときは、概要のタブへ戻すだけにする。組み立て直すと、同じ中身が丸ごと出直して見える */
+  if (card && ui.openId === id && card.dataset.id === id) { detailActions.tab({ dataset: { v: 'info' } }); return; }
   ui.openId = id;
   ui.tab = 'info';
-  const card = isWide() ? document.querySelector('#side .card') : null;
   if (card) card.dataset.id = '';
   renderDetail();
 }

@@ -695,6 +695,8 @@ const actions = {
   filt: (el) => {
     const k = el.dataset.v;
     const prev = ui.filt;
+    /* 選んである「すべて」をもう一度押しても、並びは変わらない。入場の動きだけが流れて、全部が出直したように見えるので何もしない */
+    if (k === 'all' && prev === 'all') return;
     ui.filt = ui.filt === k && k !== 'all' ? 'all' : k;
     saveUi();
     /* 終了・見送りの欄は絞り込みで開け閉めが変わるので、変わったレーンだけを差し替える */
@@ -718,6 +720,8 @@ const actions = {
     closeThen(() => {
       const c = store.company(id);
       if (!c) return;
+      /* 区分が変わらなければ一覧は同じなので、一覧から開いたときと同じく詳細だけを出す（後ろの一覧を出し直さない） */
+      if (ui.term === Domain.termOf(c.term)) return actions.open(el);
       ui.term = Domain.termOf(c.term);
       saveUi();
       ui.openId = id;

@@ -508,6 +508,29 @@ test('残りの部品：確認の板・開いた一覧・つまみ・進むボ�
   G.stopGlass();
 });
 
+test('描き直した直後の1コマも、ガラスが描けたあとと同じ見た目にする（白い板や明るい塗りをチカッと出さない）', async () => {
+  const css = fs.readFileSync(path.join(__dirname, '../css/app.css'), 'utf8');
+  assert.match(css, /\.glass-on \[data-glass-plain\]\[data-glass-host\]:not\(\[data-glass-ready\]\)\{background:#[0-9A-F]{6} !important/);
+  assert.match(css, /\.glass-on :is\(\.hero,\.stripitem,\.pcard\)\[data-glass-host\]:not\(\[data-glass-ready\]\)\{background:/);
+  /* 選んだチップの文字は、つまみが付く前（data-glass-lens の前）から白にする */
+  assert.match(css, /\.glass-on \.chiptrack button\.on\{color:#fff\}/);
+  assert.doesNotMatch(css, /\.chiptrack\[data-glass-lens\] button\.on\{color/);
+
+  /* 進むボタンのしずく：開いたときは離れる動きを見せ、保存で描き直したとき（中身の動きを止めている）は離れた形から始める */
+  page();
+  const G = await mod('js/ui/glass.js');
+  G.stopGlass();
+  const { log, mods } = fakes();
+  document.getElementById('app').insertAdjacentHTML('beforeend',
+    '<div class="tab-pane"><button class="big actbtn" id="fresh">進む</button></div>' +
+    '<div class="tab-pane" style="animation-name:none"><button class="big actbtn" id="redraw">進む</button></div>');
+  G.startGlassWith(mods);
+  const at = (id) => log.layer.find((l) => l.host.id === id).props;
+  assert.equal(at('fresh').settled, false);
+  assert.equal(at('redraw').settled, true);
+  G.stopGlass();
+});
+
 test('残りの部品の重なり：一覧とリールは4段目、確認は5段目。透明度を下げる設定では不透明にする', () => {
   const css = fs.readFileSync(path.join(__dirname, '../css/app.css'), 'utf8');
   assert.match(css, /\.gmenu\{[^}]*z-index:var\(--z-menu\)/);

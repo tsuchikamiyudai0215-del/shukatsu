@@ -1149,13 +1149,14 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
    選んだ印はつまみの板に任せる。数字は種類の色のまま */
 .chiptrack[data-glass-lens]{position:relative}
 .chiptrack[data-glass-lens] button{isolation:isolate;background:rgba(255,255,255,.08);border-color:transparent;box-shadow:none}
-.chiptrack[data-glass-lens] button.on{color:#fff}
+/* 選んだ文字の色は、つまみが付く前から効かせる（.glass-on）。付いてから変えると、描き直すたびに黒から白へ移る途中が見える */
+.glass-on .chiptrack button.on{color:#fff}
 /* チップは 1px の縁を持つ。板を縁の外まで広げて、つまみ（縁込みで測る）と同じ形にそろえる */
 .chiptrack[data-glass-lens] [data-glass-highlight]{inset:-1px}
-.chiptrack[data-glass-lens] button.on b{color:inherit}
-.chiptrack[data-glass-lens] button.on[data-v="todo"] b{color:var(--blue)}
-.chiptrack[data-glass-lens] button.on[data-v="offer"] b,.chiptrack[data-glass-lens] button.on[data-v="fixed"] b{color:var(--go)}
-.chiptrack[data-glass-lens] button.on[data-v="wait"] b{color:var(--wait)}
+.glass-on .chiptrack button.on b{color:inherit}
+.glass-on .chiptrack button.on[data-v="todo"] b{color:var(--blue)}
+.glass-on .chiptrack button.on[data-v="offer"] b,.glass-on .chiptrack button.on[data-v="fixed"] b{color:var(--go)}
+.glass-on .chiptrack button.on[data-v="wait"] b{color:var(--wait)}
 
 /* 詳細のタブ：下線のタブをやめて、GlassTabs の形（溝の中の板）にする。ガラスが無いときは .tabseg は箱を作らない */
 .tabseg{display:contents}
@@ -1224,7 +1225,21 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 [data-glass-look="pane"][data-glass-ready] .f:focus{background:rgba(255,255,255,.08) padding-box}
 [data-glass-look="pane"][data-glass-ready] .ig .f{background:rgba(255,255,255,.08) padding-box}
 /* clear のボタンは文字を白に（マイページの白い板の黒文字など） */
-[data-glass-plain][data-glass-ready]{color:var(--text) !important;font-weight:600}
+[data-glass-plain][data-glass-ready],[data-glass-plain][data-glass-host]{color:var(--text) !important;font-weight:600}
+/*
+ * ガラスの1コマ目が描けるまで、元の CSS の塗りが1コマだけ出る。保存などで描き直すたびに起きるので、
+ * 白い板（マイページ）や明るいグラデーション（記録のカード）のままだと、押していない所がチカッと光る。
+ * 描けたあとの面の色（実測）に合わせておく。もう描けている部品と、ガラスの無い端末には効かない
+ */
+.glass-on [data-glass-plain][data-glass-host]:not([data-glass-ready]){background:#343434 !important;box-shadow:none}
+/* 塗りと文字の色をゆっくり変えると、ガラスに替わったあとも前の塗りが重なって残る。動かすのは押したときの縮みだけにする */
+.glass-on :is(.gh,.sideclose)[data-glass-host]{transition:transform .42s var(--spring)}
+.glass-on .sideclose[data-glass-host]:not([data-glass-ready]){background:#2D2D2D !important}
+.glass-on .rjoint .gh[data-glass-host]:not([data-glass-ready]){background:#575757 !important}
+.glass-on :is(.hero,.stripitem,.pcard)[data-glass-host]:not([data-glass-ready]){background:#191919}
+@supports (color:color-mix(in srgb,red,blue)){
+  .glass-on .pcard:is(.po1,.po2,.po4):not(.flat)[data-glass-host]:not([data-glass-ready]){background:color-mix(in srgb,var(--stat) 63%,#050505)}
+}
 
 /* チップの列：ボタンは中の列（.chiptrack）に並べる。つまみはこの列に付くので、横に送っても一緒に流れる */
 .chiptrack{display:flex;gap:8px;flex:0 0 auto}
@@ -1488,14 +1503,15 @@ details.acc.acc-moving:not(.acc-closing) > :not(summary){animation:optIn .36s va
   transition:transform .5s var(--spring),opacity .3s var(--ease),background .2s var(--ease)}
 .big.actbtn.merging .ab-drop{transform:translate3d(-14px,0,0) scale(.55);opacity:0}
 /* ガラスが描けたら、しずくの丸はガラスが描く */
-.glass-on .big.actbtn[data-glass-ready] .ab-drop{background:none;box-shadow:none}
+.glass-on .big.actbtn .ab-drop{background:none;box-shadow:none}
 /*
  * ガラスが描けたら、しずくが離れたぶん本体は左端から「幅 − 高さ × 1.25」までになる（glass-layer.js の DROPLET_GAP）。
  * 文字をボタン全体の真ん中に置くと右に寄って見えるので、本体の真ん中に置く。高さは上下の余白 28px ＋ 1行（1lh）。
  * lh が使えないブラウザでは右の余白が計算できず左だけ詰まるので、囲みの中に置く
  */
 @supports (padding: 1lh) {
-  .glass-on .big.actbtn[data-glass-ready]{padding-left:16px;padding-right:calc(16px + 1.25 * (28px + 1lh))}
+  /* 描けてから詰めると文字が横へ跳ぶので、ガラスを付けたとき（data-glass-host）から詰めておく */
+  .glass-on .big.actbtn[data-glass-ready],.glass-on .big.actbtn[data-glass-host]{padding-left:16px;padding-right:calc(16px + 1.25 * (28px + 1lh))}
 }
 
 /* ---------- squircle の角の大きさ合わせ ----------
