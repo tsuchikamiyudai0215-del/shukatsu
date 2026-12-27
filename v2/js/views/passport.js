@@ -148,9 +148,9 @@ export function renderPassport() {
   const out = html`<div class="ptitle">${ui.term} 記録</div><div class="pwrap"><div class="pcol">${A}</div><div class="pcol">${B}</div></div>${acts}${logHtml}`;
   if (!(view === lastPassView && out.s === lastPassHtml && view.querySelector('.pwrap'))) {
     cancelChunks();
-    /* 1列（スマホ）では画面に入る上のカードだけ先に描き、画面外の大きいカード（業界別・業界×段階など）は
-       後ろのコマへ1枚ずつ分けて足す。初回に全270要素のレイアウトと描画が1コマへ重なるのを防ぐ */
-    const canChunk = !two && typeof view.animate === 'function' && typeof requestAnimationFrame === 'function' && (card6 || card7);
+    /* 1列（スマホ）では最初の画面に入る上の3枚（po1〜po3）だけ先に描き、画面外のカード（結果待ち・結果日数・
+       進行中内訳・業界別・業界×段階など）は後ろのコマへ1枚ずつ分けて足す。初回に全270要素のレイアウトが1コマへ重なるのを防ぐ */
+    const canChunk = !two && typeof view.animate === 'function' && typeof requestAnimationFrame === 'function' && (card4w || card4s || card6 || card7);
     if (!canChunk) {
       delete view.dataset.passPending;
       setHtml(view, out);
@@ -163,14 +163,14 @@ export function renderPassport() {
     const headA = [card1];
     if (card2) headA.push(card2);
     const headB = [card3];
-    if (card4w) headB.push(card4w);
-    headB.push(card4s);
     setHtml(view, html`<div class="ptitle">${ui.term} 記録</div><div class="pwrap"><div class="pcol">${headA}</div><div class="pcol">${headB}</div></div>`);
     lastPassView = view;
     lastPassHtml = '';
     const cols = view.querySelectorAll('.pwrap > .pcol');
     const colA = cols[0], colB = cols[1];
     const queue = [];
+    if (card4w && colB) queue.push([colB, card4w]);
+    if (card4s && colB) queue.push([colB, card4s]);
     if (colA) queue.push([colA, card5]);
     if (card6 && colB) queue.push([colB, card6]);
     if (card7 && colA) queue.push([colA, card7]);
