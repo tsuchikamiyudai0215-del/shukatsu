@@ -265,12 +265,15 @@ impl Plate {
     }
 }
 
-/// 色付きのガラス（元の tinted）。後ろは映さず、自分の色を縁に向かって薄くする
+/// 色付きのガラス（元の tinted）。後ろは映さず、自分の色を縁に向かって薄くする。
+/// 縁の線は上下だけの決まりだが、押してほしいボタンは浮いて見せたいので、横まで光らせる（iPhone のアプリと同じ強さ）
 pub fn tinted(g: &mut Glass, c: [f32; 3]) {
     g.tint = [c[0], c[1], c[2], 0.0];
     g.extra[2] = 0.2;
     g.blur = [0.0; 4];
     (g.mirror[0], g.mirror[1], g.line[1], g.aim[3]) = (0.0, 0.0, 0.0, 0.0);
+    g.rim = [0.55, 1.0, 0.02, 0.1];
+    g.shadow[3] = 0.0;
 }
 
 /// 曇ったガラスの板（元の Dialog）の、部品ごとの違い
@@ -626,6 +629,15 @@ mod tests {
             assert!(g.tint[3] > 0.6 && g.tint[0] > 0.08, "線がほぼ無いので、板の灰色で形を見せる");
         }
         assert_eq!(chosen([0.0, 0.0, 88.0, 37.0], 1.0).blur[2], 0.0);
+    }
+    #[test]
+    fn 色つきのボタンだけ横の縁も光る() {
+        let mut p = plate_for(crate::tree::Kind::Button);
+        p.rect = [0.0, 0.0, 320.0, 47.0];
+        let mut g = p.glass(1.0, Pointer { x: 0.0, y: 0.0, mix: 0.0 });
+        assert!(g.rim[0] == 0.0 && g.shadow[3] == 1.0, "ふつうのボタンは上下の線だけ");
+        tinted(&mut g, [0.0, 0.5, 1.0]);
+        assert!(g.rim[0] > 0.5 && g.shadow[3] == 0.0);
     }
     #[test]
     fn 乗せてもつまみとの隙間はどの向きも同じ() {
