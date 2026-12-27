@@ -477,7 +477,7 @@ function renderAll(pageChanged) {
     }
     const pp = activatePane('pass');
     const canReusePass = pageChanged && !passDirty && passMeta && passMeta.term === ui.term
-      && passMeta.day === jstDay() && passMeta.logSig === netlogRaw() && Date.now() < passportUntil() && pp && pp.querySelector('.pwrap');
+      && passMeta.day === jstDay() && passMeta.logSig === netlogRaw() && Date.now() < passportUntil() && pp && pp.querySelector('.pwrap') && !pp.dataset.passPending;
     passDirty = false;
     if (!canReusePass) {
       passMeta = null;
@@ -486,7 +486,7 @@ function renderAll(pageChanged) {
   } else {
     if (pageChanged && viewNow && viewNow.dataset.pane) {
       const from = viewNow.dataset.pane;
-      if (from === 'pass' && !passDirty && viewNow.querySelector('.pwrap')) {
+      if (from === 'pass' && !passDirty && viewNow.querySelector('.pwrap') && !viewNow.dataset.passPending) {
         passMeta = { term: ui.term, day: jstDay(), logSig: netlogRaw() };
       } else if (from.startsWith('list:') && from !== 'list:' + ui.term && !listDirty && viewNow.querySelector('.lanes')) {
         markReadyLogos(viewNow);
