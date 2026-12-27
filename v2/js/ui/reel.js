@@ -130,6 +130,7 @@ function waitRest(w) {
 
 /* 動いた合図がしばらく来なかったとき。動作が重いと、回っている途中でもここへ来る */
 function rest(w) {
+  w.settle = 0;
   const top = w.el.scrollTop;
   const i = Math.round(top / ITEM);
   if (w.goal == null) {
@@ -142,6 +143,10 @@ function rest(w) {
   /* はじいた勢いに負けて手前で止まったら、もう一度回す。それでも届かなければ、その場で合わせる */
   w.again = !w.again;
   scrollWheel(w, w.goal, w.again);
+}
+
+function dropRests(c) {
+  Object.values(c.wheels).forEach((w) => { clearTimeout(w.settle); w.settle = 0; });
 }
 
 function setIdx(w, i) {
@@ -282,10 +287,13 @@ export function openReel(btn) {
     onClose: (reason) => {
       if (focusRaf) { cancelAnimationFrame(focusRaf); focusRaf = 0; }
       const c = cur;
+      /* 自分で回した輪が止まるのを待っていたら、今見えている所を値にする。待たずに閉じると、回す前の時刻が残る */
+      if (c && reason !== 'escape') Object.values(c.wheels).forEach((w) => { if (w.settle && w.goal == null) rest(w); });
       cur = null;
       if (!c) return;
       clearTimeout(c.restTimer);
-      Object.values(c.wheels).forEach((w) => { clearTimeout(w.settle); if (w.raf) cancelAnimationFrame(w.raf); });
+      dropRests(c);
+      Object.values(c.wheels).forEach((w) => { if (w.raf) cancelAnimationFrame(w.raf); });
       /* Esc は、開く前の値に戻す */
       if (reason === 'escape') {
         const g = fieldsOf(c.wrap);
@@ -332,6 +340,8 @@ export function openReel(btn) {
     if (t.classList.contains('rdone')) { closeMenu('pick'); return; }
     if (t.classList.contains('rclear')) {
       const g = fieldsOf(cur.wrap);
+      /* まだ回っている輪があると、閉じるときに日付が入り直してしまう */
+      dropRests(cur);
       if (g.d) g.d.value = '';
       syncDt(cur.wrap);
       closeMenu('pick');

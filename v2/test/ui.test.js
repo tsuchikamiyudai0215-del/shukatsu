@@ -3027,6 +3027,41 @@ test('日時のリールは、ボタンで回している途中の位置を値�
   R.stop();
 });
 
+test('日時のリールは、はじいてすぐ「決定」を押しても、見えている所が値になる。Esc と「日付を消す」では入らない', async () => {
+  const R = await boot();
+  R.click(`.row[data-id="${R.ids.b}"]`);
+  const f = (k) => R.$('#sheet #coDue' + k);
+  const val = () => ['D', 'H', 'M'].map((k) => f(k).value).join(' ');
+  const flick = (c, i) => { const w = R.$('.reelmenu .wheel.' + c); w.scrollTop = i * 36; w.dispatchEvent(new R.w.Event('scroll')); };
+  const open = () => { f('D').value = '2030-09-01'; f('H').value = '18'; f('M').value = '00'; R.click('#sheet #coDueWrap .dtf-btn'); };
+  const gone = () => until(() => !R.$('.reelmenu'));
+
+  open(); flick('wm', 2.4); flick('wh', 9);
+  R.click('.reelmenu .rdone');
+  assert.equal(val(), '2030-09-01 09 02');
+  assert.match(R.$('#sheet #coDueWrap .dtf-tv').textContent, /09:02/);
+  await gone();
+
+  open(); flick('wm', 30);
+  keyOn(R, R.$('.reelmenu .wheel.wm'), 'Escape');
+  assert.equal(val(), '2030-09-01 18 00');
+  await gone();
+
+  open(); flick('wm', 30);
+  R.click('.reelmenu .rclear');
+  assert.equal(f('D').value, '');
+  await gone();
+
+  /* 輪の位置がまだ合っていない、開いた直後に閉じても、元の値のまま */
+  canMove(R);
+  open();
+  R.click('.reelmenu .rdone');
+  assert.equal(val(), '2030-09-01 18 00');
+  await gone();
+  assert.deepEqual(R.errors, []);
+  R.stop();
+});
+
 test('開いた一覧：項目が多くて切れているときも、隠れた分まで測って置き、ボタンに重ねない', async () => {
   const R = await boot();
   R.click('[data-act="add"]');

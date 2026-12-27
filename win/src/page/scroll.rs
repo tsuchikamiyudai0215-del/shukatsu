@@ -3,9 +3,9 @@ use super::Page;
 use crate::css::Flow;
 use crate::tree::{F_DLGWRAP, F_GMENU, F_SHEET, F_SIDE};
 
-/// 送った量。now は今、to は向かう先
+/// 送った量。now は今、to は向かう先、spare は輪で1項目分に足りずにためている量
 #[derive(Default, Clone, Copy)]
-pub(super) struct Roll { pub now: [f32; 2], pub to: [f32; 2] }
+pub(super) struct Roll { pub now: [f32; 2], pub to: [f32; 2], spare: f32 }
 
 impl Page {
     pub(super) fn most(&self, i: usize) -> [f32; 2] {
@@ -52,6 +52,18 @@ impl Page {
             return;
         }
     }
+    /// 輪の1項目の高さ。項目は、輪のすぐ下ではなく、全部を包む箱の中に並んでいる
+    fn item(&self, i: usize) -> f32 {
+        let mut i = i;
+        loop {
+            let mut kids = self.l.cells[i].kids.iter().filter(|&&k| self.l.cells[k].pseudo == 0);
+            match (kids.next(), kids.next()) {
+                (Some(&k), None) => i = k,
+                (Some(&k), Some(_)) => return self.l.cells[k].r[3].max(1.0),
+                _ => return self.l.cells[i].r[3].max(1.0),
+            }
+        }
+    }
     /// 1つの箱を送る。動かせたら true
     fn wheel_box(&mut self, n: u32, d: [f32; 2], smooth: bool) -> bool {
         let Some(i) = self.cell(n) else { return false };
@@ -67,10 +79,15 @@ impl Page {
             let v = (at[a] + d[a]).clamp(0.0, most[a]);
             if (v - at[a]).abs() > 0.01 { to[a] = Some(v); }
         }
-        if st.snap {
-            // 輪は1項目ずつ止まる
-            let step = self.l.cells[i].kids.iter().find(|&&k| self.l.cells[k].pseudo == 0).map_or(36.0, |&k| self.l.cells[k].r[3]);
-            if let Some(v) = &mut to[1] { let n = ((*v - at[1]) / step).round(); *v = ((at[1] / step).round() + if n == 0.0 { d[1].signum() } else { n }) * step; }
+        if st.snap && to[1].is_some() {
+            // 輪は項目の上で止まる。タッチパッドは細かい量を何度も送ってくるので、1項目分たまるまで動かさない
+            let step = self.item(i);
+            let r = self.rolls.entry(n).or_default();
+            r.spare = if r.spare * d[1] < 0.0 { d[1] } else { r.spare + d[1] };
+            let k = (r.spare / step).trunc();
+            if k == 0.0 { return true; }
+            r.spare = 0.0;
+            to[1] = Some(((at[1] / step).round() + k) * step);
         }
         if to == [None; 2] { return false; }
         self.roll_to(i, to, !smooth);

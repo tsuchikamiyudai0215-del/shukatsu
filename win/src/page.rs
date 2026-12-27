@@ -217,4 +217,23 @@ mod tests {
         assert!(shut < 1.0 && open > 40.0, "{shut} {open}");
         assert!(a.iter().filter(|w| **w > shut + 1.0 && **w < open - 1.0).count() >= 4, "{a:?}");
     }
+    #[test]
+    fn リールの輪はホイール1目盛りで3つ進み端まで飛ばない() {
+        let mut p = Page::new((1280.0, 800.0), 1.0);
+        let ids = (10..70).map(|i| i.to_string()).collect::<Vec<_>>().join(",");
+        let items = (10..70).map(|i| format!(r#"{},{{"i":{},"x":"{:02}"}}"#, node(i, "div", r#""class":"wi""#, &(i + 100).to_string()), i + 100, i - 10)).collect::<Vec<_>>().join(",");
+        p.commit(&format!(r#"{{"n":[{},{},{},{},{},{items}],"g":[],"f":0,"root":1}}"#, node(1, "html", "", "2"), node(2, "body", "", "3"),
+            node(3, "div", r#""class":"reel""#, "4"), node(4, "div", r#""class":"wheel wm""#, "5"), node(5, "div", r#""class":"wtrack""#, &ids)));
+        p.ready();
+        let mut turn = |d: f32, times: usize| {
+            for _ in 0..times { p.wheel(20, [0.0, d], false); }
+            for _ in 0..60 { p.step(1.0 / 60.0, 0.0); }
+            p.roll(4)[1] / 36.0
+        };
+        assert_eq!([turn(110.0, 1), turn(110.0, 1), turn(-110.0, 1)], [3.0, 6.0, 3.0]);
+        // タッチパッドの細かい送りは、合わせた量の分だけ進む
+        assert_eq!([turn(9.0, 3), turn(9.0, 1), turn(-9.0, 4)], [3.0, 4.0, 3.0]);
+        // 端では止まる
+        assert_eq!([turn(-110.0, 3), turn(110.0, 40)], [0.0, 59.0]);
+    }
 }
