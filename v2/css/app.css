@@ -65,7 +65,7 @@
   --out:cubic-bezier(0.55, 0, 0.85, 0.35);
 
   /* 角の丸み。四角い部品は下の corner-shape:squircle の一覧に入れて、角を連続した曲線にする。
-     丸い端の部品（ピル・丸）は --r-chip で、corner-shape:round のまま。
+     丸い端の部品（ピル）は superellipse(1.12)、正円だけ round、入力欄や低い行は superellipse(1.38)。どれかの一覧に必ず入れる（test/glass.test.js が確かめる）。
      中に入れる部品の丸みは「外の丸み − 外の内側の余白」にして、外と内の角の中心をそろえる（同心）。
      ただし小さすぎると角ばって見えるので、--r-min より小さくはしない */
   /* 一覧の行と、幅いっぱいのカード（次の締切・記録・空の案内）・詳細などの板・検索・確認の小窓・開いた一覧。iPhone のウィジェットと同じ丸さ。
@@ -73,11 +73,9 @@
   --r-tile:26px;
   --r-widget:30px;
   --r-card:24px;
-  --r-field:16px;
   /* 文字の入力欄・選ぶ欄・日付の欄。iPhone の写真アプリの検索の候補（同じくらいの高さの部品）と同じ丸さ。
      --r-widget と同じで、角の形が効くブラウザでは同じ丸さに見える大きさに替える */
   --r-input:16px;
-  --r-row-in:14px;   /* カードの中に並べる行（.coRow など） */
   --r-chip:999px;
   --r-min:10px;
   --pad-sheet:20px;  /* シートの横の余白 */
@@ -130,19 +128,20 @@
 @supports (corner-shape: squircle){
   /* iPhone のウィジェットの角を測ると、squircle の 53px だった。行は高さの半分より丸くできないので、高さの違う行でも角がそろう大きさにする */
   :root{--r-tile:46px;--r-widget:53px;--r-input:21px}
-  .row,.coRow,.hero,.pcard,.card,.spotbox,#qres,.setupBox,.ig,
-  .tabbar,.seg,.pill,.chiprow button,
-  #side,.logo.mono,
-  .dlg,.gmenu,.gopt,.wband{
+  .row,.hero,.emptyNote,.pcard,.card,.spotbox,#qres,.setupBox,.ig,#side,.logo.mono,.dlg,.gmenu{
     corner-shape:squircle;
   }
   /* 正円はただの円。ピル（丸い端）は、直線から少しずつ曲がり始める形にする。ただの半円だと、つなぎ目でがくっと折れて見える。
      値は、ガラスのピル（js/glass/engine.js の pillEnd。iPhone のバーを測った形）にいちばん近い丸み。squircle だと端が平たくなる */
-  .acct,.sideclose,#ptr,.slide-knob,.qbud,.fclear,.ab-drop,.lane > .accord-btn{corner-shape:round}
+  .acct,.sideclose,#ptr,.slide-knob,.fclear,.ab-drop,#stale.spin{corner-shape:round}
   .tabbar,.seg,.pill,.stripitem,.chiprow button,.gh,.btngroup,.tabseg,.big,
-  .slide,.rq,.rfoot button,.dlg-btns .big,.stage,.day .tag,#toast,#stale{corner-shape:superellipse(1.12)}
-  /* 入力欄は、丸と squircle の間の曲がり方（指数 2.6。iPhone の候補を測った形）。低い部品は squircle だと四角く見える */
-  .f,.setupErr,details.acc > summary{corner-shape:superellipse(1.38)}
+  .tabbar button,.seg button,.tabseg button,.btngroup > button,.lane > .accord-btn,
+  .slide,.slide-fill,.rq,.rfoot button,.dlg-btns .big,.qbud,.gneck,#toast,#stale,
+  .stage,.day .tag,.day .today,.stripitem .k,.lane .cnt,.rcur,.idval i{corner-shape:superellipse(1.12)}
+  /* 面に重ねる線は、面と同じ形にする。違うと、端で線だけが面からはみ出る */
+  .tabbar::before,.seg::before,.tabbar::after,.seg::after{corner-shape:inherit}
+  /* 入力欄や低い行・小さいタイルは、丸と squircle の間の曲がり方（指数 2.6。iPhone の候補を測った形）。squircle だと四角く見える */
+  .f,.setupErr,details.acc > summary,.xCell,.coRow,.rgate,.rrow,.gopt,.wband,.dqr{corner-shape:superellipse(1.38)}
   [data-glass-highlight]{corner-shape:inherit}
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -454,12 +453,12 @@ button.kv.idrow:active{transform:scale(.985);background:rgba(255,255,255,.06);
 .idval{display:flex;align-items:center;gap:9px;font-family:var(--mono);font-size:12.5px}
 .idval i{font-family:var(--body);font-style:normal;font-size:10.5px;color:var(--muted);
   border:1px solid transparent;box-shadow:var(--hair);border-radius:999px;padding:3px 9px;flex:0 0 auto}
-.f{width:100%;background:rgba(0,0,0,.32);border:1px solid rgba(255,255,255,.15);border-radius:var(--r-input);
+.f{width:100%;background:rgba(0,0,0,.32) padding-box;border:1px solid transparent;border-radius:var(--r-input);
   padding:13px 15px;color:var(--text);font-size:14px;outline:none;
-  box-shadow:inset 0 1px 2px rgba(0,0,0,.4);
+  box-shadow:var(--hair);
   transition:border-color .2s var(--ease),background .2s var(--ease),box-shadow .2s var(--ease)}
-.f:focus{border-color:var(--blue);background:rgba(0,0,0,.5);
-  box-shadow:0 0 0 3.5px rgba(10,132,255,.32), inset 0 1px 2px rgba(0,0,0,.4)}
+.f:focus{border-color:var(--blue);background:rgba(0,0,0,.5) padding-box;
+  box-shadow:0 0 0 3.5px rgba(10,132,255,.32)}
 input[type="date"],input[type="time"]{
   -webkit-appearance:none;appearance:none;
   min-width:0;max-width:100%;width:100%;
@@ -643,7 +642,7 @@ input[type="date"],input[type="time"]{
 .xHd{display:flex;align-items:center;gap:7px;font-size:13px;font-weight:600;margin-bottom:9px}
 .xGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(78px,1fr));gap:6px}
 .xCell{background:rgba(255,255,255,.05) padding-box;border:1px solid transparent;box-shadow:var(--hair);
-  border-radius:12px;padding:7px 8px;text-align:center}
+  border-radius:var(--r-input);padding:7px 8px;text-align:center}
 .xCell span{display:block;font-family:var(--mono);font-size:9.5px;color:var(--muted);
   letter-spacing:.02em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .xCell b{display:block;font-family:var(--disp);font-size:15px;font-weight:700;margin-top:3px}
@@ -656,7 +655,7 @@ input[type="date"],input[type="time"]{
 .coNote{font-size:10.5px;color:var(--dim);margin-top:4px}
 /* 会社ごとの行も、一覧の行と同じ平らな材質。線で区切らず、薄い面と細い線で1社ずつまとめ、押した所から光らせる */
 .coRow{position:relative;cursor:pointer;padding:10px 12px;margin:0 -4px 6px;contain:layout paint style;
-  overflow:hidden;overflow:clip;border-radius:var(--r-row-in);
+  overflow:hidden;overflow:clip;border-radius:var(--r-input);
   background:rgba(255,255,255,.04);box-shadow:var(--hair);
   transition:transform .42s var(--spring)}
 .coRow:last-child{margin-bottom:0}
@@ -913,7 +912,7 @@ input[type="date"],input[type="time"]{
 #toast{position:fixed;left:50%;transform:translate3d(-50%,26px,0) scale(.9);
   bottom:calc(96px + env(safe-area-inset-bottom));z-index:var(--z-notice);opacity:0;pointer-events:none;
   background:var(--panel) padding-box;
-  border:1px solid transparent;border-radius:var(--r-field);padding:12px 20px;font-size:13px;font-weight:500;
+  border:1px solid transparent;border-radius:999px;padding:12px 20px;font-size:13px;font-weight:500;
   box-shadow:var(--hair),var(--glass-drop-lg);transition:opacity .3s var(--ease),transform .58s var(--spring);max-width:88vw}
 #toast.on{opacity:1;transform:translate3d(-50%,0,0) scale(1)}
 #ptr{position:fixed;top:calc(6px + env(safe-area-inset-top));left:50%;will-change:transform,opacity;
@@ -927,10 +926,14 @@ input[type="date"],input[type="time"]{
 #stale{position:fixed;top:calc(8px + env(safe-area-inset-top));left:50%;
   transform:translate3d(-50%,-14px,0);opacity:0;pointer-events:none;z-index:var(--z-notice);
   background:linear-gradient(180deg, rgba(44,44,44,.98) 0%, rgba(24,24,24,.99) 100%);
-  border:1px solid rgba(255,255,255,0.18);border-radius:999px;
+  border:1px solid transparent;border-radius:999px;
   padding:6px 16px;font-family:var(--mono);font-size:10px;letter-spacing:.1em;color:var(--muted);
-  box-shadow:var(--glass-edge);transition:opacity .3s var(--ease),transform .5s var(--spring)}
+  box-shadow:var(--hair),var(--glass-edge);transition:opacity .3s var(--ease),transform .5s var(--spring)}
 #stale.on{opacity:1;transform:translate3d(-50%,0,0)}
+/* 更新中は、引っぱって更新の印と同じ大きさの丸に、くるくるだけを出す。見えない間は回さない */
+#stale.spin{width:34px;height:34px;padding:0;display:flex;align-items:center;justify-content:center}
+.spinner{width:18px;height:18px;display:block}
+#stale.on .spinner{animation:ptrSpin .8s linear infinite}
 #busy{position:fixed;inset:0;background:rgba(0,0,0,.72);
   display:none;align-items:center;justify-content:center;z-index:var(--z-busy);
   font-family:var(--mono);font-size:11px;color:var(--muted);letter-spacing:.2em}
@@ -1082,14 +1085,15 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
    スマホで押し間違えないよう、ボタンは縦横とも36px以上にして、境目のボタンは行と別の段に置く */
 .rail u.lk{height:11px;margin:0 -1px}
 .rlist{margin-top:14px}
-.rgate{border:1px solid transparent;border-radius:var(--r-field);padding:0 10px}
+/* つないだ枠の角は、中の行の角に余白（6px）を足して同心にする */
+.rgate{border:1px solid transparent;border-radius:calc(var(--r-input) + 6px);padding:0 10px}
 /* 枠の中にも上下の余白を取る。無いと、現在地の行の青い背景が枠の線に重なって見える */
 .rgate.linked{border-color:rgba(10,132,255,.5);background:rgba(10,132,255,.07);padding:6px 6px}
 .rlab{font-family:var(--mono);font-size:10px;color:var(--blue);letter-spacing:.04em;margin:6px 0 5px 4px}
 /* 1行は「⊖（削除）｜段階名（押すと現在地）｜≡（つかんで並べ替え）」。左右にスワイプしても削除できる。
    行は縦のスクロールだけブラウザに任せ（pan-y）、横の動きはスワイプに使う。≡は指の動きを全部こちらで受ける */
 .rrow{display:flex;align-items:center;gap:2px;min-height:52px;position:relative;touch-action:pan-y;
-  border-radius:12px;transition:transform .22s var(--ease),background .2s var(--ease)}
+  border-radius:var(--r-input);transition:transform .22s var(--ease),background .2s var(--ease)}
 .rrow.cur{background:rgba(10,132,255,.12)}
 .rminus{width:40px;height:44px;border:none;background:none;padding:0;flex:0 0 auto;cursor:pointer;
   display:flex;align-items:center;justify-content:center;color:var(--hot)}
@@ -1180,10 +1184,6 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 /* シート（L2 のガラス）の地は、ほぼ黒（実測 rgb(0〜3)）。いちばんよく押すボタンの下の帯は真っ黒にして、
    後ろを流れる中身だけを隠す。少しでも地より明るいと、帯の形が四角く浮いて見える */
 [data-glass-look="pane"][data-glass-ready]{--l2-veil:rgba(0,0,0,.88)}
-/* ボタン：ライブラリのボタンは丸い端（rounded-full） */
-.glass-on .gh{border-radius:999px}
-/* 「取り消す」のお知らせ：Toast のガラスに合わせて丸い端 */
-.glass-on #toast{border-radius:999px}
 /* 切り替え：ガラスのつまみが描けたら、元の白い丸と緑の面は消す（押す・キーボードは input のまま） */
 .glass-sw[data-glass-ready] input.sw{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;cursor:pointer}
 /* お知らせの文字の箱（js/ui/notice.js）。並び方は変えない */
@@ -1373,10 +1373,10 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
   65%{opacity:1;transform:scale(.7,1)}
   100%{opacity:1;transform:scale(1,0)}}
 
-/* 選ぶ欄の一覧（Select・Dropdown Menu）。中の角は、板の角から余白（8）を引いて同心にする（低い行は高さの半分で止まる） */
+/* 選ぶ欄の一覧（Select・Dropdown Menu）。項目の角は入力欄にそろえる */
 .selist{display:flex;flex-direction:column;gap:2px}
 .gopt{display:flex;align-items:center;gap:10px;width:100%;min-height:42px;padding:0 12px 0 14px;border:none;
-  border-radius:calc(var(--r-widget) - 8px);background:none;color:var(--text);font-size:14px;text-align:left;cursor:pointer;
+  border-radius:var(--r-input);background:none;color:var(--text);font-size:14px;text-align:left;cursor:pointer;
   transition:background .14s var(--ease)}
 .gopt > span{flex:1 1 auto;min-width:0}
 .gopt:hover,.gopt:focus-visible{background:rgba(255,255,255,.1)}
@@ -1411,7 +1411,7 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
   font-size:17px;color:var(--text);white-space:nowrap;cursor:pointer;backface-visibility:hidden}
 .wheel.wd .wi{font-size:15px}
 .wcolon{position:relative;z-index:1;align-self:center;font-family:var(--mono);font-size:17px;color:var(--muted)}
-.wband{position:absolute;left:0;right:0;top:calc(var(--item) * 2);height:var(--item);border-radius:14px;
+.wband{position:absolute;left:0;right:0;top:calc(var(--item) * 2);height:var(--item);border-radius:var(--r-input);
   background:rgba(255,255,255,.1);box-shadow:var(--hair);pointer-events:none}
 /* すぐ選べるボタン（「明日 23:59」など） */
 .rquick{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
@@ -1553,7 +1553,7 @@ details.dmore > summary:hover,.ig details.dabout > summary:hover{color:var(--blu
 .dmore .ig-body{padding:14px 0;border-top:1px solid var(--ios-sep)}
 .dmore .irow{width:100%;border-top:1px solid var(--ios-sep)}
 /* QR は白地に黒でないと読めない端末があるので、暗い見た目でも白い台に載せる */
-.dqr{margin:10px auto 4px;width:min(260px,70vw);padding:0;border-radius:14px;overflow:hidden;background:#fff}
+.dqr{margin:10px auto 4px;width:min(260px,70vw);padding:0;border-radius:var(--r-input);overflow:hidden;background:#fff}
 .dqr svg{display:block;width:100%;height:auto}
 .dabout p{font-size:13px;line-height:var(--lh-body);color:var(--ios-label2);margin:10px 0 0}
 .dataBox .lab{margin:14px 0 8px}

@@ -98,7 +98,7 @@ const L1 = {
   bar: (tint, extra) => ({ material: 'clear', pull: false, even: true, tint, optics: barOptics(tint), ...extra }),
   /** お知らせ（Toast）。ライブラリの Toast のまま */
   toast: () => ({ material: 'clear', tint: PANE_TINT, blur: PANE_BLUR, swell: false, slack: TOAST_SLACK, optics: paneOptics() }),
-  /** 止まった小さな札（「更新中…」） */
+  /** 止まった小さな札（更新中のくるくる・取れなかった知らせ） */
   badge: () => ({ material: 'clear', swell: false, optics: FIELD })
 };
 
@@ -316,7 +316,7 @@ const RULES = [
   /* L1：まとまった操作はガラス1枚に（Button Group）。中のボタンは素のまま並べ、どれを押しても全体がふくらむ */
   { sel: '.btngroup', kind: 'layer', look: 'button', alone: true, props: (el) => L1.button(el) },
   /*
-   * L1：「取り消す」などのお知らせ（Toast のガラス）と「更新中…」の札（止まったガラスの小さな板）。
+   * L1：「取り消す」などのお知らせ（Toast のガラス）と上の更新の札（止まったガラスの小さな板）。
    * 今はふくらまない設定なので溶け合いの対象外だが、ふくらむ設定に戻してもほかのガラスと溶けないように alone にしておく
    */
   { sel: '#toast', kind: 'layer', look: 'toast', alone: true, props: () => L1.toast() },

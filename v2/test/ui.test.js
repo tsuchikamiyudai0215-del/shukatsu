@@ -503,13 +503,15 @@ test('同じ接続先のまま鍵だけ直したときは、端末の保存を�
   R.stop();
 });
 
-test('起動時は端末の保存分を先に出し、裏で最新を取る。「更新中…」を出す', async () => {
+test('起動時は端末の保存分を先に出し、裏で最新を取る。くるくるを出す', async () => {
   const R0 = await boot();
   const cache = R0.w.localStorage.getItem('sk2_cache');
   R0.stop();
   const R = await boot({ ls: { sk2_cache: cache }, delay: () => 150, wait: false });
   await until(() => R.rows().length);
   assert.ok(R.$('#stale').classList.contains('on'));
+  assert.ok(R.$('#stale.spin .spinner[aria-label="更新中"]'));
+  assert.equal(R.$('#stale').textContent, '');
   assert.equal(R.calls.length, 1);
   await R.app.ready;
   assert.equal(R.$('#stale').classList.contains('on'), false);
@@ -523,6 +525,7 @@ test('最新が取れなければ、保存分を出したまま「取得でき�
   const R = await boot({ ls: { sk2_cache: cache }, fail: () => '通信に失敗しました。' });
   assert.ok(R.rows().length > 0);
   assert.match(R.$('#stale').textContent, /取得できませんでした/);
+  assert.ok(!R.$('#stale').classList.contains('spin'));
   R.stop();
 });
 

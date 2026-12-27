@@ -509,7 +509,24 @@ test('残りの部品の重なり：一覧とリールは4段目、確認は5段
   }
   /* 入力欄は iPhone の検索の候補と同じ丸さ。板の中では塗りを縁の内側で止める（はみ出すと角が二重に見える） */
   assert.match(css, /\n\.f\{[^}]*border-radius:var\(--r-input\)/);
-  assert.match(css, /\n  \.f,\.setupErr,details\.acc > summary\{corner-shape:superellipse\(1\.38\)\}/);
+  /* 角の大きさを決めた部品は、その大きさに合う角の形の一覧に必ず入れる（入れ忘れると、そこだけ角が違って見える） */
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const last = (s) => s.replace(/\((?:[^()]|\([^()]*\))*\)/g, '').trim().split(/\s*>\s*|\s+/).pop().replace(/[:[].*$/, '');
+  const inShape = (shape) => new Set([...plain.matchAll(/([^{}]+)\{\s*corner-shape:([^;}]+)/g)].filter((m) => m[2].trim() === shape).flatMap((m) => m[1].split(',').map(last)));
+  const sized = (v) => [...plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => new RegExp('border-radius:' + v).test(m[2])).flatMap((m) => m[1].split(',').filter((q) => !/scrollbar/.test(q)).map(last));
+  const squircle = inShape('squircle');
+  const soft = inShape('superellipse(1.38)');
+  for (const s of [...sized('var\\(--r-(?:widget|tile)\\)'), ...sized('var\\(--r-in-sheet-sq\\)')]) assert.ok(squircle.has(s), s + ' が squircle の一覧に無い');
+  for (const s of [...sized('var\\(--r-input\\)'), ...sized('calc\\(var\\(--r-input\\)')]) assert.ok(soft.has(s), s + ' が入力欄の角の一覧に無い');
+  /* 縁の線は上下だけ。入力欄の枠で、横に線を出さない */
+  assert.match(css, /\n\.f\{[^}]*border:1px solid transparent[^}]*box-shadow:var\(--hair\)/);
+  const pill = inShape('superellipse(1.12)');
+  const circle = inShape('round');
+  for (const s of [...sized('999px'), ...sized('var\\(--r-chip\\)')]) {
+    /* 切り替えスイッチは、中の丸いつまみと同心の、ただの半円の端 */
+    if (s === '.sw' || s === '.glass-sw') continue;
+    assert.ok(pill.has(s) || circle.has(s), s + ' が丸い端の一覧に無い');
+  }
   assert.match(css, /\ndetails\.acc > summary\{[^}]*border-radius:var\(--r-input\)/);
   /* 接続設定・最初の画面の板はカードと同じ丸さ。ボタンと上の帯は、ガラスが付く前から丸い端 */
   assert.match(css, /\n\.setupBox\{[^}]*border-radius:var\(--r-widget\)/);

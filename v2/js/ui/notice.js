@@ -1,5 +1,5 @@
 /*
- * 下に出る短いお知らせ（トースト）、上の「更新中…」、保存中の覆い。
+ * 下に出る短いお知らせ（トースト）、上のくるくる（更新中の印）、保存中の覆い。
  */
 import { html, setHtml } from '../html.js';
 
@@ -68,14 +68,18 @@ export function toastUndo(msg, onUndo, ms) {
   }, ms);
 }
 
-/* msg があれば赤枠で出して、しばらくしたら消す。無ければ「更新中…」を出したままにする */
+/* 更新中の印。文字は読み上げにだけ渡す */
+const SPIN = html`<svg class="spinner" viewBox="0 0 24 24" fill="none" stroke-width="2.6" stroke-linecap="round" role="img" aria-label="更新中"><circle cx="12" cy="12" r="9" stroke="rgba(255,255,255,.28)"/><path d="M12 3a9 9 0 0 1 9 9" stroke="#fff"/></svg>`;
+
+/* msg があれば赤枠で出して、しばらくしたら消す。無ければ、くるくるを出したままにする */
 export function staleShow(msg) {
   const el = document.getElementById('stale');
   if (!el) return;
   clearTimeout(staleTimer);
   clearTimeout(staleReset);
-  bodyOf(el).textContent = msg || '更新中…';
-  el.style.borderColor = msg ? 'rgba(255,69,58,.5)' : 'rgba(255,255,255,.18)';
+  if (msg) bodyOf(el).textContent = msg; else setHtml(bodyOf(el), SPIN);
+  el.classList.toggle('spin', !msg);
+  el.style.borderColor = msg ? 'rgba(255,69,58,.5)' : '';
   el.classList.add('on');
   if (msg) staleTimer = setTimeout(staleHide, 3200);
 }
@@ -87,8 +91,9 @@ export function staleHide() {
   el.classList.remove('on');
   clearTimeout(staleReset);
   staleReset = setTimeout(() => {
-    bodyOf(el).textContent = '更新中…';
-    el.style.borderColor = 'rgba(255,255,255,.18)';
+    bodyOf(el).textContent = '';
+    el.classList.add('spin');
+    el.style.borderColor = '';
   }, 320);
 }
 

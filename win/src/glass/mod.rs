@@ -281,7 +281,7 @@ pub struct Haze { pub tint: f32, pub blur: f32, pub mix: f32, pub pull: f32, pub
 pub const PANE: Haze = Haze { tint: 0.50, blur: 12.0, mix: 1.0, pull: 0.7, crisp: 0.0, curve: 7.0, bright: 1.35 };
 pub const MENU: Haze = Haze { tint: 0.50, blur: 12.0, mix: 1.0, pull: 0.5, crisp: 0.0, curve: 7.0, bright: 1.3 };
 pub const TOAST: Haze = Haze { tint: 0.62, blur: 0.0, mix: 0.0, pull: 0.8, crisp: 0.9, curve: 6.0, bright: 1.1 };
-/// 「更新中…」の札。低いので、縁の帯は入れない
+/// 上の更新の札（更新中のくるくる・取れなかった知らせ）。低いので、縁の帯は入れない
 pub const BADGE: Haze = Haze { tint: 0.72, blur: 0.0, mix: 0.0, pull: 0.6, crisp: 0.0, curve: 12.0, bright: 1.0 };
 /// 下のバーで選んでいる項目の楕円。バーと同じくぼかさず、少しだけ明るくする
 pub fn chosen(rect: [f32; 4], s: f32) -> Glass {
