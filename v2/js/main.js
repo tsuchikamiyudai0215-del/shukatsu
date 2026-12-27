@@ -41,10 +41,15 @@ function retryable(p, reset) {
   return p.catch((e) => { reset(); throw e; });
 }
 
+/* 選ぶ欄や日時のリールを使う画面は、その部品が付いてから開く。先に開くと、欄を押しても何も出ない */
+function withUi(loading) {
+  return Promise.all([loading, installDeferredUi(runGen)]).then(([m]) => m);
+}
+
 function loadDetail() {
   if (detailMod) return Promise.resolve(detailMod);
   if (!detailLoading) {
-    detailLoading = retryable(import('./views/detail.js').then((m) => {
+    detailLoading = retryable(withUi(import('./views/detail.js')).then((m) => {
       detailMod = m;
       m.onDetailRerender((changed) => renderAll(!!changed));
       Object.assign(actions, m.detailActions);
@@ -57,7 +62,7 @@ function loadDetail() {
 function loadAdd() {
   if (addMod) return Promise.resolve(addMod);
   if (!addLoading) {
-    addLoading = retryable(import('./views/add.js').then((m) => {
+    addLoading = retryable(withUi(import('./views/add.js')).then((m) => {
       addMod = m;
       Object.assign(actions, m.addActions);
       return m;
@@ -128,6 +133,8 @@ function wireSync(m, gen) {
   syncWiredGen = gen;
   m.onStatus(syncAcct);
   m.onRemoteChange(() => { store.refresh().catch(() => {}); });
+  /* 止まっている印は読み込む前には分からないので、ここで付け直す */
+  syncAcct();
   return m;
 }
 function ensureSync() {
@@ -140,7 +147,7 @@ function ensureSync() {
 function loadData() {
   if (dataMod) { ensureSync().catch(() => {}); return Promise.resolve(dataMod); }
   if (!dataLoading) {
-    dataLoading = retryable(Promise.all([import('./views/data.js'), ensureSync()]).then(([m]) => {
+    dataLoading = retryable(Promise.all([withUi(import('./views/data.js')), ensureSync()]).then(([m]) => {
       dataMod = m;
       Object.assign(actions, m.dataActions);
       m.setDataHooks({ restart: restartData, close: closeSheet, reload: () => window.location.reload() });
@@ -563,12 +570,12 @@ function renderAll(pageChanged) {
     passDirty = false;
     if (!canReusePass) {
       passMeta = null;
-      if (passMod) passMod.renderPassport();
+      if (passMod) passMod.renderPassport(pageChanged);
       else {
         const gen = runGen;
         loadPassport().then((m) => {
-          if (gen === runGen && ui.page === 'pass' && document.getElementById('view')?.dataset.pane === 'pass') m.renderPassport();
-        }).catch(() => {});
+          if (gen === runGen && ui.page === 'pass' && document.getElementById('view')?.dataset.pane === 'pass') m.renderPassport(true);
+        }).catch(() => toast('記録を読み込めませんでした。もう一度開いてください。'));
       }
     }
   } else {
@@ -673,7 +680,7 @@ async function refreshOnce(quiet) {
   try {
     /* 端末内モードで同期を使っていれば、先にクラウドと合わせる（失敗しても端末の分で描く） */
     if (syncEnabled()) {
-      const m = await ensureSync();
+      const m = await ensureSync().catch(() => null);
       if (m) await m.syncNow(quiet ? '戻った' : '更新');
     }
     await store.refresh();
@@ -1116,6 +1123,18 @@ function takeSyncHash() {
   return h;
 }
 
+/* 取り出した連携リンクを開く。鍵の入ったリンクはもう URL から消してあるので、読み込めなかったら知らせる。リンクだったら true */
+async function openSyncLink(h) {
+  try {
+    const link = (await ensureSync()).parseLink(h);
+    if (!link) return false;
+    await (await loadData()).joinSync(link, { opened: true });
+  } catch (e) {
+    toast('連携リンクを読み込めませんでした。もう一度リンクを開いてください。');
+  }
+  return true;
+}
+
 export function start() {
   runGen++;
   cleanups = [];
@@ -1230,7 +1249,7 @@ export function start() {
   /* 開いたまま連携リンクを開いたとき（# の後ろだけ変わるので読み込み直さない）も、読んで URL から消す */
   listen(window, 'hashchange', () => {
     const h = takeSyncHash();
-    if (h) ensureSync().then((m) => { const l = m && m.parseLink(h); if (l) return loadData().then((d) => d.joinSync(l, { opened: true })); }).catch(() => {});
+    if (h) openSyncLink(h);
   });
   /* オンラインに戻ったら、すぐ送って取る */
   listen(window, 'online', () => { if (syncEnabled()) ensureSync().then((m) => { if (m) m.syncNow('オンライン'); }).catch(() => {}); });
@@ -1251,14 +1270,10 @@ export function start() {
   syncTickTimer();
 
   const ready = boot().then(async () => {
-    if (syncHash) {
-      const m = await ensureSync();
-      const link = m && m.parseLink(syncHash);
-      if (link) return loadData().then((d) => d.joinSync(link, { opened: true }));
-    }
+    if (syncHash && (await openSyncLink(syncHash))) return undefined;
     /* 控えがあった起動は、さっきの取り直しで同期している。2回走らせない */
     if (syncEnabled()) {
-      const m = await ensureSync();
+      const m = await ensureSync().catch(() => null);
       if (m && Date.now() - (Number(m.meta().last) || 0) > 5000) m.syncNow('起動');
     }
     return undefined;

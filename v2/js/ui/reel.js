@@ -129,11 +129,7 @@ function commit(w) {
 
 function wireWheel(w) {
   w.el.addEventListener('scroll', () => {
-    if (w.expanding) return;
-    if (w.key === 'd' && cur && cur.expand) {
-      const i = w.el.scrollTop / ITEM;
-      if (i < 8 || i > w.items.length - 9) cur.expand();
-    }
+    if (w.key === 'd' && cur && cur.rest && w.el.scrollTop / ITEM > w.items.length - 20) cur.rest();
     if (!w.raf) w.raf = requestAnimationFrame(() => paintWheel(w));
     clearTimeout(w.settle);
     w.settle = setTimeout(() => {
@@ -152,7 +148,7 @@ function wireWheel(w) {
     scrollWheel(w, i, true);
   });
   w.el.addEventListener('keydown', (e) => {
-    if (w.key === 'd' && cur && cur.expand) cur.expand();
+    if (w.key === 'd' && cur && cur.rest) cur.rest();
     const big = w.key === 'd' ? 7 : w.key === 'h' ? 6 : 10;
     const map = { ArrowUp: -1, ArrowDown: 1, PageUp: -big, PageDown: big };
     let to = null;
@@ -202,7 +198,7 @@ function quickList(wrap, today) {
 function applyQuick(q) {
   const c = cur;
   if (!c) return;
-  if (c.expand && (q.day < c.first || q.day >= c.first + c.wheels.d.labels.length)) c.expand();
+  if (c.rest && q.day >= c.first + c.wheels.d.labels.length) c.rest();
   const f = fieldsOf(c.wrap);
   if (f.d) f.d.value = ymdOf(q.day);
   if (f.h && q.hh) f.h.value = q.hh;
@@ -228,12 +224,12 @@ export function openReel(btn) {
   const curDay = f.d ? numOf(f.d.value) : null;
   const pick = curDay == null ? today : curDay;
   /* 日付の輪は、今日と今の値を含めて、前は2か月・後ろは1年半。
-     実ブラウザでは開いた瞬間の1コマ目に前後10〜14日ぶんだけ作ってレイアウトを軽くし、少し置いて残りを前後へ補完する */
-  const fullFirst = Math.min(today, pick) - 60;
-  const fullLast = Math.max(today, pick) + 540;
+     600日分を開くコマで並べると引っかかるので、後ろは先に40日だけ作り、残りはすぐあとに足す。
+     前の日も後回しにすると、足したときに位置をずらすことになり、回している途中の輪が止まってしまう */
+  const first = Math.min(today, pick) - 60;
+  const end = Math.max(today, pick) + 540;
   const canDefer = typeof document.body.animate === 'function' && typeof requestAnimationFrame === 'function';
-  const first = canDefer ? Math.max(fullFirst, pick - 10) : fullFirst;
-  const last = canDefer ? Math.min(fullLast, pick + 14) : fullLast;
+  const last = canDefer ? Math.min(end, pick + 40) : end;
   const days = [];
   for (let n = first; n <= last; n++) days.push(dayLabel(n, today));
   const hh = f.h ? f.h.value : '00';
@@ -252,7 +248,7 @@ export function openReel(btn) {
       const c = cur;
       cur = null;
       if (!c) return;
-      clearTimeout(c.expandTimer);
+      clearTimeout(c.restTimer);
       Object.values(c.wheels).forEach((w) => { clearTimeout(w.settle); if (w.raf) cancelAnimationFrame(w.raf); });
       /* Esc は、開く前の値に戻す */
       if (reason === 'escape') {
@@ -271,63 +267,26 @@ export function openReel(btn) {
     const o = { key, el: w, labels, items: Array.from(w.querySelectorAll('.wi')), idx: +w.getAttribute('aria-valuenow'), painted: new Set(), raf: 0, settle: 0 };
     wheels[key] = o;
   });
-  const c = { wrap, btn, wheels, before, today, first, quick, expand: null, expandTimer: 0 };
-  if (first > fullFirst || last < fullLast) {
-    c.expand = () => {
-      if (!c.expand) return;
-      c.expand = null;
-      clearTimeout(c.expandTimer);
-      c.expandTimer = 0;
-      const w = c.wheels.d;
-      if (!w || !w.el.isConnected) return;
-      const track = w.el.querySelector('.wtrack');
-      if (!track) return;
-      const curOff = w.el.scrollTop - w.idx * ITEM;
-      const shift = first - fullFirst;
-      const fullDays = [];
-      const makeItem = (t, i) => {
+  const c = { wrap, btn, wheels, before, today, first, quick, rest: null, restTimer: 0 };
+  if (last < end) {
+    c.rest = () => {
+      c.rest = null;
+      clearTimeout(c.restTimer);
+      const w = wheels.d;
+      const frag = document.createDocumentFragment();
+      for (let n = last + 1; n <= end; n++) {
         const d = document.createElement('div');
         d.className = 'wi';
-        d.dataset.i = String(i);
-        d.textContent = t;
-        return d;
-      };
-      if (shift > 0) {
-        const frag = document.createDocumentFragment();
-        for (let n = fullFirst; n < first; n++) {
-          const t = dayLabel(n, today);
-          fullDays.push(t);
-          frag.appendChild(makeItem(t, n - fullFirst));
-        }
-        track.insertBefore(frag, track.firstChild);
+        d.dataset.i = String(n - first);
+        d.textContent = dayLabel(n, today);
+        w.labels.push(d.textContent);
+        w.items.push(d);
+        frag.appendChild(d);
       }
-      for (let i = 0; i < days.length; i++) fullDays.push(days[i]);
-      if (last < fullLast) {
-        const frag = document.createDocumentFragment();
-        for (let n = last + 1; n <= fullLast; n++) {
-          const t = dayLabel(n, today);
-          fullDays.push(t);
-          frag.appendChild(makeItem(t, n - fullFirst));
-        }
-        track.appendChild(frag);
-      }
-      w.labels = fullDays;
-      w.items = Array.from(w.el.querySelectorAll('.wi'));
-      for (let i = 0; i < w.items.length; i++) w.items[i].dataset.i = String(i);
-      c.first = fullFirst;
-      w.idx += shift;
-      const shiftedPainted = new Set();
-      w.painted.forEach((i) => shiftedPainted.add(i + shift));
-      w.painted = shiftedPainted;
-      w.el.setAttribute('aria-valuemax', String(fullDays.length - 1));
-      w.el.setAttribute('aria-valuenow', String(w.idx));
-      clearTimeout(w.settle);
-      w.expanding = true;
-      w.el.scrollTop = w.idx * ITEM + curOff;
-      paintWheel(w);
-      requestAnimationFrame(() => { w.expanding = false; });
+      w.el.querySelector('.wtrack').appendChild(frag);
+      w.el.setAttribute('aria-valuemax', String(w.labels.length - 1));
     };
-    c.expandTimer = setTimeout(() => { if (cur === c && c.expand) c.expand(); }, 260);
+    c.restTimer = setTimeout(() => { if (cur === c && c.rest) c.rest(); }, 260);
   }
   cur = c;
   el.addEventListener('click', (e) => {

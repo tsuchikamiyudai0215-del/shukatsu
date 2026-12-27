@@ -1014,7 +1014,8 @@ export function drawDom(ctx                          , root         , options   
       if (mask) paintMasked(ctx, box, mask, (layer) => {
         const prev = ctx
         ctx = layer
-        try { paintBox(element, style, rect, box, opacity, drawChildren) } finally { ctx = prev }
+        // 補助 canvas は使い回し、終わると文字の設定が元に戻る。控えを消さないと、次のマスクの文字が既定の書体で描かれる
+        try { paintBox(element, style, rect, box, opacity, drawChildren) } finally { ctx = prev; textState.ctx = null }
       })
       else paintBox(element, style, rect, box, opacity, drawChildren)
     } finally {

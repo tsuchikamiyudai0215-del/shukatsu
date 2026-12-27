@@ -56,7 +56,8 @@ function nextDueAt(list, now) {
   return next;
 }
 
-export function renderPassport() {
+/* fresh は、ほかの画面から移ってきたとき（一番上から見せるとき）だけ true */
+export function renderPassport(fresh) {
   const view = document.getElementById('view');
   if (!view) return;
   const day = Math.floor((Date.now() + 9 * 3600000) / 86400000);
@@ -149,8 +150,9 @@ export function renderPassport() {
   if (!(view === lastPassView && out.s === lastPassHtml && view.querySelector('.pwrap'))) {
     cancelChunks();
     /* 1列（スマホ）では先頭2枚（po1・po2）だけ先に描き、入場遅延（36ms〜）のある po3 や画面外のカードは
-       続くコマへ1枚ずつ分けて足す。初回に全270要素のレイアウトが1コマへ重なるのを防ぐ */
-    const canChunk = !two && typeof view.animate === 'function' && typeof requestAnimationFrame === 'function' && (card3 || card4w || card4s || card6 || card7);
+       続くコマへ1枚ずつ分けて足す。初回に全270要素のレイアウトが1コマへ重なるのを防ぐ。
+       見ている途中に中身が変わったときは分けない。いったん短くなると、送っていた位置が上に飛ぶため */
+    const canChunk = fresh && !two && (!view.querySelector('.pwrap') || !window.scrollY) && typeof view.animate === 'function' && typeof requestAnimationFrame === 'function' && (card3 || card4w || card4s || card6 || card7);
     if (!canChunk) {
       delete view.dataset.passPending;
       setHtml(view, out);

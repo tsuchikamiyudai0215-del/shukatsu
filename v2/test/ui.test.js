@@ -3055,3 +3055,116 @@ test('進むボタン（Action Button）：矢印はしずくとして別に置�
   await until(() => R.mutates().some((c) => c.args.op === act));
   R.stop();
 });
+
+// ============================================================
+// 中身を後から足す組み立て（引っかかりを減らすため、1コマに全部は並べない）
+// ============================================================
+
+/* jsdom には動きの仕組み（animate）が無く、ふだんのテストは一度に全部並べる道を通る。
+   ここでだけ用意して、ブラウザと同じ「後から足す」道を通す */
+function canMove(R) {
+  R.w.Element.prototype.animate = () => ({ cancel() {}, finish() {}, finished: Promise.resolve(), addEventListener() {} });
+}
+/* 秒の数字は撮るたびに変わるので、比べる前にそろえる */
+const still = (h) => h.replace(/\d+(?=<)/g, '0');
+
+test('詳細は分けて並べても、一度に並べたときと同じ中身にそろう。開いた直後に「概要」を押しても途中で止まらない', async () => {
+  const R = await boot();
+  const pane = () => R.$('#sheet .sheet:not(.out) .tab-pane');
+  const open = () => R.click(`.row[data-id="${R.ids.a}"]`);
+  const tab = (v) => R.click(`#sheet .sheet:not(.out) [data-act="tab"][data-v="${v}"]`);
+  const whole = {};
+  open();
+  whole.info = still(pane().innerHTML);
+  for (const v of ['events', 'route', 'info']) { tab(v); whole[v] = still(pane().innerHTML); }
+  R.click('#sheet [data-act="close-detail"]');
+  await until(() => !R.$('#sheet .sheet'));
+
+  canMove(R);
+  open();
+  assert.ok(pane().innerHTML.length < whole.info.length, '1コマ目から全部並べている');
+  tab('info');
+  await until(() => still(pane().innerHTML) === whole.info);
+  for (const v of ['events', 'route', 'info']) {
+    tab(v);
+    await until(() => still(pane().innerHTML) === whole[v]);
+  }
+  /* 足し終わる前に別のタブへ移ったら、前のタブの残りは足さない */
+  tab('events');
+  tab('route');
+  await sleep(60);
+  assert.equal(still(pane().innerHTML), whole.route);
+  R.stop();
+});
+
+test('記録は移ってきたときだけ分けて並べる。見ている途中の更新では一度に入れ替える（短くなって送った位置が飛ぶのを防ぐ）', async () => {
+  const R = await boot();
+  const store = await import(pathToFileURL(path.join(__dirname, '../js/store.js')).href);
+  canMove(R);
+  R.click('#tb-pass');
+  const first = R.$$('#view .pcard').length;
+  await until(() => R.$('#view .pacts') && !R.$('#view').dataset.passPending);
+  const all = R.$$('#view .pcard').length;
+  assert.ok(first < all, '1コマ目から全部並べている');
+
+  const least = [];
+  const watch = new R.w.MutationObserver(() => least.push(R.$$('#view .pcard').length));
+  watch.observe(R.$('#view'), { childList: true, subtree: true });
+  R.w.scrollY = 300;
+  touchServer(R);
+  await store.refresh();
+  await until(() => least.length > 0);
+  await sleep(60);
+  watch.disconnect();
+  assert.equal(Math.min(...least), all);
+  assert.ok(R.$('#view .pacts'));
+  R.stop();
+});
+
+test('日時のリールの遠い日付は、開いたあとで後ろにだけ足す。選んでいる日の位置は変わらない', async () => {
+  const R = await boot();
+  R.click(`.row[data-id="${R.ids.b}"]`);
+  R.click('#sheet [data-act="tab"][data-v="events"]');
+  const btn = R.$('#sheet #evAtWrap .dtf-btn');
+  const wheel = () => R.$('.reelmenu .wheel.wd');
+  const labels = () => R.$$('.reelmenu .wheel.wd .wi').map((e) => e.textContent);
+  const gone = () => until(() => !R.$('.reelmenu'));
+  R.click(btn);
+  const whole = labels();
+  const at0 = wheel().getAttribute('aria-valuenow');
+  keyOn(R, wheel(), 'Escape');
+  await gone();
+
+  canMove(R);
+  R.click(btn);
+  const few = labels();
+  assert.ok(few.length < whole.length / 2, '開くコマで全部並べている');
+  assert.deepEqual(few, whole.slice(0, few.length), '前の日を後回しにすると、足したときに位置がずれる');
+  assert.equal(wheel().getAttribute('aria-valuenow'), at0);
+  await until(() => labels().length === whole.length);
+  assert.deepEqual(labels(), whole);
+  assert.equal(wheel().getAttribute('aria-valuenow'), at0);
+  assert.equal(wheel().getAttribute('aria-valuemax'), String(whole.length - 1));
+  assert.deepEqual(R.$$('.reelmenu .wheel.wd .wi').map((e) => +e.dataset.i), whole.map((_, i) => i));
+  keyOn(R, wheel(), 'Escape');
+  await gone();
+
+  /* 足す前にキーで回したら、その場で全部そろえてから動かす */
+  R.click(btn);
+  await sleep(20);
+  keyOn(R, wheel(), 'ArrowDown');
+  assert.equal(labels().length, whole.length);
+  await until(() => R.$('#sheet #evAtD').value === jstDay(1));
+  R.stop();
+});
+
+test('一覧の行は6件ずつの塊に入れる。並びは変わらない', async () => {
+  const R = await boot({ after: (T) => { for (let i = 0; i < 8; i++) T.api('addCompany', { name: '塊' + i, stage: 'ES', logo: 'none', dueAt: at(20 + i) }); } });
+  const rows = R.$$('#view .lane[data-lane="todo"] .row');
+  assert.ok(rows.length >= 9);
+  assert.ok(R.$$('#view .rblk').every((b) => b.children.length >= 1 && b.children.length <= 6));
+  assert.ok(R.$$('#view .rblk').some((b) => b.children.length === 6));
+  const named = rows.map((r) => r.querySelector('.name').textContent).filter((n) => /^塊/.test(n));
+  assert.deepEqual(named, Array.from({ length: 8 }, (_, i) => '塊' + i));
+  R.stop();
+});

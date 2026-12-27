@@ -1283,3 +1283,20 @@ test('アカウントのアイコン：サーバーに断られて同期が止�
   assert.equal(warn(), false);
   R.stop();
 });
+
+test('起動で同期の部品を読むかどうかの判定は、同期の側の判定といつも同じ', async () => {
+  const R = await boot();
+  const prefs = await imp('../js/prefs.js');
+  const key = (await imp('../js/e2ee.js')).newSyncKey();
+  const ls = R.w.localStorage;
+  for (const mode of ['local', 'gas']) {
+    prefs.setMode(mode);
+    for (const [ep, k] of [['', ''], [SYNC_EP, ''], ['', key], [SYNC_EP, key]]) {
+      if (ep) ls.setItem('sk2_sync_ep', ep); else ls.removeItem('sk2_sync_ep');
+      if (k) ls.setItem('sk2_sync_key', k); else ls.removeItem('sk2_sync_key');
+      assert.equal(prefs.syncEnabled(), R.sync.enabled(), `${mode}／同期先${ep ? 'あり' : 'なし'}／鍵${k ? 'あり' : 'なし'}`);
+    }
+  }
+  prefs.setMode('local');
+  R.stop();
+});

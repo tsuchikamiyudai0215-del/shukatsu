@@ -296,6 +296,8 @@ export function glassLayer(host, props = {}) {
       read: '',
       /** A scroll asked for the frame being drawn: the page went by as one piece, nothing behind the glass changed. */
       scrolled: false,
+      /** 就活ボード：ガラスの下を、ほかの箱の中身がスクロールで通った */
+      passed: false,
       timer: 0,
       staleTimer: 0,
       /** The glass this one melted into when the picture was taken (COHESION): left out of it. */
@@ -788,13 +790,14 @@ export function glassLayer(host, props = {}) {
                   const closingOut = !!page.size && !!host.closest('.sheet.out, .gmenu.closing, .dlgwrap.out')
                   // 就活ボード：1px も動いていない（rides）非 live ガラスが、押した膨らみ（moving）だけで
                   // 120ms ごとに drawDom を繰り返すのを防ぐ。背景変化は glass-measure / onScroll / テーマ変化で反映する
-                  const again = !closingOut && !!page.ctx && (page.stale || recoloured || (!holds && ((moved && !rides) || (aged && (live || !rides) && !carried))))
+                  const again = !closingOut && !!page.ctx && (page.stale || recoloured || (!holds && ((moved && !rides) || (aged && (live || !rides || page.passed) && !carried))))
                   clearTimeout(page.timer)
                   page.timer = 0
                   if (page.ctx && again) {
                     clearTimeout(page.staleTimer)
                     page.staleTimer = 0
                     page.stale = false
+                    page.passed = false
                     page.key = key
                     page.at = now
                     page.size = `${target.width}:${target.height}`
@@ -1101,7 +1104,8 @@ export function glassLayer(host, props = {}) {
         const a = box.getBoundingClientRect()
         const b = canvas.getBoundingClientRect()
         if (!(a.right > b.left && a.left < b.right && a.bottom > b.top && a.top < b.bottom)) return
-        page.stale = true
+        // 毎コマ撮り直すと、詳細を送るときに重くなる。120ms に1回で足りる
+        page.passed = true
       }
       view.repaint = true
       engine.wake()

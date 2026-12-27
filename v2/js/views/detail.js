@@ -710,9 +710,9 @@ async function addEvent() {
 export const detailActions = {
   'close-detail': () => closeDetail(),
   tab: (el) => {
-    cancelDetailChunk();
-    /* 今のタブをもう一度押しても、中身は同じなので作り直さない */
+    /* 今のタブをもう一度押しても、中身は同じなので作り直さない（後から足している途中なら、そのまま続ける） */
     if (ui.tab === el.dataset.v && root() && root().querySelector('.tab-pane')) return;
+    cancelDetailChunk();
     ui.tab = el.dataset.v;
     const r = root();
     if (!r) return;

@@ -336,7 +336,13 @@ let started = false;
 let mo = null;
 let warmIdle = 0;
 let warmTimer = 0;
+/* 最後に触った・スクロールした時刻。その直後は予熱をしない */
+let touchedAt = 0;
+const TOUCH_KINDS = ['pointerdown', 'scroll', 'keydown'];
+const TOUCH_REST_MS = 700;
+function onTouched() { touchedAt = performance.now(); }
 function cancelWarm() {
+  TOUCH_KINDS.forEach((k) => document.removeEventListener(k, onTouched, true));
   if (warmIdle && typeof cancelIdleCallback === 'function') cancelIdleCallback(warmIdle);
   clearTimeout(warmTimer);
   warmIdle = 0;
@@ -350,6 +356,7 @@ function scheduleWarmSnapshot(drawDom) {
   const bands = 3;
   let step = 0;
   let c1 = null, c2 = null, ctx1 = null, ctx2 = null;
+  TOUCH_KINDS.forEach((k) => document.addEventListener(k, onTouched, { capture: true, passive: true }));
   const release = () => {
     cancelWarm();
     if (c1) c1.width = c1.height = 0;
@@ -368,6 +375,8 @@ function scheduleWarmSnapshot(drawDom) {
       warmTimer = setTimeout(() => { warmTimer = 0; next(1000); }, 200);
       return;
     }
+    /* 1つの帯で数十ms かかる。触っている最中に走ると指に付いてこなくなるので、手が止まるまで待つ */
+    if (performance.now() - touchedAt < TOUCH_REST_MS) { warmTimer = setTimeout(() => { warmTimer = 0; next(1000); }, TOUCH_REST_MS); return; }
     const vw = window.innerWidth || 440;
     const vh = window.innerHeight || 900;
     const bh = Math.ceil(vh / bands);
