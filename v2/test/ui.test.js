@@ -2312,7 +2312,22 @@ test('起動の幕は、ガラスの用意を待ってから外す。用意が�
   R.stop();
   const src = fs.readFileSync(path.join(__dirname, '..', 'js', 'app', 'splash.js'), 'utf8');
   assert.match(src, /SPLASH_WAIT_MS = 500;/);
-  assert.match(src, /setTimeout\(off, glass \? SPLASH_WAIT_MS : 0\)/);
+  /* 一覧を描く前に待った分も、0.5秒の中に数える */
+  assert.match(src, /setTimeout\(off, glass \? Math\.max\(0, SPLASH_WAIT_MS - waited\) : 0\)/);
+  /* 薄くなりきる前に外さない：長さは css と同じで、数え始めるのは次のコマから */
+  const fade = +/FADE_MS = (\d+);/.exec(src)[1];
+  const css = fs.readFileSync(path.join(__dirname, '..', 'css', 'app.css'), 'utf8');
+  assert.equal(+/#splash\{[^}]*transition:opacity ([\d.]+)s/.exec(css)[1] * 1000, fade);
+  assert.match(src, /nextRaf\(\(\) => \{ if \(timer === wait\) timer = setTimeout\([^\n]+, FADE_MS\); \}\)/);
+});
+
+test('起動：ガラスの用意を先に始め、少しだけ待ってから一覧を1回だけ描く。ほかの部品は、幕が外れ始めてから読む', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'js', 'app', 'startup.js'), 'utf8');
+  assert.match(src, /export async function boot\(\) \{\r?\n[^\n]*\r?\n  loadGlass\(\);/);
+  assert.equal(src.split(/await glassFirst\(\);\r?\n\s+hideSplash\(true\);\r?\n\s+renderAll\(true\);/).length - 1, 2);
+  assert.match(src, /glass\.finally\(\(\) => afterPaint\(\(\) => \{\r?\n\s+Promise\.all\(\[detail,/);
+  /* 用意が終わらない端末でも、一覧を待たせるのは 0.15 秒まで */
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'js', 'app', 'splash.js'), 'utf8'), /LIST_WAIT_MS = 150;/);
 });
 
 test('終了の欄は薄くなってから閉じる。閉じかけで開き直したら、同じ行のまま開いて消えない', async () => {

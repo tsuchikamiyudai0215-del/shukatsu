@@ -1,6 +1,6 @@
 // MIT License — Copyright (c) 2026 Bilal Abdullah Gürşen。全文は js/glass/LICENSE にある。
 // 就活ボードへの移植：Liquid Glass UI（https://github.com/bilalgursen/liquid-glass）の engine.ts から型を外しただけのもの。
-// 中身は変えていない（import の行き先に .js を付けたのと、行末の空白を落としたのを除く）。16か所だけ足した（「就活ボード：」の印）：
+// 中身は変えていない（import の行き先に .js を付けたのと、行末の空白を落としたのを除く）。17か所だけ足した（「就活ボード：」の印）：
 // data-glass-alone の付いたボタンは、近くのガラスと溶け合わせない（cohere）。詳細の下に貼り付くボタンが、後ろを流れるボタンと溶けて形が崩れるため。
 // 別の板（シート・パネル）に乗ったガラスどうしは溶け合わせない（cohere の surfaceOf）。詳細シートのボタンが、シートの後ろに隠れた一覧のカードと溶けて、端の尖った六角形になったため。
 // レンズが squircle を渡したら、本体の角を CSS の corner-shape: squircle と同じ形で描く（uSquircle・sqRect）。円弧のままだと、角だけ CSS の輪郭とずれて途切れた光の弧が出たため。
@@ -18,6 +18,7 @@
 // tune.hairline で、縁の線を上下の辺だけの細い光にできるようにする（uHairline）。左右には出さず、板の色の差で形を見せる。
 // 細い線（hairline）の明るさは、画面の点の中を線が占める割合で決める（hair）。角で段が出ず、どの倍率でも同じ濃さになる。
 // 使わなくなったひと目の絵（glance の canvas・glanceOf・unlike）を外す。
+// 起動で、一覧を並べ終えた同じコマにガラスまで描けるように、次のコマを待たずに描く口を足す（drawNow）。
 
 // Liquid Glass engine — one shared WebGL2 context that draws every glass surface on the
 // page and copies each result into the surface's own 2D <canvas>, so a page full of
@@ -2213,7 +2214,8 @@ function createEngine()                     {
     const held = gl.getParameter(gl.TEXTURE_BINDING_2D)
     frostRoom(Math.ceil(w / 2) + 1, Math.ceil(h / 2) + 1)
     gl.activeTexture(gl.TEXTURE3)
-    gl.bindTexture(gl.TEXTURE_2D, held)
+    // 束縛していたのが小さい下書きだったら、いま作り替えて消えている。消えた絵は戻せない
+    gl.bindTexture(gl.TEXTURE_2D, gl.isTexture(held) ? held : null)
     gl.activeTexture(unit)
     // 就活ボード：つまみが初めて滑るコマで周囲反射ミキサーのシェーダーコンパイルが走らないよう先に準備しておく
     if (MIRROR.fade > 0) mixerOf()
@@ -3802,6 +3804,12 @@ function createEngine()                     {
       gl.deleteTexture(p.front.tex)
     },
     wake,
+    // 就活ボード：頼んであるコマを、次の描画を待たずに今描く（起動で、並べ終えた同じコマにガラスまで描くため）
+    drawNow: () => {
+      if (!raf) return
+      cancelAnimationFrame(raf)
+      frame(performance.now())
+    },
     light: (v, how) => {
       // (Not asked whether it takes presses: a button that has just finished its action takes none, and is the one this is for.)
       if (v.button === true || how?.press) flash(v, undefined, undefined, undefined, how?.on, how?.press === true && v.button !== true, how?.brief)

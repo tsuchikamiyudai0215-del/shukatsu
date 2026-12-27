@@ -558,6 +558,12 @@ function carriers(el) {
   return list.filter((x) => x && x !== el);
 }
 
+/*
+ * 板（詳細・追加・確認の小窓・開いた一覧）の上に乗るガラスは、乗っている板だけを写す。
+ * ページ全体を写すと、スマホでは板を入れている箱（#sheet）の高さが0なので板が写らず、後ろの一覧がじかに透けて残る
+ */
+const PLATES = '.dlg, .gmenu, .spotbox, .sheet > .card, #side > .card';
+
 function mountOne(el, rule, accentMap) {
   let list = mounted.get(el);
   if (list && list.some((m) => m.rule === rule)) return;
@@ -577,6 +583,7 @@ function mountOne(el, rule, accentMap) {
     const props = rule.props(el, accent);
     const full = carriers(el);
     if (full.length) props.full = full;
+    if (el.parentElement && el.parentElement.closest(PLATES)) props.backdrop = PLATES;
     const handle = mods.layer.glassLayer(el, props);
     const unwire = rule.wire ? rule.wire(el, handle) : null;
     m = { rule, handle, undo() { if (unwire) unwire(); handle.destroy(); el.removeAttribute('data-glass-host'); el.removeAttribute('data-glass-alone'); delete el.dataset.glassLook; el.removeAttribute('data-glass-plain'); } };
@@ -685,18 +692,18 @@ export function startGlassWith(m) {
 
 /**
  * ガラスを始める。最初の表示が終わってから呼ぶ。描けない端末では何もしない（false を返す）。
- * 何度呼んでもよい。
+ * 何度呼んでもよい。got は、もう読んである部品（engine・layer・lens・snapshot の順）。無ければここで読む。
  */
-export function startGlass() {
+export function startGlass(got) {
   if (started) return Promise.resolve(!!mods);
   started = true;
   if (!glassAllowed()) return Promise.resolve(false);
-  return Promise.all([
+  return (got ? Promise.resolve(got) : Promise.all([
     import('../glass/engine.js'),
     import('../glass/glass-layer.js'),
     import('../glass/glass-lens.js'),
     import('../glass/dom-snapshot.js')
-  ]).then(async ([engine, layer, lens, snap]) => {
+  ])).then(async ([engine, layer, lens, snap]) => {
     /* エンジンが作れない（WebGL2 が無い・作れなかった）なら、今の見た目のまま */
     const eng = engine.getGlassEngine();
     if (!eng) return false;
@@ -710,6 +717,11 @@ export function startGlass() {
     try { console.warn('glass', e); } catch (x) { /* 何もしない */ }
     return false;
   });
+}
+
+/** 描くと決まっているガラスを、次のコマを待たずに今描く。大きさは並べ終えたときに決まるので、そのあとで呼ぶ */
+export function drawGlassNow() {
+  if (mods && mods.engine) mods.engine.getGlassEngine().drawNow();
 }
 
 /** テスト用：付けたものを全部外す */

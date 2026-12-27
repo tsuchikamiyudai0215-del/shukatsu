@@ -9,7 +9,7 @@ import { hasConfig, note } from '../api.js';
 import { isLocal, welcomeUnset, setWelcomed, syncEnabled } from '../prefs.js';
 import { runId } from './run.js';
 import { detail, add, search, setup, passport, sync, installInputs } from './mods.js';
-import { loadGlass, hideSplash, splashLifted } from './splash.js';
+import { loadGlass, glassFirst, hideSplash, splashLifted } from './splash.js';
 import { needWelcome, showWelcome, showSetup, showLoadError } from './gate.js';
 import { renderAll } from './render.js';
 import { refresh, loadStore, resend } from './refresh.js';
@@ -25,7 +25,7 @@ function afterPaint(fn) {
   else setTimeout(fn, 0);
 }
 
-/** まずガラスの読み込みと初回描画を先に終わらせ、幕が消え始めてから残りの画面部品を裏で読み込む。
+/** ガラスが描けて、幕が消え始めてから、残りの画面部品を裏で読み込む。先に読むと、その分だけ幕が外れるのが遅れる。
     glassOnly は最初の画面のとき。ログインするかどうかを選ぶまで、詳細などの部品は使わない */
 export function warmUp(glassOnly) {
   const run = runId();
@@ -37,10 +37,10 @@ export function warmUp(glassOnly) {
         resolve();
         return;
       }
-      glass.finally(() => {
+      glass.finally(() => afterPaint(() => {
         Promise.all([detail, add, search, setup, passport, sync].map((m) => m.load()).concat(installInputs(run)))
           .then(() => resolve(), () => resolve());
-      });
+      }));
     });
   });
 }
@@ -52,6 +52,8 @@ async function setupInstead(msg) {
 }
 
 export async function boot() {
+  /* 待たない。用意には GPU の仕事も入るので、保存の中身を読むのと並べて進める */
+  loadGlass();
   /* 前から使っている端末には、会社を全部消したあとでも最初の画面を出さない */
   if (isLocal() && (syncEnabled() || localDb.hasData() || (welcomeUnset() && localDb.used()))) setWelcomed(true);
   if (needWelcome()) {
@@ -78,6 +80,7 @@ async function bootLocal() {
     await loadStore();
   } catch (e) { showLoadError(e); return; }
   note('起動', '端末内 ' + store.companies().length + '社');
+  await glassFirst();
   hideSplash(true);
   renderAll(true);
   /* 送れなかった操作の送り直しは、ほかの端末の変更を取り込んだあとで（refresh の中）。先に送ると、古い画面での操作が勝ってしまう */
@@ -93,6 +96,7 @@ async function bootGas() {
   if (cached) {
     /* 控えの描画を待たずに裏の取得を先に出し、描画と通信を並べて進める */
     const syncing = refresh(false);
+    await glassFirst();
     hideSplash(true);
     renderAll(true);
     await Promise.all([syncing, warmUp()]);

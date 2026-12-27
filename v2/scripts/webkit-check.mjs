@@ -8,6 +8,7 @@
 import { webkit, devices } from 'playwright';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const BASE = process.env.BASE || 'http://localhost:8788/v2/';
 const OUT = path.resolve(process.argv[2] || 'webkit-shots');
@@ -32,13 +33,11 @@ const shot = (name) => page.screenshot({ path: path.join(OUT, name + '.png') });
 const wait = (ms) => page.waitForTimeout(ms);
 
 await page.goto(BASE);
-/* 試験用の接続先（手元のサーバーの模擬 GAS）。本物の鍵ではない */
-const url = page.getByPlaceholder('https://script.google.com/macros/s/.../exec');
-if (await url.count()) {
-  await url.fill(new URL('/api', BASE).href);
-  await page.getByPlaceholder('スクリプトのプロパティの API_KEY').fill('dev-key');
-  await page.getByRole('button', { name: '接続する' }).click();
-}
+/* 最初の画面は「登録せずに使う」で抜け、作り物の会社（Windows 版の試しと同じ物）をこのブラウザの中にだけ入れる。同期先にはつながない */
+await page.click('[data-act="w-skip"]', { timeout: 20000 });
+const demo = fs.readFileSync(fileURLToPath(new URL('../../win/js/demo.js', import.meta.url)), 'utf8').replace('export function', 'function');
+await page.evaluate(`(async () => { ${demo}; const B = await import('./js/local/backend.js'); fill(B.route); })()`);
+await page.reload();
 await page.waitForSelector('#view .row', { timeout: 20000 });
 await wait(800);
 
@@ -164,7 +163,8 @@ if (await dueBtn.count()) {
   await wait(400);
   await page.locator('.reelmenu .rdone').dispatchEvent('click');
   await wait(400);
-  check('リールを閉じると欄に日時が出る', /23:59/.test(await page.textContent('#coDueWrap .dtf-btn') || ''));
+  const due = (await page.textContent('#coDueWrap .dtf-btn')) || '';
+  check('リールを閉じると欄に日時が出る', /23:59/.test(due), due.trim());
   await page.locator('#sheet [data-act="set-due"]').dispatchEvent('click');
   await wait(1500);
   const toast = await page.textContent('#toast');

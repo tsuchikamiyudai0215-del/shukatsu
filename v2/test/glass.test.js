@@ -699,7 +699,7 @@ test('軽量化：L2 の slack・上層 except と L3 の単色背景（plainBac
     '<div class="hero" id="h1"></div><div class="pcard po1" id="p1"></div>');
   document.getElementById('side').insertAdjacentHTML('beforeend', '<div class="card" id="sideCard"></div>');
   document.getElementById('sheet').insertAdjacentHTML('beforeend',
-    '<div class="sheet"><div class="card" id="mobCard"><button class="gh" id="mobBtn">A</button></div></div>' +
+    '<div class="sheet"><div class="card" id="mobCard"><div class="tabs"><div class="tabseg" id="mobTabs"><button data-act="tab">概要</button></div></div><button class="gh" id="mobBtn">A</button></div></div>' +
     '<div class="sheet spot"><div class="spotbox" id="spotCard"></div></div>');
   document.body.insertAdjacentHTML('beforeend',
     '<div class="dlgwrap"><div class="dlg" id="dl"><button class="big dlg-no" id="dlBtn">閉じる</button></div></div>');
@@ -715,6 +715,13 @@ test('軽量化：L2 の slack・上層 except と L3 の単色背景（plainBac
     /* ダイアログ内のボタンは自身の祖先 .dlgwrap を except に含めない（背景が消えない） */
     assert.equal(propsOf('dlBtn').except.includes('.dlgwrap'), false);
     assert.ok(propsOf('mobBtn').except.includes('.gmenu'));
+    /* 板の上のガラスは、乗っている板だけを写す。ページの始めから写すと、板が上がる途中で撮った一覧が、止まったあとも中に残る */
+    const plate = (id) => document.getElementById(id).closest(propsOf(id).backdrop);
+    assert.equal(plate('mobTabs'), document.getElementById('mobCard'));
+    assert.equal(plate('mobBtn'), document.getElementById('mobCard'));
+    assert.equal(plate('dlBtn'), document.getElementById('dl'));
+    /* 板そのものは、後ろのページを写す */
+    for (const id of ['mobCard', 'sideCard', 'spotCard', 'dl']) assert.equal(propsOf(id).backdrop, undefined);
     /* L3 カードは単色背景省略（plainBackdrop）を使う */
     assert.equal(propsOf('h1').plainBackdrop, true);
     assert.equal(propsOf('p1').plainBackdrop, true);
@@ -796,7 +803,8 @@ test('軽量化：手が空いたときに共有 canvas とすりガラスの下
   assert.match(body, /frostRoom\(Math\.ceil\(w \/ 2\) \+ 1, Math\.ceil\(h \/ 2\) \+ 1\)/);
   /* 消えたエンジンでは何もしない。描いている途中の束縛を崩さない */
   assert.match(body, /if \(dead\) return/);
-  assert.match(body, /gl\.bindTexture\(gl\.TEXTURE_2D, held\)/);
+  /* 束縛していた下書きを作り替えて消したときは、戻さない（消えた絵を束縛すると WebGL の警告が出る） */
+  assert.match(body, /gl\.bindTexture\(gl\.TEXTURE_2D, gl\.isTexture\(held\) \? held : null\)/);
   assert.match(body, /gl\.activeTexture\(unit\)/);
   /* 手が空いたときに回す。requestIdleCallback が無いブラウザ（Safari）は少し待ってから */
   assert.match(src, /window\.requestIdleCallback\(warmUp, \{ timeout: 3000 \}\)/);
@@ -804,7 +812,7 @@ test('軽量化：手が空いたときに共有 canvas とすりガラスの下
   /* frostRoom と dead より後ろで組み立てる（呼ぶ前に中身がそろっている） */
   assert.ok(src.indexOf('const frostRoom = ') < at && src.indexOf('let dead = false') < at);
   /* 移植ファイルの頭の一覧に書いてある */
-  assert.match(src.slice(0, 3600), /16か所だけ足した/);
+  assert.match(src.slice(0, 3600), /17か所だけ足した/);
   assert.match(src.slice(0, 3600), /warmUp/);
 });
 
