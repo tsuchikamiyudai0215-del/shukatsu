@@ -352,7 +352,7 @@ input,textarea{-webkit-user-select:text;user-select:text}
   border:1px solid transparent;background:var(--panel) padding-box;
   box-shadow:var(--hair),var(--glass-drop-lg);
   padding:12px 20px calc(14px + env(safe-area-inset-bottom));
-  transform:translate3d(0,105%,0);
+  transform:translate3d(0,107%,0);
   transition:transform .58s var(--spring);
   will-change:transform;
   /* 中の描き直しを、カードの外の見た目の計算に広げない */
@@ -367,9 +367,11 @@ input,textarea{-webkit-user-select:text;user-select:text}
 .card.drag .grab{background:rgba(255,255,255,.7)}
 /* 検索の板は下へ滑らないので、暗幕ごと薄くして消す */
 .sheet.out{opacity:0;transition:opacity .16s var(--ease) .14s}
-/* 下から出るカードを閉じるときは、暗幕の色だけを薄くし、カードは薄くせずに下へ送りきる。カードは暗幕の中にあるので、
-   暗幕ごと薄くすると、まだ画面の途中にいるカードまで半透けになり、後ろの一覧と重なって残像に見える */
+/* 下から出るカードは、開くときも閉じるときも、暗幕の色だけを濃く・薄くし、カードは薄くせずに下から出して下へ送りきる。
+   カードは暗幕の中にあるので、暗幕ごと薄くすると、まだ画面の途中にいるカードまで半透けになり、後ろの一覧と重なって残像に見える */
 @media (max-width:819.98px){
+  .sheet:not(.spot){opacity:1;background:rgba(0,0,0,0);transition:background-color .28s var(--ease)}
+  .sheet.is-active:not(.spot){background:rgba(0,0,0,.7)}
   .sheet.out:not(.spot){opacity:1;background:rgba(0,0,0,0);transition:background-color .16s var(--ease) .14s}
 }
 /* カードの下には余白と安全域があるので、自分の高さより少し多く送る。ちょうどだと上の端が画面に残ったまま消える */
@@ -449,10 +451,11 @@ button.kv.idrow:active{transform:scale(.985);background:rgba(255,255,255,.06);
   border:1px solid transparent;box-shadow:var(--hair);border-radius:999px;padding:3px 9px;flex:0 0 auto}
 .f{width:100%;background:rgba(0,0,0,.32) padding-box;border:1px solid transparent;border-radius:var(--r-input);
   padding:13px 15px;color:var(--text);font-size:14px;outline:none;
-  box-shadow:var(--hair);
+  /* 青い輪は、広がり 0 の見えない輪から広げる。並びの形がそろっていないと、輪だけ動かずに急に出る */
+  box-shadow:var(--hair),0 0 0 0 rgba(10,132,255,0);
   transition:border-color .2s var(--ease),background .2s var(--ease),box-shadow .2s var(--ease)}
 .f:focus{border-color:var(--blue);background:rgba(0,0,0,.5) padding-box;
-  box-shadow:0 0 0 3.5px rgba(10,132,255,.32)}
+  box-shadow:inset 0 .6px 0 -.25px transparent,inset 0 -.6px 0 -.25px transparent,0 0 0 3.5px rgba(10,132,255,.32)}
 input[type="date"],input[type="time"]{
   -webkit-appearance:none;appearance:none;
   min-width:0;max-width:100%;width:100%;
@@ -748,6 +751,8 @@ input[type="date"],input[type="time"]{
 .accord-btn[aria-expanded="true"] .acc-ch{transform:rotate(90deg)}
 .lane > .rows.acc-in{animation:accRows .42s var(--spring) both}
 @keyframes accRows{from{opacity:0;transform:translate3d(0,-8px,0)}}
+.lane > .rows.acc-out{animation:accRowsOut .16s var(--ease) both;pointer-events:none}
+@keyframes accRowsOut{to{opacity:0;transform:translate3d(0,-8px,0)}}
 .accord-btn:focus-visible{border-radius:var(--r-chip)}
 .accord-btn:active{transform:scale(.98);opacity:.8;transition:transform .1s var(--press)}
 
@@ -922,9 +927,13 @@ input[type="date"],input[type="time"]{
 .spinner{width:18px;height:18px;display:block}
 #stale.on .spinner{animation:spin .8s linear infinite}
 #stale.pull{transition:none}
+/* 待つ幕は、出すときも消すときも薄く変える。消えかけている間は押せるようにして、次の操作をじゃましない */
 #busy{position:fixed;inset:0;background:rgba(0,0,0,.72);
-  display:none;align-items:center;justify-content:center;z-index:var(--z-busy);
+  opacity:0;visibility:hidden;pointer-events:none;transition:opacity .2s var(--ease),visibility .2s;
+  display:flex;align-items:center;justify-content:center;z-index:var(--z-busy);
   font-family:var(--mono);font-size:11px;color:var(--muted);letter-spacing:.2em}
+
+#busy.on{opacity:1;visibility:visible;pointer-events:auto}
 
 /* ---------- motion ---------- */
 @keyframes rise{from{opacity:0;transform:translate3d(0,18px,0) scale(.96)}to{opacity:1;transform:none}}
@@ -938,6 +947,9 @@ input[type="date"],input[type="time"]{
    終わったら何も残さない（backwards）ので、押したときに縮む動きも効く */
 @keyframes enterUp{from{opacity:0;transform:translate3d(0,10px,0)}}
 @keyframes enterUp2{from{opacity:0;transform:translate3d(0,10px,0)}}
+/* PC のブラウザは、動いていない文字の縁にだけ色を付けて描く。入場の動きが終わって層を外すたびに文字の太さと色が変わって見えるので、
+   一覧をいつも1枚の層にして、動く前もあとも同じ描き方にそろえる。スマホは元から色を付けないので、層を増やさない */
+@media (hover:hover) and (pointer:fine){.view{will-change:transform}}
 .view.enter .row:not([data-still]),.view.enter .pcard:not([data-still]),.view.enter .stripitem,.view.enter .hero,.view.enter .chips{
   animation:enterUp .28s cubic-bezier(.2,.8,.2,1) backwards}
 .view.enter .pcard:not([data-still]){content-visibility:visible}
@@ -1002,7 +1014,8 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
     transform:scale(.88) translate3d(0,20px,0);opacity:0;
     transition:transform .5s var(--spring),opacity .22s var(--ease)}
   .sheet.is-active .card{transform:scale(1) translate3d(0,0,0);opacity:1}
-  .sheet.out .card{transform:scale(.94);opacity:0}
+  /* 動きの指定もここで書き直す。上の .sheet.out .card は動きだけを指定しているので、そのままだとカードが1コマで消える */
+  .sheet.out .card{transform:scale(.94);opacity:0;transition:transform .28s var(--ease),opacity .2s var(--ease)}
   /* 広い画面のカードは真ん中で縮んで消えるので、暗幕も遅らせずに一緒に薄くする */
   .sheet.out{transition:opacity .28s var(--ease)}
   .lanes{display:block}
@@ -1046,7 +1059,8 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
   /* 最初の画面では選ぶ会社がまだ無いので、右の空の板は出さない */
   body:has(.setup) #side{display:none}
   .tabbar{left:36px;right:auto;transform:none;bottom:26px}
-  #sideEmpty{display:flex;flex-direction:column;align-items:center;justify-content:center;
+  /* 詳細を閉じたとき、案内が1コマで入れ替わらないよう薄く出す */
+  #sideEmpty{animation:glassFade .28s var(--ease);display:flex;flex-direction:column;align-items:center;justify-content:center;
     height:100%;gap:14px;color:var(--dim);font-size:12px;text-align:center;line-height:1.9}
 }
 @media (min-width:1600px){
@@ -1172,7 +1186,17 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 
 /* シート（L2 のガラス）の地は、ほぼ黒（実測 rgb(0〜3)）。いちばんよく押すボタンの下の帯は真っ黒にして、
    後ろを流れる中身だけを隠す。少しでも地より明るいと、帯の形が四角く浮いて見える */
-[data-glass-look="pane"][data-glass-ready]{--l2-veil:rgba(0,0,0,.88)}
+.glass-on [data-glass-look="pane"]{--l2-veil:rgba(0,0,0,.88)}
+/* 板の地は、ガラスが描けるまでの間と、会社を選ぶ前の右の空の板も、描けたあと（ほぼ黒）と同じ色にする。
+   灰色（--panel）のままだと、詳細を開いた瞬間と閉じた瞬間に、板だけが灰色から黒へパッと入れ替わる */
+.glass-on [data-glass-look="pane"]:not([data-glass-ready]),
+.glass-on #side:not(:has(> .card)){background:#030303 padding-box}
+/* 切り替えは、ガラスが描けるまでの間も、ガラス（js/glass/glass-switch.js）と同じ大きさ・色にしておく。
+   違う形だと、開いて少したった所で、小さい丸いつまみが横長に急に変わって見える */
+.glass-on .sw{width:70.8px;background:#34353B}
+.glass-on .sw::after{top:2.3px;left:2.3px;width:41.9px;height:26.4px;border-radius:999px;box-shadow:none}
+.glass-on .sw:checked{background:#3291FF}
+.glass-on .sw:checked::after{transform:translateX(24.3px)}
 /* 切り替え：ガラスのつまみが描けたら、元の白い丸と緑の面は消す（押す・キーボードは input のまま） */
 .glass-sw[data-glass-ready] input.sw{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;cursor:pointer}
 /* お知らせの文字の箱（js/ui/notice.js）。並び方は変えない */
@@ -1194,11 +1218,12 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 .glass-on .spotbox{animation:glassGrow .6s var(--glass-bounce) both,glassFade .2s var(--ease) both}
 @keyframes glassGrow{from{transform:scale(.92)}to{transform:scale(1)}}
 @keyframes glassFade{from{opacity:0}to{opacity:1}}
-/* お知らせは Toast：0.8 から弾んで出て、消えるときは少しふくらんでぼけながら 0.15 秒で消える */
+/* お知らせは Toast：0.8 から弾んで出て、消えるときは少しふくらんでぼけながら 0.15 秒で消える。
+   出てくる動きは、終わったら何も残さない（backwards）。both だと動きが濃さをつかんだままで、消えるときの遷移が始まらず1コマで消える */
 .glass-on #toast{transform:translate3d(-50%,0,0) scale(1.03);filter:blur(10px);
   transition:opacity .15s var(--ease),transform .15s var(--ease),filter .15s var(--ease)}
 .glass-on #toast.on{transform:translate3d(-50%,0,0) scale(1);filter:none;transition:none;
-  animation:glassToastIn .6s var(--glass-bounce) both,glassFade .2s var(--ease) both}
+  animation:glassToastIn .6s var(--glass-bounce) backwards,glassFade .2s var(--ease) backwards}
 @keyframes glassToastIn{from{transform:translate3d(-50%,0,0) scale(.8)}to{transform:translate3d(-50%,0,0) scale(1)}}
 
 /* ---------- ガラスのときの材質のそろえ方（iPhone の「探す」に合わせる） ----------
@@ -1214,10 +1239,10 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 .glass-on [data-glass-lens] [role="tab"]:active,.glass-on [data-glass-lens] [role="radio"]:active{transform:none}
 
 /* シートの中：まとまりと入力欄を半透明にして、ガラスの面を1枚に見せる */
-[data-glass-look="pane"][data-glass-ready] .ig{background:rgba(255,255,255,.075)}
-[data-glass-look="pane"][data-glass-ready] .f,
-[data-glass-look="pane"][data-glass-ready] .f:focus{background:rgba(255,255,255,.08) padding-box}
-[data-glass-look="pane"][data-glass-ready] .ig .f{background:rgba(255,255,255,.08) padding-box}
+.glass-on [data-glass-look="pane"] .ig{background:rgba(255,255,255,.075)}
+.glass-on [data-glass-look="pane"] .f,
+.glass-on [data-glass-look="pane"] .f:focus{background:rgba(255,255,255,.08) padding-box}
+.glass-on [data-glass-look="pane"] .ig .f{background:rgba(255,255,255,.08) padding-box}
 /* clear のボタンは文字を白に（マイページの白い板の黒文字など） */
 [data-glass-plain][data-glass-ready],[data-glass-plain][data-glass-host]{color:var(--text) !important;font-weight:600}
 /*
@@ -1307,11 +1332,11 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 .slide-lab{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding-left:var(--knob);
   font-size:14px;font-weight:var(--w-semibold);color:var(--muted);pointer-events:none;
   opacity:calc(1 - var(--slide-t, 0) * 1.6);
-  /* 文字の上を光の帯が流れ続ける（shimmer） */
+  /* 文字の上を光の帯が流れ続ける（shimmer）。塗りの端が文字にかかると、そこから文字ごと消えるので、端までは流さない */
   background:linear-gradient(100deg,var(--muted) 40%,#fff 50%,var(--muted) 60%) 0 0/300% 100% no-repeat;
   -webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;
   animation:slideShimmer 2.6s linear infinite}
-@keyframes slideShimmer{from{background-position:100% 0}to{background-position:-50% 0}}
+@keyframes slideShimmer{from{background-position:100% 0}67%,to{background-position:0 0}}
 .slide-knob{position:relative;z-index:1;width:var(--knob);height:var(--knob);padding:0;border:none;border-radius:50%;
   display:grid;place-items:center;color:#111;cursor:grab;touch-action:none;
   background:linear-gradient(180deg,#FFFFFF 0%,#E4E4E4 100%);box-shadow:0 2px 10px rgba(0,0,0,.45),inset 0 1px 0 #fff;
@@ -1434,9 +1459,9 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 /* ---------- 入力欄（Input・L3）---------- */
 /* シートの中の入力欄は、L2 の板の上でも文字が読めるよう、白をうっすら重ねた L3 の地に細い縁を付ける */
 .card .f,#side .f{box-shadow:var(--hair)}
-[data-glass-look="pane"][data-glass-ready] .f,
-[data-glass-look="pane"][data-glass-ready] .ig .f{background:linear-gradient(180deg,rgba(255,255,255,.1) 0%,rgba(255,255,255,.065) 100%) padding-box}
-[data-glass-look="pane"][data-glass-ready] .f:focus{background:linear-gradient(180deg,rgba(255,255,255,.12) 0%,rgba(255,255,255,.08) 100%) padding-box}
+.glass-on [data-glass-look="pane"] .f,
+.glass-on [data-glass-look="pane"] .ig .f{background:linear-gradient(180deg,rgba(255,255,255,.1) 0%,rgba(255,255,255,.065) 100%) padding-box}
+.glass-on [data-glass-look="pane"] .f:focus{background:linear-gradient(180deg,rgba(255,255,255,.12) 0%,rgba(255,255,255,.08) 100%) padding-box}
 /* 消すボタンのしずく。文字があるときだけ、欄の右の端から芽吹く。空にすると首がもう一度伸びて、溶けて戻る */
 .fdrop-host{position:relative}
 .f.has-drop,#q.has-drop{padding-right:44px}

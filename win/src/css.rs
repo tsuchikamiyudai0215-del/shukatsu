@@ -89,6 +89,10 @@ pub struct Style {
     /// 端の薄れ：左, 上, 右, 下 の（完全に消える位置, 濃くなる位置）
     pub fade: [(Len, Len); 4],
     pub outline: (f32, f32, Rgba), pub snap: bool,
+    /// 線を描き足していく絵の、破線の長さとずれ（stroke-dasharray・stroke-dashoffset）
+    pub dash: [f32; 2],
+    /// 文字の形に切り抜いた塗り（位置と色の並び）と、その塗りを置く位置（background-position の x。1 が 100%）
+    pub sheen: Option<Rc<Vec<(f32, Rgba)>>>, pub sheen_at: f32,
     pub moves: Rc<Vec<Motion>>, pub plays: Rc<Vec<Motion>>,
     pub vars: Rc<HashMap<String, String>>,
 }
@@ -105,7 +109,7 @@ impl Default for Style {
             apart: false, z: None, isolate: false, opacity: 1.0, xf: Xf::default(), zoom: 1.0, origin: [Len { pct: 0.5, ..Len::ZERO }; 2],
             color: [1.0; 4], bg: Vec::new(), shadow: Vec::new(), text_shadow: None, blur: 0.0,
             mono: false, size: 16.0, weight: 400, lh: None, track: 0.0, text_align: Align::Start, white: White::Normal, dots: false, any_break: false,
-            cursor: Cursor::Default, hits: true, shown: true, content: None, fade: [(Len::ZERO, Len::ZERO); 4], outline: (0.0, 0.0, clear), snap: false,
+            cursor: Cursor::Default, hits: true, shown: true, content: None, fade: [(Len::ZERO, Len::ZERO); 4], outline: (0.0, 0.0, clear), snap: false, dash: [0.0; 2], sheen: None, sheen_at: 0.0,
             moves: Default::default(), plays: Default::default(), vars: Default::default(),
         }
     }
@@ -338,7 +342,11 @@ pub struct Css {
     /// 読めずに捨てた選び方（試験で、使う規則が落ちていないかを見る）
     #[cfg(test)]
     lost: Vec<String>,
-    cache: HashMap<(usize, Vec<u32>, String, u8), Rc<Style>>,
+    /// 目印は親の見た目の番地なので、親も一緒に持っておく。親が捨てられると、同じ番地に来た別の部品の見た目を拾ってしまう
+    cache: HashMap<(usize, Vec<u32>, String, u8), (Rc<Style>, Rc<Style>)>,
+    /// いちばん外の親。毎回作ると、上の表が使い回せない（top は窓、bare は絵の中の線）
+    pub top: Rc<Style>,
+    pub bare: Rc<Style>,
 }
 
 /// ブラウザがはじめから持っている見た目のうち、使う分だけ
@@ -392,6 +400,7 @@ fn supports(q: &str) -> bool {
 impl Css {
     pub fn new(src: &str) -> Self {
         let mut c = Css { rules: Vec::new(), by_key: Default::default(), loose: Default::default(), has_ancestor_state: false, bg_inherit_keys: Vec::new(), bg_inherit_loose: false, media: Vec::new(), on: Vec::new(), frames: HashMap::new(), view: (0.0, 0.0), cache: HashMap::new(),
+            top: Rc::new(Style { display: Display::Block, ..Default::default() }), bare: Default::default(),
             #[cfg(test)]
             lost: Vec::new() };
         c.read(BASE, None);
@@ -480,7 +489,7 @@ impl Css {
         hits.sort_by_key(|&i| (self.rules[i as usize].spec, i));
         let inline = if pseudo == 0 { n.attr("style").unwrap_or_default() } else { "" };
         let key = (Rc::as_ptr(parent) as usize, hits, inline.to_owned(), pseudo);
-        if let Some(s) = self.cache.get(&key) { return Some(s.clone()); }
+        if let Some(s) = self.cache.get(&key) { return Some(s.1.clone()); }
         let own = decls(inline);
         let mut list: Vec<&Decl> = key.1.iter().flat_map(|&i| self.rules[i as usize].decls.iter()).chain(&own).collect();
         list.sort_by_key(|d| d.strong);
@@ -491,7 +500,7 @@ impl Css {
             s.display = match s.display { Display::Inline | Display::InlineBlock => Display::Block, Display::InlineFlex => Display::Flex, d => d };
         }
         let s = Rc::new(s);
-        self.cache.insert(key, s.clone());
+        self.cache.insert(key, (parent.clone(), s.clone()));
         Some(s)
     }
     /// 使い回しの表が大きくなりすぎたら捨てる（動かしている間は、毎コマ違う style 属性が来るため）
@@ -519,7 +528,7 @@ impl Css {
         } }
     }
     /// keyframes の、割合 t のときの見た目。動くのは opacity・transform・scale だけ
-    pub fn frame(&self, base: &Style, m: &Motion, t: f32) -> Option<(Option<f32>, Option<Xf>, Option<f32>)> {
+    pub fn frame(&self, base: &Style, m: &Motion, t: f32) -> Option<(Option<f32>, Option<Xf>, Option<f32>, Option<f32>)> {
         let f = self.frames.get(&m.name)?;
         let get = |names: &[&str], read: &dyn Fn(&Style) -> [f32; 7]| -> Option<[f32; 7]> {
             let at: Vec<(f32, [f32; 7])> = f.iter().filter(|(_, d)| d.iter().any(|d| names.contains(&d.name.as_str()))).map(|(k, d)| {
@@ -537,7 +546,8 @@ impl Css {
         let o = get(&["opacity"], &|s| [s.opacity, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]).map(|v| v[0]);
         let x = get(&["transform"], &|s| [s.xf.x.px, s.xf.x.pct, s.xf.y.px, s.xf.y.pct, s.xf.sx, s.xf.sy, s.xf.rot]).map(|x| Xf { x: Len { px: x[0], pct: x[1], auto: false }, y: Len { px: x[2], pct: x[3], auto: false }, sx: x[4], sy: x[5], rot: x[6] });
         let z = get(&["scale"], &|s| [s.zoom, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]).map(|v| v[0]);
-        Some((o, x, z))
+        let g = get(&["background-position"], &|s| [s.sheen_at, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]).map(|v| v[0]);
+        Some((o, x, z, g))
     }
 }
 
@@ -832,8 +842,10 @@ fn set(s: &mut Style, parent: &Style, name: &str, v: &str, cx: &Cx) {
         "transform-origin" => { let w: Vec<Len> = words(v).into_iter().filter_map(|w| match w { "top" | "left" => Some(Len::ZERO), "center" => Some(Len { pct: 0.5, ..Len::ZERO }), w => l(w) }).collect(); if w.len() >= 2 { s.origin = [w[0], w[1]]; } }
         "color" => put!(s.color, color(v, cx)),
         "background" => s.bg = background(v, cx),
-        // 文字の形に切り抜いた塗り。光が横切る飾りなので、いちばん明るい色の文字にする
-        "background-clip" if v == "text" => { if let Some(c) = s.bg.iter().find_map(|b| if let Paint::Linear(_, st) = b { st.iter().map(|x| x.1).max_by(|a, b| a[0].total_cmp(&b[0])) } else { None }) { s.color = c; } s.bg.clear(); }
+        "background-clip" if v == "text" => { s.sheen = s.bg.iter().find_map(|b| if let Paint::Linear(_, st) = b { Some(Rc::new(st.iter().map(|x| (x.0.pct, x.1)).collect())) } else { None }); s.bg.clear(); }
+        "background-position" => put!(s.sheen_at, words(v).first().and_then(|w| len(w, cx)).map(|l| l.pct)),
+        "stroke-dasharray" => put!(s.dash[0], px(v, cx)),
+        "stroke-dashoffset" => put!(s.dash[1], px(v, cx)),
         "background-color" => put!(s.bg, color(v, cx).map(|c| vec![Paint::Color(c)])),
         "box-shadow" => s.shadow = if v == "none" { Vec::new() } else { split(v, ',').into_iter().filter_map(|x| {
             let (mut n, mut c, mut inset) = (Vec::new(), cx.color, false);
@@ -931,6 +943,17 @@ mod tests {
             let mut t = page(&format!(r#"{{"n":[{}],"g":[],"f":1,"root":1}}"#, node(1, "input", &format!(r#""type":"{kind}""#), "")));
             t.keyboard = keyboard;
             assert_eq!(walk(&mut css, &t, &[1]).opacity == 0.5, shown, "{kind} {keyboard}");
+        }
+    }
+    #[test]
+    fn 親が捨てられても別の親の見た目を拾わない() {
+        let mut css = Css::new("b{color:red}");
+        css.resize(1000.0, 500.0);
+        let t = page(&format!(r#"{{"n":[{}],"g":[],"f":0,"root":1}}"#, node(1, "b", "", "")));
+        // 親を作っては捨てると、同じ番地に次の親が来やすい
+        for n in 1..200 {
+            let parent = Rc::new(Style { size: n as f32, ..Default::default() });
+            assert_eq!(css.style(&t, 1, 0, &parent).unwrap().size, n as f32);
         }
     }
     #[test]

@@ -447,9 +447,13 @@ test('つまみの乗る溝：中身と同じ割合でふくらませ、つま�
   assert.match(read('js/glass/glass-layer.js'), /const grow = even \? 0 :/);
 });
 
-test('下から出るカード：閉じるときは暗幕の色だけを薄くし、カードは薄くしない。片付けは動きが終わってから', () => {
+test('下から出るカード：開くときも閉じるときも暗幕の色だけを変え、カードは薄くしない。片付けは動きが終わってから', () => {
   const css = fs.readFileSync(path.join(__dirname, '../css/app.css'), 'utf8');
-  const out = /@media \(max-width:819\.98px\)\{\s*\.sheet\.out:not\(\.spot\)\{([^}]*)\}/.exec(css)[1];
+  const wrap = /@media \(max-width:819\.98px\)\{\s*(\.sheet:not\(\.spot\)\{[\s\S]*?)\n\}/.exec(css)[1];
+  /* 開くときも同じ。カードは初めから透かさず、暗幕の色だけを濃くする */
+  assert.match(wrap, /\.sheet:not\(\.spot\)\{opacity:1;background:rgba\(0,0,0,0\);transition:background-color/);
+  assert.match(wrap, /\.sheet\.is-active:not\(\.spot\)\{background:rgba\(0,0,0,\.7\)\}/);
+  const out = /\.sheet\.out:not\(\.spot\)\{([^}]*)\}/.exec(wrap)[1];
   assert.match(out, /opacity:1/);
   assert.match(out, /transition:background-color/);
   const move = Number(/\.sheet\.out \.card\{[^}]*transition:transform \.(\d)s/.exec(css)[1]) * 100;
@@ -457,9 +461,24 @@ test('下から出るカード：閉じるときは暗幕の色だけを薄く�
   assert.ok(Number(/st\.closeTimer = setTimeout\([\s\S]*?\}, (\d+)\);/.exec(src)[1]) > move);
 });
 
+test('急に変わらない：PC の板・待つ幕・お知らせ・引いて削除の光は、出るときも消えるときも途中の姿がある', () => {
+  const css = fs.readFileSync(path.join(__dirname, '../css/app.css'), 'utf8');
+  /* PC の板は閉じるときに薄くなる（スマホは下へ送り出す） */
+  assert.match(css, /\.sheet\.out \.card\{[^}]*opacity:0;[^}]*opacity \.2s/);
+  /* 待つ幕は display で切り替えない */
+  assert.match(css, /#busy\{[^}]*opacity:0;visibility:hidden[^}]*transition:opacity \.2s[^,}]*,visibility \.2s/);
+  assert.doesNotMatch(css, /#busy\.on\{[^}]*display/);
+  /* 終わったあとも値をつかむ動き（both）を残すと、外したときの transition が始まらない */
+  const on = /\.glass-on #toast\.on\{([^}]*)\}/.exec(css)[1];
+  assert.match(on, /glassToastIn[^,;]*backwards/);
+  assert.doesNotMatch(on, /\bboth\b|\bforwards\b/);
+  /* 光の帯は、繰り返しの終わりまで文字の上に残す */
+  assert.match(css, /@keyframes slideShimmer\{from\{background-position:100% 0\}67%,to\{background-position:0 0\}\}/);
+});
+
 test('貼り付くボタンの後ろの帯：地より明るくせず、欄の下の端まで延ばす', () => {
   const css = fs.readFileSync(path.join(__dirname, '../css/app.css'), 'utf8');
-  assert.match(css, /\[data-glass-look="pane"\]\[data-glass-ready\]\{--l2-veil:rgba\(0,0,0,/);
+  assert.match(css, /\[data-glass-look="pane"\]\{--l2-veil:rgba\(0,0,0,/);
   assert.match(css, /\.primary::before\{bottom:-\d+px;animation:veilStuck/);
 });
 
@@ -592,7 +611,7 @@ test('残りの部品の重なり：一覧とリールは4段目、確認は5段
   /* 接続設定・最初の画面の板はカードと同じ丸さ。ボタンと上の帯は、ガラスが付く前から丸い端 */
   assert.match(css, /\n\.setupBox\{[^}]*border-radius:var\(--r-widget\)/);
   for (const s of ['big', 'stripitem']) assert.match(css, new RegExp('\\n\\.' + s + '\\{[^}]*border-radius:999px'), s);
-  for (const m of css.matchAll(/\n(?:\.card|\[data-glass-look="pane"\])[^{}]* \.f(?::focus)?\{([^}]*background:[^}]*)\}/g)) assert.match(m[1], /padding-box/, m[0]);
+  for (const m of css.matchAll(/\n(?:\.card|\.glass-on \[data-glass-look="pane"\])[^{}]* \.f(?::focus)?\{([^}]*background:[^}]*)\}/g)) assert.match(m[1], /padding-box/, m[0]);
   /* 動きを減らす設定では、ふくらむ・しずくの動きも止まる（全体の animation・transition を止める規則がある） */
   assert.match(css, /@media \(prefers-reduced-motion:reduce\)\{\s*\*,\*::before,\*::after\{animation-duration:\.01ms !important/);
 });
@@ -816,6 +835,9 @@ test('貼り付いたガラスの見張り：ロゴが読めた印や押した�
   assert.equal(G.quietClassChange(rec('logo')), true);
   el.className = 'logo rdy glow-a';
   assert.equal(G.quietClassChange(rec('logo rdy glow-b')), true);
+  /* 入場の印を外しても、動きは終わっているので撮り直さない */
+  el.className = 'logo';
+  assert.equal(G.quietClassChange(rec('logo enter')), true);
   /* ほかの印が変わったら撮り直す */
   el.className = 'logo on';
   assert.equal(G.quietClassChange(rec('logo')), false);

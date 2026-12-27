@@ -1,5 +1,6 @@
 //! 箱を並べる係。見た目（css.rs）と木（tree.rs）から、それぞれの箱の位置と大きさを決める。
 //! 計算そのものは taffy（ブロック・flex・grid）に任せ、ここでは「文字の並び」を箱に直すところを受け持つ。
+use crate::page::Fold;
 use crate::css::{Align, Cols, Css, Display, Flow, Len, Pos, Style, Styles, Track, White};
 use crate::text::{Face, Fit, Font, Texts};
 use crate::tree::{Kind, Map, Tree};
@@ -129,8 +130,8 @@ impl Layout {
         self.styles.clear();
         self.taffy.clear();
         (self.size, self.s) = (size, s);
+        let base = css.top.clone();
         let mut b = Build { l: self, css, tree };
-        let base = Rc::new(Style { display: Display::Block, ..Default::default() });
         // 窓そのものを根にする。fixed の箱は、ページを送っても窓に付いたままになる
         let kid = b.element(tree.root, 0, &base, NONE).map(|i| b.l.cells[i].t);
         self.root = self.taffy.new_with_children(t::Style { display: t::Display::Block, size: t::Size { width: t::length(size.0), height: t::length(size.1) }, ..Default::default() }, kid.as_slice()).unwrap();
@@ -181,7 +182,17 @@ impl Layout {
         }
     }
 
-    fn solve(&mut self, texts: &mut Texts) {
+    /// 幅の上限と余白だけを入れ替える（まだ並べ直さない）。変わったら true
+    pub fn squeeze(&mut self, i: usize, f: &Fold) -> bool {
+        let node = self.cells[i].t;
+        let old = self.taffy.style(node).unwrap();
+        // ばねで行き過ぎても、余白はマイナスにならない
+        let new = t::Style { max_size: t::Size { width: lpa(f.most), ..old.max_size }, padding: rect(f.pad.map(|p| Len { px: p.px.max(0.0), ..p }), lp), margin: rect(f.margin, lpa), ..old.clone() };
+        if *old == new { return false; }
+        self.taffy.set_style(node, new).unwrap();
+        true
+    }
+    pub fn solve(&mut self, texts: &mut Texts) {
         let (s, cells) = (self.s, &self.cells);
         {
             let all = t::Size { width: AvailableSpace::Definite(self.size.0), height: AvailableSpace::Definite(self.size.1) };

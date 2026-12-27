@@ -365,8 +365,9 @@ function inApp(n) {
 }
 function onSettleEvent(e) { if (inApp(e.target)) refreshPinned(); }
 /* 付け外ししても撮り直さなくてよい印。ロゴが読めた印（rdy）と押した光（glow-a・glow-b）は、
-   動きが終わったときの transitionend・animationend で撮り直すので、付けた瞬間には要らない */
-const QUIET_CLASSES = new Set(['rdy', 'glow-a', 'glow-b']);
+   動きが終わったときの transitionend・animationend で撮り直すので、付けた瞬間には要らない。
+   入場の印（enter・filt-in）も、外すのは動きが終わったあとなので見た目は変わらない。ここで撮り直すと、止まってだいぶたってからバーの中だけが変わる */
+const QUIET_CLASSES = new Set(['rdy', 'glow-a', 'glow-b', 'enter', 'filt-in', 'filt-in-b']);
 export function quietClassChange(r) {
   if (r.type !== 'attributes' || r.attributeName !== 'class' || r.oldValue == null) return false;
   const was = new Set(String(r.oldValue).split(/\s+/).filter(Boolean));

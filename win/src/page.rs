@@ -1,6 +1,6 @@
 //! 1枚の画面。画面のコードから届いた木を並べ、送った量・動き・押した所を持ち、「いま何がどこにあるか」に答える。
 //! 描く中身を作るのは paint.rs。
-use crate::css::{Cursor, Css, Display, Flow, Motion, Paint, Pos, Rgba, Style, Xf, same_inherit};
+use crate::css::{Cursor, Css, Display, Flow, Len, Motion, Paint, Pos, Rgba, Shadow, Style, Xf, same_inherit};
 use crate::field::Field;
 use crate::gfx::Art;
 use crate::glass::{Lens, Plate, Pointer, Spring};
@@ -31,22 +31,40 @@ pub struct Geo {
     pub chips: bool,
     /// 上の端で薄れて消える箱の中：消えきる y・はっきり見える y（窓の位置）・薄くする強さ
     pub top: Option<[f32; 3]>,
+    /// 消える途中（visibility の遷移の間）の箱の中。hidden になっていても、終わるまでは見せておく
+    pub keep: bool,
 }
 impl Geo {
-    fn window(w: f32, h: f32) -> Self { let c = [0.0, 0.0, w, h]; Geo { r: c, k: [1.0; 2], alpha: 1.0, clip: c, rot: 0.0, map: [1.0, 1.0, 0.0, 0.0], kid_clip: c, port: [0.0, h], chips: false, top: None } }
+    fn window(w: f32, h: f32) -> Self { let c = [0.0, 0.0, w, h]; Geo { r: c, k: [1.0; 2], alpha: 1.0, clip: c, rot: 0.0, map: [1.0, 1.0, 0.0, 0.0], kid_clip: c, port: [0.0, h], chips: false, top: None, keep: false } }
     pub fn seen(&self) -> bool { self.alpha > 0.004 && self.clip[2] > self.clip[0] && self.clip[3] > self.clip[1] }
 }
 
 /// 動かせる見た目
 #[derive(Clone, Debug, PartialEq)]
-pub struct Look { pub opacity: f32, pub xf: Xf, pub zoom: f32, pub color: Rgba, pub bg: Vec<Paint>, pub edge: Rgba, pub width: Option<f32> }
+pub struct Look {
+    pub opacity: f32, pub xf: Xf, pub zoom: f32, pub color: Rgba, pub bg: Vec<Paint>, pub edge: Rgba, pub shadow: Vec<Shadow>, pub dash: f32, pub sheen: f32, pub shown: bool,
+    /// 幅を動かす箱だけが持つ。中に何も入っていない飾り（つまみの後ろの塗り）用で、並べ直さずに幅だけ変える
+    pub width: Option<Len>,
+    /// 幅の上限と余白を動かす箱だけが持つ。まわりの箱もずれるので、途中の値で並べ直す
+    pub fold: Option<Fold>,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fold { pub most: Len, pub pad: [Len; 4], pub margin: [Len; 4] }
 impl Look {
-    pub fn of(s: &Style) -> Self { Look { opacity: s.opacity, xf: s.xf, zoom: s.zoom, color: s.color, bg: s.bg.clone(), edge: s.border_color[0], width: None } }
+    pub fn of(s: &Style) -> Self { Look { opacity: s.opacity, xf: s.xf, zoom: s.zoom, color: s.color, bg: s.bg.clone(), edge: s.border_color[0], shadow: s.shadow.clone(), dash: s.dash[1], sheen: s.sheen_at, shown: s.shown,
+        width: s.moves.iter().any(|m| m.name == "width").then_some(s.w), fold: s.moves.iter().any(|m| m.name == "max-width").then_some(Fold { most: s.max_w, pad: s.pad, margin: s.margin }) } }
 }
 struct Play { m: Motion, t: f32, ended: bool }
 struct Anim { from: Option<(Look, f32)>, plays: Vec<Play>, now: Look }
 
 fn lerp(a: f32, b: f32, k: f32) -> f32 { a + (b - a) * k }
+/// 幅などの途中の値。auto は数が決まらないので、すぐに切り替わる（CSS と同じ）
+fn between(a: Len, b: Len, k: f32) -> Len { if a.auto || b.auto { b } else { Len { px: lerp(a.px, b.px, k), pct: lerp(a.pct, b.pct, k), auto: false } } }
+/// 影の途中の値。数や内と外が食い違うときは、すぐに切り替わる（CSS と同じ）
+fn mix_shadow(a: &[Shadow], b: &[Shadow], k: f32) -> Vec<Shadow> {
+    if k >= 1.0 || a.len() != b.len() || a.iter().zip(b).any(|(a, b)| a.inset != b.inset) { return b.to_vec(); }
+    a.iter().zip(b).map(|(a, b)| Shadow { inset: b.inset, x: lerp(a.x, b.x, k), y: lerp(a.y, b.y, k), blur: lerp(a.blur, b.blur, k).max(0.0), spread: lerp(a.spread, b.spread, k), color: mix(a.color, b.color, k) }).collect()
+}
 pub fn mix(a: Rgba, b: Rgba, k: f32) -> Rgba {
     // 透明な側の色は見えていないので、色は見えている側に合わせる
     let al = lerp(a[3], b[3], k);
@@ -274,32 +292,28 @@ impl Page {
 
     /// 見た目が変わった要素に、動きを付け始める
     fn notice(&mut self) {
+        let old = std::mem::take(&mut self.seen);
         let mut next: Map<(u32, u8), Rc<Style>> = Map::default();
         for c in &self.l.cells {
             if c.pseudo == 9 { continue; }
-            let key = (c.node, c.pseudo);
-            let st = &c.style;
-            next.insert(key, st.clone());
-            let old = self.seen.get(&key);
-            if old.is_some_and(|o| Rc::ptr_eq(o, st)) { continue; }
-            let plays = |s: &Style| s.plays.iter().map(|m| m.name.clone()).collect::<Vec<_>>();
-            let to = Look::of(st);
-            let was = self.anims.remove(&key);
-            // 前の見た目との差。動いている途中なら、いま見えている所から続ける
-            let from = old.and_then(|o| {
-                let now = was.as_ref().map_or_else(|| Look::of(o), |a| a.now.clone());
-                (!st.moves.is_empty() && now != to).then_some((now, 0.0))
-            });
-            let list = if old.is_some_and(|o| plays(o) == plays(st)) { was.map_or(Vec::new(), |a| a.plays) } else { st.plays.iter().filter(|m| !m.name.is_empty()).map(|m| Play { m: m.clone(), t: 0.0, ended: false }).collect() };
-            if from.is_some() || !list.is_empty() { self.anims.insert(key, Anim { now: from.as_ref().map_or(to, |f| f.0.clone()), from, plays: list }); }
+            next.insert((c.node, c.pseudo), c.style.clone());
+            // 絵の中の線は箱を持たない。動かす指定のある線（つまみのチェック）だけ、ここで拾う
+            if c.what == What::Svg && let Some(n) = self.tree.get(c.node) {
+                for &k in &n.kids {
+                    if self.tree.get(k).is_none_or(|k| k.classes.is_empty()) { continue; }
+                    let bare = self.css.bare.clone();
+                    if let Some(s) = self.css.style(&self.tree, k, 0, &bare) && !s.moves.is_empty() { next.insert((k, 0), s); }
+                }
+            }
         }
+        for (key, st) in &next { self.begin(*key, st, old.get(key)); }
         self.anims.retain(|k, _| next.contains_key(k));
         self.seen = next;
         self.play(0.0);
     }
     fn play(&mut self, dt: f32) -> bool {
         let mut busy = false;
-        let mut done = Vec::new();
+        let (mut done, mut folds) = (Vec::new(), Vec::new());
         for (key, a) in &mut self.anims {
             let Some(st) = self.seen.get(key) else { continue };
             let to = Look::of(st);
@@ -318,14 +332,24 @@ impl Page {
                 now.opacity = lerp(from.opacity, to.opacity, k(&["opacity"], from.opacity != to.opacity));
                 let p = k(&["transform"], from.xf != to.xf);
                 if p != 1.0 {
-                    let l = |a: crate::css::Len, b: crate::css::Len| crate::css::Len { px: lerp(a.px, b.px, p), pct: lerp(a.pct, b.pct, p), auto: false };
                     let (a, b) = (from.xf, to.xf);
-                    now.xf = Xf { x: l(a.x, b.x), y: l(a.y, b.y), sx: lerp(a.sx, b.sx, p), sy: lerp(a.sy, b.sy, p), rot: lerp(a.rot, b.rot, p) };
+                    now.xf = Xf { x: between(a.x, b.x, p), y: between(a.y, b.y, p), sx: lerp(a.sx, b.sx, p), sy: lerp(a.sy, b.sy, p), rot: lerp(a.rot, b.rot, p) };
                 }
                 now.zoom = lerp(from.zoom, to.zoom, k(&["scale"], from.zoom != to.zoom));
                 now.color = mix(from.color, to.color, k(&["color"], from.color != to.color));
                 now.bg = mix_bg(&from.bg, &to.bg, k(&["background", "background-color"], from.bg != to.bg));
                 now.edge = mix(from.edge, to.edge, k(&["border-color"], from.edge != to.edge));
+                now.shadow = mix_shadow(&from.shadow, &to.shadow, k(&["box-shadow"], from.shadow != to.shadow));
+                now.dash = lerp(from.dash, to.dash, k(&["stroke-dashoffset"], from.dash != to.dash));
+                // 消えるときは、最後のコマまで見えたままにする（出るときはすぐに見える）
+                now.shown = to.shown || k(&["visibility"], from.shown != to.shown) < 1.0;
+                if let (Some(a), Some(b)) = (from.width, to.width) { now.width = Some(between(a, b, k(&["width"], a != b))); }
+                if let (Some(a), Some(b)) = (from.fold, to.fold) {
+                    let (p, m) = (k(&["padding"], a.pad != b.pad), k(&["margin"], a.margin != b.margin));
+                    let f = Fold { most: between(a.most, b.most, k(&["max-width"], a.most != b.most)), pad: std::array::from_fn(|i| between(a.pad[i], b.pad[i], p)), margin: std::array::from_fn(|i| between(a.margin[i], b.margin[i], m)) };
+                    now.fold = Some(f);
+                    if a != b { folds.push((*key, f)); }
+                }
                 if !left { a.from = None; } else { busy = true; }
             }
             for p in &mut a.plays {
@@ -334,16 +358,20 @@ impl Page {
                 let k = if p.m.dur > 0.0 { t / p.m.dur } else { 1.0 };
                 let at = if t < 0.0 { p.m.before.then_some(0.0) } else if p.m.forever { Some(k.fract()) } else if k < 1.0 { Some(k) } else { p.m.after.then_some(1.0) };
                 if k < 1.0 || p.m.forever { busy = true; } else if !p.ended { p.ended = true; self.ended.push((key.0, "animationend", p.m.name.clone())); }
-                if let Some((o, x, z)) = at.and_then(|at| self.css.frame(st, &p.m, at)) {
+                if let Some((o, x, z, g)) = at.and_then(|at| self.css.frame(st, &p.m, at)) {
                     if let Some(o) = o { now.opacity = o; }
                     if let Some(x) = x { now.xf = x; }
                     if let Some(z) = z { now.zoom = z; }
+                    if let Some(g) = g { now.sheen = g; }
                 }
             }
             if a.from.is_none() && a.plays.iter().all(|p| p.ended && !p.m.after) { done.push(*key); }
             a.now = now;
         }
         for k in done { self.anims.remove(&k); }
+        let mut shifted = false;
+        for ((id, p), f) in folds { if p == 0 && let Some(&i) = self.l.of.get(&id) { shifted |= self.l.squeeze(i, &f); } }
+        if shifted { self.l.solve(&mut self.texts); self.need_resolve = true; }
         busy
     }
     /// いまの見た目。動いていなければ None（決まった見た目のまま）
@@ -352,16 +380,20 @@ impl Page {
     /// 1つの要素の見た目変化から、動きを付け始める
     fn notice_one(&mut self, key: (u32, u8), st: &Rc<Style>) {
         let old = self.seen.insert(key, st.clone());
-        if old.as_ref().is_some_and(|o| Rc::ptr_eq(o, st)) { return; }
+        self.begin(key, st, old.as_ref());
+    }
+    /// 前の見た目 old から st へ変わる動きを付ける
+    fn begin(&mut self, key: (u32, u8), st: &Rc<Style>, old: Option<&Rc<Style>>) {
+        if old.is_some_and(|o| Rc::ptr_eq(o, st)) { return; }
         let plays = |s: &Style| s.plays.iter().map(|m| m.name.clone()).collect::<Vec<_>>();
         let to = Look::of(st);
         let was = self.anims.remove(&key);
         // 前の見た目との差。動いている途中なら、いま見えている所から続ける
-        let from = old.as_ref().and_then(|o| {
+        let from = old.and_then(|o| {
             let now = was.as_ref().map_or_else(|| Look::of(o), |a| a.now.clone());
             (!st.moves.is_empty() && now != to).then_some((now, 0.0))
         });
-        let list = if old.as_ref().is_some_and(|o| plays(o) == plays(st)) { was.map_or(Vec::new(), |a| a.plays) } else { st.plays.iter().filter(|m| !m.name.is_empty()).map(|m| Play { m: m.clone(), t: 0.0, ended: false }).collect() };
+        let list = if old.is_some_and(|o| plays(o) == plays(st)) { was.map_or(Vec::new(), |a| a.plays) } else { st.plays.iter().filter(|m| !m.name.is_empty()).map(|m| Play { m: m.clone(), t: 0.0, ended: false }).collect() };
         if from.is_some() || !list.is_empty() { self.anims.insert(key, Anim { now: from.as_ref().map_or(to, |f| f.0.clone()), from, plays: list }); }
     }
 
@@ -473,7 +505,8 @@ impl Page {
             let st = &c.style;
             let look = if !has_anims || c.pseudo == 9 { None } else { self.anims.get(&(c.node, c.pseudo)).map(|a| &a.now) };
             let [mut kx, mut ky, tx, ty] = b.map;
-            let (mut x, mut y, w, h) = (c.r[0] * kx + tx, c.r[1] * ky + ty, c.r[2], c.r[3]);
+            let (mut x, mut y, mut w, h) = (c.r[0] * kx + tx, c.r[1] * ky + ty, c.r[2], c.r[3]);
+            if let Some(l) = look.and_then(|l| l.width) && !l.auto && c.base != NONE { w = l.of(self.l.cells[c.base].r[2]); }
             let need_roll = has_rolls && c.pseudo == 0 && (i == 0 || st.over != [Flow::Visible; 2]);
             let roll = if need_roll { self.rolls.get(&c.node).map_or([0.0; 2], |r| r.now) } else { [0.0; 2] };
             if i == 0 { y -= (roll[1] * self.s).round() / self.s; }
@@ -509,7 +542,7 @@ impl Page {
             let alpha = if c.pseudo == 1 && c.node == stuck && c.style.z.is_some_and(|z| z < 0) { alpha * veil } else { alpha };
             let r = [x, y, w * kx, h * ky];
             let clip = if c.base == NONE && c.parent != NONE { win.clip } else { b.kid_clip };
-            let mut g = Geo { r, k: [kx, ky], alpha: p.alpha * alpha.clamp(0.0, 1.0), clip, rot: xf.rot + p.rot, map: [kx, ky, x, y], kid_clip: clip, port: p.port, chips: p.chips || c.pseudo == 0 && c.node_flags & F_CHIPTRACK != 0, top: if c.base == NONE { None } else { p.top } };
+            let mut g = Geo { r, k: [kx, ky], alpha: p.alpha * alpha.clamp(0.0, 1.0), clip, rot: xf.rot + p.rot, map: [kx, ky, x, y], kid_clip: clip, port: p.port, chips: p.chips || c.pseudo == 0 && c.node_flags & F_CHIPTRACK != 0, top: if c.base == NONE { None } else { p.top }, keep: p.keep || look.is_some_and(|l| l.shown && !st.shown) };
             if i > 0 && st.over != [Flow::Visible; 2] {
                 let e = st.border;
                 let inner = [x + e[3] * kx, y + e[0] * ky, x + r[2] - e[1] * kx, y + r[3] - e[2] * ky];
@@ -842,7 +875,9 @@ impl Page {
     /// 要素の SVG を、絵の番号にする。白で描くものと、文字の色で描くものがある
     pub fn icon(&mut self, id: u32, turn: f32) -> (u16, bool) {
         let turn = (turn / 6.0).round() * 6.0;
-        if turn == 0.0 && let Some(&i) = self.icon_of.get(&id) { return i; }
+        // 線を動かしている間は、毎回その時の形の絵にする
+        let live = !self.anims.is_empty() && self.tree.get(id).is_some_and(|n| n.kids.iter().any(|&k| self.anims.contains_key(&(k, 0))));
+        if turn == 0.0 && !live && let Some(&i) = self.icon_of.get(&id) { return i; }
         let mut s = String::new();
         self.svg(id, true, turn, &mut s);
         let tinted = s.contains("currentColor");
@@ -850,7 +885,7 @@ impl Page {
         let n = self.art.icons.len() as u16;
         let i = *self.icon_ids.entry(s.clone()).or_insert(n);
         if i == n { self.art.icons.push(s); }
-        if turn == 0.0 { self.icon_of.insert(id, (i, tinted)); }
+        if turn == 0.0 && !live { self.icon_of.insert(id, (i, tinted)); }
         (i, tinted)
     }
     /// 右下の角だけの線で作った「開く印」。回した形の絵にする
@@ -895,10 +930,19 @@ impl Page {
         let view: Vec<f32> = n.attr("viewBox").map(|v| v.split_whitespace().filter_map(|x| x.parse().ok()).collect()).unwrap_or_default();
         if turn != 0.0 && view.len() == 4 { out.push_str(&format!("<g transform=\"rotate({turn} {} {})\">", view[2] * 0.5, view[3] * 0.5)); }
         for k in kids {
-            let base = Rc::new(Style::default());
+            let bare = self.css.bare.clone();
+            let (mut opacity, mut dash) = self.css.style(&self.tree, k, 0, &bare).map_or((1.0, [0.0; 2]), |s| (s.opacity, s.dash));
+            if let Some(l) = self.look(k, 0) { (opacity, dash[1]) = (l.opacity, l.dash); }
+            // 途中の形の絵が増えすぎないように、濃さは 10、線は 24 くらいの段にそろえる
+            (opacity, dash[1]) = ((opacity * 10.0).round() / 10.0, dash[1].round());
             // CSS で消してある線（決まる前のチェックなど）は描かない
-            if self.css.style(&self.tree, k, 0, &base).is_some_and(|s| s.opacity == 0.0) { continue; }
+            if opacity <= 0.0 { continue; }
+            let part = opacity < 1.0 || dash[1] != 0.0;
+            if part { out.push_str(&format!("<g opacity=\"{opacity}\"")); }
+            if part && dash[1] != 0.0 { out.push_str(&format!(" stroke-dasharray=\"{0}\" stroke-dashoffset=\"{1}\"", dash[0], dash[1])); }
+            if part { out.push('>'); }
             self.svg(k, false, 0.0, out);
+            if part { out.push_str("</g>"); }
         }
         if turn != 0.0 && view.len() == 4 { out.push_str("</g>"); }
         out.push_str(&format!("</{}>", self.tree.get(id).unwrap().name));
@@ -982,3 +1026,45 @@ impl Host for Page {
     }
 }
 pub fn clip_of(a: [f32; 4], b: [f32; 4]) -> [f32; 4] { cross(a, b) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn node(i: u32, tag: &str, attrs: &str, kids: &str) -> String { format!(r#"{{"i":{i},"t":"{tag}","a":{{{attrs}}},"c":[{kids}]}}"#) }
+    /// 入れ子の箱を1列に並べた画面。最後の箱だけ、あとから印（attrs）を変えて動きを見る
+    fn page(outer: &str, tag: &str, attrs: &str) -> Page {
+        let mut p = Page::new((1280.0, 800.0), 1.0);
+        p.commit(&format!(r#"{{"n":[{},{},{},{},{{"i":5,"x":"あと3日の会社"}}],"g":[],"f":0,"root":1}}"#, node(1, "html", "", "2"), node(2, "body", "", "3"), node(3, "div", outer, "4"), node(4, tag, attrs, "5")));
+        p.ready();
+        p
+    }
+    fn change(p: &mut Page, tag: &str, attrs: &str) {
+        p.commit(&format!(r#"{{"n":[{}],"g":[],"f":0,"root":1}}"#, node(4, tag, attrs, "5")));
+        p.ready();
+    }
+    /// コマを進めながら、最後の箱の値を集める
+    fn film(p: &mut Page, n: usize, see: impl Fn(&Page) -> f32) -> Vec<f32> {
+        (0..n).map(|_| { p.play(1.0 / 60.0); p.resolve(); see(p) }).collect()
+    }
+    #[test]
+    fn 待つ幕は薄くなり終わるまで見えている() {
+        let mut p = page("", "div", r#""id":"busy","class":"on""#);
+        film(&mut p, 30, |_| 0.0);
+        change(&mut p, "div", r#""id":"busy""#);
+        let a = film(&mut p, 30, |p| { let g = &p.geo[p.cell(4).unwrap()]; if g.keep { g.alpha } else { -1.0 } });
+        assert!(a[1] > 0.6 && a[1] < 1.0 && a[5] > 0.0 && a[5] < a[1], "{a:?}");
+        // 終わったら、見せておく印も外れる
+        assert_eq!(a[29], -1.0);
+    }
+    #[test]
+    fn 検索のしずくは少しずつ芽吹く() {
+        let mut p = page(r#""class":"qfield""#, "button", r#""class":"qbud","aria-pressed":"false""#);
+        let wide = |p: &Page| p.rect_of(4).unwrap()[2];
+        let shut = wide(&p);
+        change(&mut p, "button", r#""class":"qbud","aria-pressed":"true""#);
+        let a = film(&mut p, 90, wide);
+        let open = a[89];
+        assert!(shut < 1.0 && open > 40.0, "{shut} {open}");
+        assert!(a.iter().filter(|w| **w > shut + 1.0 && **w < open - 1.0).count() >= 4, "{a:?}");
+    }
+}

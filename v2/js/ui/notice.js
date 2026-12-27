@@ -136,11 +136,11 @@ export function spinHide() {
 
 export function busy(on) {
   const el = document.getElementById('busy');
-  if (el) el.style.display = on ? 'flex' : 'none';
+  if (el) el.classList.toggle('on', !!on);
 }
 export function isBusy() {
   const el = document.getElementById('busy');
-  return !!el && el.style.display === 'flex';
+  return !!el && el.classList.contains('on');
 }
 
 export function clearNoticeTimers() {

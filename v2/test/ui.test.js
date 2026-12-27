@@ -2247,6 +2247,41 @@ test('終了・見送りを開け閉めしても、上に並ぶ欄のタイル�
   R.stop();
 });
 
+test('起動の幕は、ガラスの用意を待ってから外す。用意が終わらなくても0.5秒で外し、止めたあとは動かさない', async () => {
+  const R = await boot();
+  /* jsdom ではガラスが描けないと分かった時点で、すぐ外す */
+  await until(() => !R.$('#splash') || R.$('#splash').classList.contains('gone'), 400);
+  await until(() => !R.$('#splash'), 1500);
+  assert.equal(R.$('#splash'), null);
+  R.stop();
+  const src = fs.readFileSync(path.join(__dirname, '..', 'js', 'main.js'), 'utf8');
+  assert.match(src, /SPLASH_WAIT_MS = 500;/);
+  assert.match(src, /setTimeout\(off, glass \? SPLASH_WAIT_MS : 0\)/);
+});
+
+test('終了の欄は薄くなってから閉じる。閉じかけで開き直したら、同じ行のまま開いて消えない', async () => {
+  const R = await boot();
+  const rows = () => R.$$('.lane[data-lane="end"] > .rows');
+  const push = () => R.click('[data-act="toggle-lane"][data-v="end"]');
+  push();
+  const box = rows()[0];
+  /* 動きを出せるブラウザと同じ道を通す */
+  box.animate = () => {};
+  push();
+  assert.equal(rows()[0], box);
+  assert.ok(box.classList.contains('acc-out'));
+  assert.equal(R.$('[data-act="toggle-lane"][data-v="end"]').getAttribute('aria-expanded'), 'false');
+  push();
+  assert.equal(rows().length, 1);
+  assert.equal(box.classList.contains('acc-out'), false);
+  await new Promise((r) => setTimeout(r, 260));
+  assert.equal(rows().length, 1);
+  push();
+  await until(() => rows().length === 0, 1000);
+  assert.equal(rows().length, 0);
+  R.stop();
+});
+
 test('選んである「すべて」をもう一度押しても、入場の動きを流し直さない', async () => {
   const R = await boot();
   const moving = () => ['filt-in', 'filt-in-b'].some((k) => R.$('.lanes').classList.contains(k));

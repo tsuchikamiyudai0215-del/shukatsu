@@ -3,7 +3,7 @@
  * 状態の判断は Domain.viewStatus に任せる（締切を過ぎた対応中は結果待ちに入る）。
  */
 import { html, join, setHtml } from '../html.js';
-import { ui, saveUi } from '../state.js';
+import { ui, saveUi, reduced } from '../state.js';
 import * as store from '../store.js';
 import { isLocal } from '../prefs.js';
 import { enabled as syncOn } from '../sync/engine.js';
@@ -25,6 +25,8 @@ const LANES = [
 ];
 /* 切り替えたときに浮き上がらせるタイルの数。スマホの1画面に見えるのはこのくらい */
 const MOVE_ROWS = 10;
+/* 終了・見送りの欄を閉じる動きの長さ（app.css の accRowsOut と同じ） */
+const ACC_OUT_MS = 160;
 const LANE_OF = { todo: 'todo', waiting: 'wait', offer: 'offer', joined: 'fixed', failed: 'end', skipped: 'skip' };
 
 export function termCompanies() {
@@ -416,7 +418,8 @@ export function syncCollapsibleLane(k) {
   const t = btn.querySelector('.acc-t');
   if (t) t.textContent = `${meta.lab} ${list.length}件`; else btn.textContent = `${meta.lab} ${list.length}件`;
   btn.setAttribute('aria-expanded', open ? 'true' : 'false');
-  const existing = lane.querySelector('.rows');
+  /* 閉じる動きの途中（acc-out）の行は、もう無いものとして扱う。途中で開き直したら、同じ行をそのまま使う */
+  const existing = lane.querySelector('.rows:not(.acc-out)');
   if (open && !existing) {
     let wrap = col.built && col.built[k];
     if (!wrap) {
@@ -428,13 +431,21 @@ export function syncCollapsibleLane(k) {
       if (col.built) col.built[k] = wrap;
     }
     /* 開いたときだけ、行が上から流れ込む（Accordion）。動きが終わったら印を外して、次に開いたときもまた流す */
+    wrap.classList.remove('acc-out');
     wrap.classList.add('acc-in');
     wrap.addEventListener('animationend', () => wrap.classList.remove('acc-in'), { once: true });
     lane.appendChild(wrap);
   } else if (!open && existing) {
     if (col.built) col.built[k] = existing;
     else collectLogos(existing);
-    existing.remove();
+    /* 開くときと同じく、上へ引っ込みながら薄くなってから外す。1コマで消すと、下の欄だけが急に飛んで見える */
+    const gone = () => existing.remove();
+    if (reduced() || !existing.animate) gone();
+    else {
+      existing.classList.remove('acc-in');
+      existing.classList.add('acc-out');
+      setTimeout(() => { if (existing.classList.contains('acc-out')) { existing.classList.remove('acc-out'); gone(); } }, ACC_OUT_MS);
+    }
   }
   view._lastHtml = '';
   view._animRows = null;

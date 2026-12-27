@@ -143,17 +143,29 @@ function focusBack() {
   if (el && (!at || at === document.body)) el.focus({ preventScroll: true });
 }
 
+/* 今のコマを描き終えてから動かす */
+function afterPaint(fn) {
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => setTimeout(fn, 0));
+  else setTimeout(fn, 0);
+}
+
+/* ガラスの用意。幕を外す所と、画面部品の先読みの両方から呼ぶので、1回だけ始めて同じ返事を返す */
+let glassUp = null;
+function loadGlass() {
+  if (!glassUp) glassUp = import('./ui/glass.js').then((m) => m.startGlass()).catch(() => false);
+  return glassUp;
+}
+
 /* glassOnly は最初の画面のとき。ログインするかどうかを選ぶまで、詳細などの部品は使わない */
 function warmViewsAfterPaint(glassOnly) {
   return new Promise((resolve) => {
     /* 初回描画の直後に画面部品とガラスを並列で読み込み始める（ガラスの並列シェーダーリンクも同時に進め、完了は app.ready で待たない） */
     const go = () => {
-      import('./ui/glass.js').then((m) => m.startGlass()).catch(() => {});
+      loadGlass();
       if (glassOnly) { resolve(); return; }
       Promise.all([loadDetail(), loadAdd(), loadSearch(), loadSetup()]).then(() => resolve(), () => resolve());
     };
-    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => setTimeout(go, 0));
-    else setTimeout(go, 0);
+    afterPaint(go);
   });
 }
 
@@ -267,11 +279,27 @@ function listen(target, type, fn, opts) {
 // 描く
 // ============================================================
 
-function hideSplash() {
+/* ガラスを待って幕を残しておく長さの上限。間に合わない端末では、ガラスが付く前の見た目のまま先に見せる */
+const SPLASH_WAIT_MS = 500;
+
+/* 起動の幕を薄くして外す。glass を渡すと、ガラスが描けてから外す。先に外すと、ガラスの無い見た目（白い札や灰色の板）が
+   ちらっと出て、ガラスが付いた瞬間に画面じゅうの色が変わって見える */
+function hideSplash(glass) {
   if (booted) return;
   booted = true;
   const el = document.getElementById('splash');
-  if (el) { el.classList.add('gone'); clearTimeout(splashTimer); splashTimer = setTimeout(() => { splashTimer = 0; el.remove(); }, 340); }
+  if (!el) return;
+  clearTimeout(splashTimer);
+  const wait = splashTimer = setTimeout(off, glass ? SPLASH_WAIT_MS : 0);
+  if (glass) afterPaint(() => loadGlass().then(() => afterPaint(off)));
+  else off();
+  function off() {
+    /* 時間切れで先に外したあとや、アプリを止めたあとに、もう一度は動かさない */
+    if (splashTimer !== wait) return;
+    clearTimeout(wait);
+    el.classList.add('gone');
+    splashTimer = setTimeout(() => { splashTimer = 0; el.remove(); }, 340);
+  }
 }
 
 /* 同期が止まっているときは、一覧の上の人のアイコンに印を付ける。開かないと気付けないため */
@@ -585,7 +613,7 @@ async function boot() {
   if (needWelcome()) {
     note('起動', 'はじめて');
     await showWelcome();
-    hideSplash();
+    hideSplash(true);
     /* 待たない。連携リンクで開いたときの確かめを、すぐ出せるように */
     warmViewsAfterPaint(true);
     return;
@@ -604,7 +632,7 @@ async function boot() {
   if (cached) {
     /* 控えの描画を待たずに裏の取得を先に出し、描画と通信を並べて進める */
     const syncing = refresh(false);
-    hideSplash();
+    hideSplash(true);
     renderAll(true);
     await Promise.all([syncing, warmViewsAfterPaint()]);
     return;
@@ -617,7 +645,7 @@ async function boot() {
   try {
     await store.refresh();
     lastFetch = Date.now();
-    hideSplash();
+    hideSplash(true);
     renderAll(true);
     /* 控えが無い起動でも、前に送れなかった操作があれば送り直す */
     const n = store.replayOutbox();
@@ -640,7 +668,7 @@ async function bootLocal() {
   } catch (e) { showLoadError(e); return; }
   lastFetch = Date.now();
   note('起動', '端末内 ' + store.companies().length + '社');
-  hideSplash();
+  hideSplash(true);
   renderAll(true);
   /* 送れなかった操作の送り直しは、ほかの端末の変更を取り込んだあとで（refresh の中）。先に送ると、古い画面での操作が勝ってしまう */
   if (sync.enabled()) { await Promise.all([refresh(false), warmViewsAfterPaint()]); return; }

@@ -1,9 +1,9 @@
 //! 画面（page.rs）を、GPU が描ける四角・文字・ガラスの列に直す係。
-use crate::css::{Align, Flow, Paint, Rgba, Style, White, over};
+use crate::css::{Align, Flow, Paint, Rgba, Shadow, Style, White, over};
 use crate::gfx::{Glass, Pic, Scene, Shape, Step};
 use crate::glass;
 use crate::layout::What;
-use crate::page::{Look, Op, Page, clip_of};
+use crate::page::{Look, Op, Page, clip_of, mix};
 use crate::text::Placed;
 use crate::tree::{F_CARD, F_CHIPROW, F_CRISP_SVG, F_GMENU, F_MUTED, F_ON, F_ROW, F_SHEET, F_SIDE, F_TAB_OR_RADIO, F_WHEEL, Kind};
 
@@ -36,12 +36,12 @@ fn blank() -> Shape { bytemuck::Zeroable::zeroed() }
 
 /// 動いていない箱で Look::of(&style)（背景 Vec の複製）を省くための参照ビュー
 #[derive(Clone, Copy)]
-struct ViewLook<'a> { color: Rgba, bg: &'a [Paint], edge: Rgba }
+struct ViewLook<'a> { color: Rgba, bg: &'a [Paint], edge: Rgba, shadow: &'a [Shadow], sheen: f32 }
 impl<'a> ViewLook<'a> {
     fn new(style: &'a Style, anim: Option<&'a Look>) -> Self {
         match anim {
-            Some(l) => Self { color: l.color, bg: &l.bg, edge: l.edge },
-            None => Self { color: style.color, bg: &style.bg, edge: style.border_color[0] },
+            Some(l) => Self { color: l.color, bg: &l.bg, edge: l.edge, shadow: &l.shadow, sheen: l.sheen },
+            None => Self { color: style.color, bg: &style.bg, edge: style.border_color[0], shadow: &style.shadow, sheen: style.sheen_at },
         }
     }
 }
@@ -262,7 +262,7 @@ impl Page {
             pen.top = g.top.map(|[a, b, m]| [a * self.s, b * self.s, m]);
             // 見えていない箱は組み立てない。何社あっても重さが変わらないようにする
             let far = r[0] > edge.0 + 60.0 || r[1] > edge.1 + 60.0 || r[0] + r[2] < -60.0 || r[1] + r[3] < -60.0;
-            if !g.seen() || far || !self.l.cells[i].style.shown {
+            if !g.seen() || far || !(self.l.cells[i].style.shown || g.keep) {
                 // 見えない板でも、つまみの記録は始めと終わりをそろえておく
                 if pseudo == 0 && self.lenses.contains_key(&node) { tracks.push(Track { host: node, items: Vec::new(), fills: Vec::new() }); }
                 continue;
@@ -341,6 +341,28 @@ impl Page {
         let label = c.label;
         // 端の1行をぼかさず重ねるだけの影。数字を少し厚く見せる
         if let Some((dy, sc)) = style.text_shadow && sc[3] > 0.0 { pen.text(Placed { id: label, ..put(dy * s, sc) }, w, h); }
+        // 文字の上を流れる光の帯。文字は1つの色でしか描けないので、縦に細く切って、帯のかかる所だけ色を変える
+        if let Some(stops) = &style.sheen && let Some(&host) = self.l.of.get(&c.node) {
+            let b = self.geo[host].r;
+            // 塗りは箱の3倍の幅（app.css の 300%）。置く位置 p は、100% で右の端どうし、0% で左の端どうしがそろう
+            let (left, wide) = ((b[0] - 2.0 * b[2] * look.sheen) * s, 3.0 * b[2] * s);
+            let at = |x: f32| {
+                let t = (x - left) / wide;
+                let i = stops.partition_point(|a| a.0 <= t);
+                if i == 0 { stops[0].1 } else if i == stops.len() { stops[i - 1].1 } else { let (a, b) = (stops[i - 1], stops[i]); mix(a.1, b.1, (t - a.0) / (b.0 - a.0).max(1e-6)) }
+            };
+            let (mut from, end) = (x.floor(), (x + w).ceil());
+            while from < end {
+                // 同じ色が続く所は、まとめて1回で描く
+                let color = at(from + 2.0);
+                let mut to = from + 4.0;
+                while to < end && at(to + 2.0) == color { to += 4.0; }
+                let cut = [clip[0].max(from), clip[1], clip[2].min(to), clip[3]];
+                if cut[2] > cut[0] { pen.text(Placed { id: label, clip: cut, ..put(0.0, color) }, w, h); }
+                from = to;
+            }
+            return;
+        }
         pen.text(Placed { id: label, ..put(0.0, look.color) }, w, h);
     }
 
@@ -392,7 +414,7 @@ impl Page {
         let on = c.node_flags & F_ON != 0;
 
         // 影は、板そのものの外側だけに出る
-        for sh in st.shadow.iter().filter(|x| !x.inset && x.color[3] > 0.0) {
+        for sh in look.shadow.iter().filter(|x| !x.inset && x.color[3] > 0.0) {
             let e = sh.spread * s;
             let r = [rect[0] - e, rect[1] - e, rect[2] + 2.0 * e, rect[3] + 2.0 * e];
             if r[2] <= 0.0 || r[3] <= 0.0 { continue; }
@@ -425,7 +447,7 @@ impl Page {
         let mut rings = std::mem::take(&mut pen.rings);
         rings.clear();
         let (mut top, mut hair) = (0.0, 0.0);
-        for sh in st.shadow.iter().filter(|x| x.inset && x.color[3] > 0.0) {
+        for sh in look.shadow.iter().filter(|x| x.inset && x.color[3] > 0.0) {
             // 広がりがマイナスの内側の影は、app.css の --hair（上下の辺だけの細い線）
             if sh.spread < 0.0 { hair = glass::HAIR; } else if sh.spread > 0.0 { rings.push(((sh.spread * s).max(0.5), sh.color)); } else if sh.x != 0.0 { pen.shape(Shape { rect: [rect[0], rect[1], sh.x.abs() * s, rect[3]], c0: fade(sh.color, a), c1: fade(sh.color, a), ..base }); } else { top = sh.color[3]; }
         }

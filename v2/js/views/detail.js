@@ -373,6 +373,8 @@ export function sideEmpty() {
   const el = document.getElementById('side');
   if (!el) return;
   el.dataset.id = '';
+  /* もう出ているなら触らない。作り直すと、一覧のタブを切り替えるたびに案内まで薄く出直す */
+  if (el.querySelector('#sideEmpty')) return;
   setHtml(el, html`<div id="sideEmpty"><div style="font-size:22px;font-weight:700;letter-spacing:.2em;color:rgba(255,255,255,.14)">就活</div><div>左の一覧から会社を選ぶと<br>ここに詳細が出ます。</div></div>`);
 }
 
