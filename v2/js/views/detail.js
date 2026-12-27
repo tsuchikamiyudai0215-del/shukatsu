@@ -282,7 +282,7 @@ function settingsHtml(c) {
 /* 予定の種別は候補から選び、無ければ「自分で入力…」で名前を付ける（入れた名前は次から候補に出る） */
 const KIND_OWN = '__own';
 
-function eventsTab(c, now, rawEvs) {
+function eventsTabParts(c, now, rawEvs) {
   const evs = (rawEvs || store.eventsOf(c.id)).slice().sort(byStart);
   /* 登録済みの予定。1件を1行にし、左に残り日数、右に削除 */
   const list = evs.length ? evs.map((ev) => {
@@ -292,10 +292,15 @@ function eventsTab(c, now, rawEvs) {
   }) : html`<div class="ig-body inote">予定はまだありません。</div>`;
   /* 追加の欄。終日・連日は手本（iPhone の設定）と同じ切り替えスイッチにする */
   const add = html`<div class="ig-body">${selectBox({ id: 'evKind', opts: eventKindOptionsHtml(), label: eventKindPalette()[0] || '', name: '種別', change: 'evkind-pick' })}<div id="evKindOwnWrap" style="display:none"><input class="f" id="evKindOwn" placeholder="例：リクルーター面談"></div></div><label class="ig-row ichk"><span>終日（時刻を使わない）</span><input type="checkbox" class="sw" id="evAll" data-change="allday"></label><div class="ig-body"><div class="ilab" id="evAtLab">開始日時</div>${dtField('evAt', '', '10:00', false, { quick: 'event' })}<div class="ilab" id="evEndLab" style="margin-top:14px">終了日時（任意）</div>${dtField('evEnd', '', '17:00', false, { quick: 'end:evAt', optional: true })}</div><label class="ig-row ichk" id="evDailyWrap"><span>毎日この時間帯（連日）</span><input type="checkbox" class="sw" id="evDaily"></label><div class="ig-body"><input class="f" id="evPlace" placeholder="場所・オンラインURL" style="margin:0"></div>${rowBtn('add-event', '予定を追加する', 'blue strong')}`;
-  return html`${section('day', 'var(--go)', '予定', list)}${section('plus', 'var(--blue)', '予定を追加', add)}`;
+  return [section('day', 'var(--go)', '予定', list), section('plus', 'var(--blue)', '予定を追加', add)];
 }
 
-function routeTab(c) {
+function eventsTab(c, now, rawEvs) {
+  const [listSec, addSec] = eventsTabParts(c, now, rawEvs);
+  return html`${listSec}${addSec}`;
+}
+
+function routeTabParts(c) {
   const rt = Domain.routeOf(c), cur = Domain.position(c);
   /* ⊖ で削除、段階名を押すと現在地、≡ をつかんで並べ替え（左右のスワイプでも削除）。ボタンは行ごとに2つだけにする */
   const row = (s, i) => html`<div class="rrow${cur === s ? ' cur' : ''}" data-i="${i}"><button class="rminus" data-act="route-rm" data-v="${i}" aria-label="${s}を削除"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9.2"/><path d="M7.5 12h9" stroke-linecap="round"/></svg></button><button class="rname" data-act="route-cur" data-v="${i}">${s}${cur === s && html`<span class="rcur">現在</span>`}</button><span class="rgrip" aria-label="${s}を並べ替え"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 8h14M5 12h14M5 16h14"/></svg></span></div>`;
@@ -316,7 +321,15 @@ function routeTab(c) {
     return html`${box}${gi < all.length - 1 && joint(start - 1)}`;
   });
   const add = html`<div class="ig-body"><div class="ilab">よくある段階から選ぶ</div><div style="display:flex;gap:8px">${selectBox({ id: 'addStage', opts: stageOptionsHtml(), label: stagePalette()[0] || '', name: '段階', style: 'flex:1 1 0;min-width:0' })}<button class="gh" style="padding:0 18px;color:var(--text)" data-act="route-add">追加</button></div><div class="ilab" style="margin-top:14px">自分で名前を付けて追加</div><div style="display:flex;gap:8px"><input class="f" style="flex:1 1 0;min-width:0;margin:0" id="newStage" placeholder="例：リクルーター面談" data-enter="route-custom"><button class="gh" style="padding:0 18px;color:var(--text)" data-act="route-custom">追加</button></div></div>`;
-  return html`${section('flag', 'var(--go)', '進み具合', html`<div class="ig-body">${railHtml(c)}</div>`)}${section('list', 'var(--blue)', '選考ルート', html`<div class="ig-body"><div class="rlist">${gates}</div></div>`)}${historyHtml(c)}${section('plus', 'var(--n-7)', '段階を追加', add)}`;
+  return [
+    html`${section('flag', 'var(--go)', '進み具合', html`<div class="ig-body">${railHtml(c)}</div>`)}${section('list', 'var(--blue)', '選考ルート', html`<div class="ig-body"><div class="rlist">${gates}</div></div>`)}`,
+    html`${historyHtml(c)}${section('plus', 'var(--n-7)', '段階を追加', add)}`
+  ];
+}
+
+function routeTab(c) {
+  const [top, tail] = routeTabParts(c);
+  return html`${top}${tail}`;
 }
 
 function tabParts(c, now, nowDate, st, evs, skipSettings) {
@@ -714,19 +727,48 @@ export const detailActions = {
       const nowDate = new Date(now);
       const st = Domain.viewStatus(c, nowDate);
       const evs = store.eventsOf(c.id);
-      const tp = tabParts(c, now, nowDate, st, evs, false);
-      setHtml(pane, tp.pane);
       const card = r.classList.contains('card') ? r : r.querySelector('.card');
-      if (card) {
-        /* 見出し HTML の中身は選んだタブの class="on" しか変わらないので、見出し全体を組み直さずに控えだけ合わせる */
-        card._headHtml = card._headHtml
-          ? card._headHtml.replace(/(data-act="tab" data-v="([^"]+)" class=")[^"]*"/g, (_, pre, v) => pre + (v === ui.tab ? 'on' : '') + '"')
-          : headInnerHtml(c, st, evs.length).s;
-        card._paneHtml = tp.pane.s;
-        card._infoTopHtml = tp.top ? tp.top.s : '';
-        card._setKey = tp.setKey;
+      const canStageTab = typeof pane.animate === 'function' && typeof requestAnimationFrame === 'function';
+      if (canStageTab && (ui.tab === 'route' || ui.tab === 'events')) {
+        /* タブ切替の1コマ目は上側セクションだけを描き、画面下側の追加フォーム・履歴は次コマへ分けて初回レイアウトを軽くする */
+        const tabName = ui.tab;
+        const [topH, tailH] = tabName === 'route' ? routeTabParts(c) : eventsTabParts(c, now, evs);
+        setHtml(pane, topH);
+        if (card) {
+          card._headHtml = card._headHtml
+            ? card._headHtml.replace(/(data-act="tab" data-v="([^"]+)" class=")[^"]*"/g, (_, pre, v) => pre + (v === tabName ? 'on' : '') + '"')
+            : headInnerHtml(c, st, evs.length).s;
+          card._paneHtml = '';
+          card._infoTopHtml = '';
+          card._setKey = '';
+        }
+        if (tabName === 'route') bindReorder(pane.querySelector('.rlist'), { onMove: moveStage, onRemove: removeStageAt });
+        const id = c.id;
+        detailChunkRaf = requestAnimationFrame(() => {
+          detailChunkRaf = 0;
+          detailChunkTimer = setTimeout(() => {
+            detailChunkTimer = 0;
+            if (!pane.isConnected || pane.closest('.sheet.out') || ui.openId !== id || ui.tab !== tabName) return;
+            const tmp = document.createElement('div');
+            setHtml(tmp, tailH);
+            while (tmp.firstChild) pane.appendChild(tmp.firstChild);
+            if (card) card._paneHtml = topH.s + tailH.s;
+          }, 0);
+        });
+      } else {
+        const tp = tabParts(c, now, nowDate, st, evs, false);
+        setHtml(pane, tp.pane);
+        if (card) {
+          /* 見出し HTML の中身は選んだタブの class="on" しか変わらないので、見出し全体を組み直さずに控えだけ合わせる */
+          card._headHtml = card._headHtml
+            ? card._headHtml.replace(/(data-act="tab" data-v="([^"]+)" class=")[^"]*"/g, (_, pre, v) => pre + (v === ui.tab ? 'on' : '') + '"')
+            : headInnerHtml(c, st, evs.length).s;
+          card._paneHtml = tp.pane.s;
+          card._infoTopHtml = tp.top ? tp.top.s : '';
+          card._setKey = tp.setKey;
+        }
+        bindReorder(pane.querySelector('.rlist'), { onMove: moveStage, onRemove: removeStageAt });
       }
-      bindReorder(pane.querySelector('.rlist'), { onMove: moveStage, onRemove: removeStageAt });
       /* 中身が横から入る動きを流し直す。swap と swap-b を交互に付ける（app.css） */
       /* 保存で描き直したときに付けた「動かさない」（animation:none）は外す。残っているとタブの動きも止まる */
       pane.style.animation = '';
