@@ -229,16 +229,21 @@ export function renderData(msg) {
         dataChunkTimer = setTimeout(() => { dataChunkTimer = 0; fn(); }, 0);
       });
     };
-    nextFrame(() => {
+    const queue = [placeSection, extSection, backupSection, aboutSection];
+    let focused = false;
+    const pump = () => {
       if (!openedBox.isConnected || dataBody() !== openedBox) return;
-      appendPart(html`${placeSection()}${extSection()}`);
-      const head = move && document.querySelector('#sheet .dhead');
-      if (head) head.focus({ preventScroll: true });
-      nextFrame(() => {
-        if (!openedBox.isConnected || dataBody() !== openedBox) return;
-        appendPart(html`${backupSection()}${aboutSection()}`);
-      });
-    });
+      if (!focused) {
+        focused = true;
+        /* DOM を追加する前に既存の .dhead へフォーカスを移し、追加直後の強制レイアウトを避ける */
+        const head = move && document.querySelector('#sheet .dhead');
+        if (head) head.focus({ preventScroll: true });
+      }
+      const fn = queue.shift();
+      if (fn) appendPart(fn());
+      if (queue.length) nextFrame(pump);
+    };
+    nextFrame(pump);
     return;
   }
   const body = html`${msg && html`<div class="setupErr" role="alert">${msg}</div>`}${syncSection()}${placeSection()}${extSection()}${backupSection()}${aboutSection()}`;
