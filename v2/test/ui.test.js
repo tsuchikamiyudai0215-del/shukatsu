@@ -1488,6 +1488,62 @@ test('設定：削除は1回の確認で、つまみを右端まで引いたと�
   R.stop();
 });
 
+/* 「戻る」を呼んだ回数を数える。ブラウザは呼んだ回数だけ戻るが、jsdom は続けて呼ぶと1回分にまとめてしまい、
+   戻った先を見ても戻りすぎに気付けない */
+function countBacks(R) {
+  const back = R.w.history.back.bind(R.w.history);
+  const seen = { n: 0 };
+  R.w.history.back = () => { seen.n++; back(); };
+  seen.closed = async () => { await until(() => !R.$('#sheet .sheet')); await sleep(100); };   // 遅れて呼ぶ分まで待つ
+  return seen;
+}
+
+test('スマホで会社を消しても、戻るのは1回だけ（アプリの前に見ていたページまで戻らない）', async () => {
+  const R = await boot();
+  const backs = countBacks(R);
+  R.click(`.row[data-id="${R.ids.b}"]`);
+  R.w.confirm = () => true;
+  R.click('#sheet [data-act="delete-company"]');
+  await until(() => !R.rows().includes('ビー銀行'));
+  await backs.closed();
+  assert.equal(backs.n, 1);
+  /* 次に開いたシートも、ふつうに開いて閉じられる */
+  R.click(`.row[data-id="${R.ids.a}"]`);
+  assert.ok(R.$('#sheet .card.detail'));
+  R.click('#sheet [data-act="close-detail"]');
+  await backs.closed();
+  assert.equal(backs.n, 2);
+  R.stop();
+});
+
+test('スマホのシートは、閉じるが続けて呼ばれても戻るのは1回だけ', async () => {
+  const R = await boot();
+  const backs = countBacks(R);
+  const { closeSheet, closeThen } = await import(pathToFileURL(path.join(__dirname, '../js/ui/sheet.js')).href);
+  const open = () => R.click(`.row[data-id="${R.ids.a}"]`);
+  open();
+  const x = R.$('#sheet [data-act="close-detail"]');
+  x.click();
+  x.click();
+  await backs.closed();
+  assert.equal(backs.n, 1);
+  /* 閉じている途中に、閉じ終わってから次へ進む処理（検索の候補など）が来たとき。逆の順でも同じ */
+  let after = 0;
+  open();
+  closeSheet();
+  closeThen(() => { after++; });
+  await until(() => after === 1);
+  await backs.closed();
+  assert.equal(backs.n, 2);
+  open();
+  closeThen(() => { after++; });
+  closeSheet();
+  await until(() => after === 2);
+  await backs.closed();
+  assert.equal(backs.n, 3);
+  R.stop();
+});
+
 test('予定タブ：残り日数つきの一覧、追加（終日・連日・場所）、削除', async () => {
   const R = await boot();
   R.click(`.row[data-id="${R.ids.b}"]`);

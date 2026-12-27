@@ -8,7 +8,7 @@
 import { setHtml } from '../html.js';
 import { isWide } from '../state.js';
 
-const st = { pushed: false, locked: false, lockY: 0, dismissing: false, closeTimer: 0, actTimer: 0, dismissTimer: 0, thenTimer: 0, thenFallback: 0, thenPop: null, raf1: 0, raf2: 0, downOnBackdrop: false, onClosed: null };
+const st = { pushed: false, leaving: 0, locked: false, lockY: 0, dismissing: false, closeTimer: 0, actTimer: 0, dismissTimer: 0, thenTimer: 0, thenFallback: 0, thenPop: null, raf1: 0, raf2: 0, downOnBackdrop: false, onClosed: null };
 
 function box() { return document.getElementById('sheet'); }
 
@@ -85,10 +85,24 @@ function opened() {
   bindGesture();
 }
 
+/* 積んだ履歴を1つ戻す。戻り終わり（popstate）は少し遅れて届くので、それまでに重ねて呼ばれても1回しか戻らない。
+   会社を消したときのように、描き直しと処理の両方が閉じようとすることがあり、2回戻るとアプリの前に見ていたページへ出てしまう。
+   届かなかったときに閉じられなくならないよう、時間でも解く */
+function goBack() {
+  if (st.leaving) return;
+  st.leaving = setTimeout(() => { st.leaving = 0; }, 700);
+  window.history.back();
+}
+
+function arrived() {
+  clearTimeout(st.leaving);
+  st.leaving = 0;
+}
+
 /* 閉じる。履歴を積んでいれば戻る操作で閉じ、popstate で後片付けする */
 export function closeSheet() {
   if (!isSheetOpen()) return;
-  if (!isWide() && st.pushed) { window.history.back(); return; }
+  if (!isWide() && st.pushed) { goBack(); return; }
   closeOverlay();
 }
 
@@ -136,7 +150,7 @@ export function closeThen(fn) {
     st.thenPop = after;
     window.addEventListener('popstate', after);
     st.thenFallback = setTimeout(after, 700);
-    window.history.back();
+    goBack();
     return;
   }
   clearPendingTimers();
@@ -248,7 +262,7 @@ function bindGesture() {
     clearTimeout(st.dismissTimer);
     st.dismissTimer = setTimeout(() => {
       st.dismissTimer = 0;
-      if (!isWide() && st.pushed) window.history.back();
+      if (!isWide() && st.pushed) goBack();
       else closeOverlay();
     /* 暗幕が薄くなり終わる（0.14秒待って0.16秒）まで待つ。早く消すと、暗幕が途中でぷつっと消える */
     }, 300);
@@ -258,7 +272,9 @@ function bindGesture() {
 /* 始めるときに1回呼ぶ。止めるための関数を返す */
 export function initSheet(onClosed) {
   st.pushed = false; st.locked = false; st.dismissing = false; st.onClosed = onClosed;
+  arrived();
   const onPop = () => {
+    arrived();
     st.pushed = false;
     if (isSheetOpen()) closeOverlay();
   };
@@ -275,6 +291,7 @@ export function initSheet(onClosed) {
   return () => {
     clearPendingTimers();
     stopOpen();
+    arrived();
     window.removeEventListener('popstate', onPop);
     b.removeEventListener('pointerdown', onDown, true);
     b.removeEventListener('click', onClick);
