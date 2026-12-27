@@ -68,7 +68,7 @@
      丸い端の部品（ピル・丸）は --r-chip で、corner-shape:round のまま。
      中に入れる部品の丸みは「外の丸み − 外の内側の余白」にして、外と内の角の中心をそろえる（同心）。
      ただし小さすぎると角ばって見えるので、--r-min より小さくはしない */
-  /* 一覧の行と、幅いっぱいのカード（次の締切・記録・空の案内）・詳細などの板・検索。iPhone のウィジェットと同じ丸さ。
+  /* 一覧の行と、幅いっぱいのカード（次の締切・記録・空の案内）・詳細などの板・検索・確認の小窓・開いた一覧。iPhone のウィジェットと同じ丸さ。
      角の形が効くブラウザでは、同じ丸さに見える squircle の大きさに替える（下の corner-shape の一覧の所） */
   --r-tile:26px;
   --r-widget:30px;
@@ -85,8 +85,6 @@
   /* squircle（superellipse(2)）は同じ半径でも角の近くまで直線が伸びて、丸より尖って見える。
      角の形が効くブラウザでだけ、板と同心の大きさに替える（ファイルの最後で使う） */
   --r-in-sheet-sq:calc(var(--r-widget) - var(--pad-sheet));
-  /* リールの板：中の丸いボタン（半径 20px・すき間 11px）と同心に見える大きさ */
-  --r-float-sq:46px;
   /* まとまりとまとまりの間（上の帯と次の締切など）。iPhone の設定の段落の間くらい */
   --gap-section:22px;
   /* 詳細のタブの溝の高さ（つまみ 39px ＋ 下の 2px）。下の欄はこの分だけタブの裏へ伸ばす */
@@ -1255,7 +1253,7 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 .dlgwrap{position:fixed;inset:0;z-index:var(--z-dialog);display:flex;align-items:center;justify-content:center;
   padding:24px 20px calc(24px + env(safe-area-inset-bottom))}
 .dlgveil{position:absolute;inset:0;background:rgba(0,0,0,.55);animation:glassFade .2s var(--ease) both}
-.dlg{position:relative;width:100%;max-width:360px;padding:24px var(--pad-card) var(--pad-card);border-radius:var(--r-card);
+.dlg{position:relative;width:100%;max-width:360px;padding:24px var(--pad-card) var(--pad-card);border-radius:var(--r-widget);
   border:1px solid transparent;background:var(--panel) padding-box;box-shadow:var(--hair),var(--glass-drop-lg);
   animation:dlgIn .45s var(--spring) both}
 /* 少し大きく出て、落ち着く（ライブラリの Dialog：「サイズを少し越えてから止まる」） */
@@ -1270,7 +1268,7 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 .dlg-m{font-size:14px;line-height:var(--lh-body);white-space:pre-line;text-align:center;overflow-wrap:anywhere}
 .dlg-t + .dlg-m{margin-top:8px;color:var(--ios-label2)}
 .dlg-btns{display:flex;gap:10px;margin-top:22px}
-/* 中のボタンはピル。板の角（24）と余白（20）から、同心の丸みより丸いピルにする */
+/* 中のボタンはピル。板の角から余白を引いた同心の丸みが、ボタンの高さの半分を超えるため */
 .dlg-btns .big{flex:1 1 0;margin:0;padding:14px 0;border-radius:var(--r-chip)}
 .dlg .dlg-no{background:var(--ios-fill);color:var(--text);font-weight:var(--w-medium)}
 .dlg .dlg-ok.blue{background:var(--blue);color:#fff}
@@ -1317,7 +1315,7 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 
 /* ---------- ④ 開いた一覧（Popover・Dropdown Menu・Select の一覧・日時のリール）---------- */
 .gmenu{position:fixed;left:0;top:0;z-index:var(--z-menu);max-height:60vh;display:flex;flex-direction:column;overflow:hidden;overflow:clip;
-  padding:6px;border-radius:var(--r-card);border:1px solid transparent;
+  padding:8px;border-radius:var(--r-widget);border:1px solid transparent;
   background:linear-gradient(180deg,rgba(46,46,46,.97) 0%,rgba(34,34,34,.97) 100%) padding-box;
   box-shadow:var(--hair),0 18px 48px -12px rgba(0,0,0,.8);transform-origin:var(--menu-origin,50% 0);-webkit-tap-highlight-color:transparent;
   --menu-from:-10px}
@@ -1364,10 +1362,10 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
   65%{opacity:1;transform:scale(.7,1)}
   100%{opacity:1;transform:scale(1,0)}}
 
-/* 選ぶ欄の一覧（Select・Dropdown Menu）。中の角は、板の角（24）から余白（6）を引いて同心にする */
+/* 選ぶ欄の一覧（Select・Dropdown Menu）。中の角は、板の角から余白（8）を引いて同心にする（低い行は高さの半分で止まる） */
 .selist{display:flex;flex-direction:column;gap:2px}
 .gopt{display:flex;align-items:center;gap:10px;width:100%;min-height:42px;padding:0 12px 0 14px;border:none;
-  border-radius:calc(var(--r-card) - 6px);background:none;color:var(--text);font-size:14px;text-align:left;cursor:pointer;
+  border-radius:calc(var(--r-widget) - 8px);background:none;color:var(--text);font-size:14px;text-align:left;cursor:pointer;
   transition:background .14s var(--ease)}
 .gopt > span{flex:1 1 auto;min-width:0}
 .gopt:hover,.gopt:focus-visible{background:rgba(255,255,255,.1)}
@@ -1494,11 +1492,9 @@ details.acc.acc-moving:not(.acc-closing) > :not(summary){animation:optIn .36s va
 }
 
 /* ---------- squircle の角の大きさ合わせ ----------
-   上の部品の規則より後ろに置く（同じ強さなので、前に置くと負ける）。角の形が効かないブラウザは丸のまま、元の半径で描く。
-   ガラスは CSS の半径と形を読むので、リールの板のガラスも同じ角になる */
+   上の部品の規則より後ろに置く（同じ強さなので、前に置くと負ける）。角の形が効かないブラウザは丸のまま、元の半径で描く。 */
 @supports (corner-shape: squircle){
   .ig,details.acc > summary{border-radius:var(--r-in-sheet-sq)}
-  .reelmenu{border-radius:var(--r-float-sq)}
 }
 
 /* 透明度を下げる設定では、開いた一覧と確認の板を不透明にし、後ろの暗幕は濃くする。
