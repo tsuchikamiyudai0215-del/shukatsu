@@ -74,12 +74,15 @@
   --r-widget:30px;
   --r-card:24px;
   --r-field:16px;
+  /* 文字の入力欄・選ぶ欄・日付の欄。iPhone の写真アプリの検索の候補（同じくらいの高さの部品）と同じ丸さ。
+     --r-widget と同じで、角の形が効くブラウザでは同じ丸さに見える大きさに替える */
+  --r-input:16px;
   --r-row-in:14px;   /* カードの中に並べる行（.coRow など） */
   --r-chip:999px;
   --r-min:10px;
   --pad-sheet:20px;  /* シートの横の余白 */
   --pad-card:20px;   /* カードの余白 */
-  /* 板の中の入力欄とボタン。低い部品なので、板と同心の大きさまで丸めると端がピルのようになる */
+  /* 板の中のボタンなど。低い部品なので、板と同心の大きさまで丸めると端がピルのようになる */
   --r-in-sheet:20px;
   --r-in-card:max(var(--r-min), calc(var(--r-card) - var(--pad-card)));
   /* squircle（superellipse(2)）は同じ半径でも角の近くまで直線が伸びて、丸より尖って見える。
@@ -126,9 +129,9 @@
 }
 @supports (corner-shape: squircle){
   /* iPhone のウィジェットの角を測ると、squircle の 53px だった。行は高さの半分より丸くできないので、高さの違う行でも角がそろう大きさにする */
-  :root{--r-tile:46px;--r-widget:53px}
+  :root{--r-tile:46px;--r-widget:53px;--r-input:21px}
   .row,.coRow,.hero,.stripitem,.pcard,.card,.spotbox,#qres,.setupBox,.ig,
-  .gh,.big,.f,.tabbar,.seg,.pill,.chiprow button,
+  .gh,.big,.tabbar,.seg,.pill,.chiprow button,
   #side,.setupErr,.logo.mono,
   .dlg,.gmenu,.gopt,.wband,details.acc > summary{
     corner-shape:squircle;
@@ -138,6 +141,8 @@
   .acct,.sideclose,#ptr,.slide-knob,.qbud,.fclear,.ab-drop,.lane > .accord-btn{corner-shape:round}
   .tabbar,.seg,.pill,.chiprow button,.gh,.btngroup,.tabseg,.glass-on .big,
   .slide,.rq,.rfoot button,.dlg-btns .big,.stage,.day .tag,#toast,#stale{corner-shape:superellipse(1.12)}
+  /* 入力欄は、丸と squircle の間の曲がり方（指数 2.6。iPhone の候補を測った形）。低い部品は squircle だと四角く見える */
+  .f{corner-shape:superellipse(1.38)}
   [data-glass-highlight]{corner-shape:inherit}
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -447,7 +452,7 @@ button.kv.idrow:active{transform:scale(.985);background:rgba(255,255,255,.06);
 .idval{display:flex;align-items:center;gap:9px;font-family:var(--mono);font-size:12.5px}
 .idval i{font-family:var(--body);font-style:normal;font-size:10.5px;color:var(--muted);
   border:1px solid transparent;box-shadow:var(--hair);border-radius:999px;padding:3px 9px;flex:0 0 auto}
-.f{width:100%;background:rgba(0,0,0,.32);border:1px solid rgba(255,255,255,.15);border-radius:var(--r-field);
+.f{width:100%;background:rgba(0,0,0,.32);border:1px solid rgba(255,255,255,.15);border-radius:var(--r-input);
   padding:13px 15px;color:var(--text);font-size:14px;outline:none;
   box-shadow:inset 0 1px 2px rgba(0,0,0,.4);
   transition:border-color .2s var(--ease),background .2s var(--ease),box-shadow .2s var(--ease)}
@@ -459,7 +464,7 @@ input[type="date"],input[type="time"]{
   font-family:var(--body);font-size:14px;line-height:1.2;
   text-align:left}
 .f{max-width:100%;min-width:0}
-.card .f{margin-top:8px;border-radius:var(--r-in-sheet)}
+.card .f{margin-top:8px}
 .card .big{border-radius:var(--r-in-sheet)}
 .big{width:100%;padding:14px 0;border-radius:var(--r-field);border:none;font-size:14px;font-weight:600;
   cursor:pointer;margin-top:12px;display:block;text-align:center;text-decoration:none;
@@ -853,9 +858,9 @@ input[type="date"],input[type="time"]{
 .ig .kv span:first-child{font-family:var(--body);font-size:16px;color:var(--text);letter-spacing:0}
 .ig .kv span:last-child{color:var(--ios-label2)}
 .ig .idval{font-size:14px}
-/* 板の中の入力欄も、同じ灰色の段に合わせる */
-.card .f,#side .f{background:var(--ios-fill);border-color:transparent;box-shadow:none}
-.card .f:focus,#side .f:focus{background:var(--ios-fill);border-color:var(--blue)}
+/* 板の中の入力欄も、同じ灰色の段に合わせる。塗りは縁の内側で止める（縁の下まで塗ると、上下の線の外に塗りがはみ出て、角が二重に見える） */
+.card .f,#side .f{background:var(--ios-fill) padding-box;border-color:transparent;box-shadow:none}
+.card .f:focus,#side .f:focus{background:var(--ios-fill) padding-box;border-color:var(--blue)}
 .card .gh,#side .gh{background:var(--ios-fill);border-color:transparent}
 .card .sideclose,#side .sideclose{background:var(--ios-fill);border-color:transparent;box-shadow:none}
 
@@ -1216,8 +1221,8 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 /* シートの中：まとまりと入力欄を半透明にして、ガラスの面を1枚に見せる */
 [data-glass-look="pane"][data-glass-ready] .ig{background:rgba(255,255,255,.075)}
 [data-glass-look="pane"][data-glass-ready] .f,
-[data-glass-look="pane"][data-glass-ready] .f:focus{background:rgba(255,255,255,.08)}
-[data-glass-look="pane"][data-glass-ready] .ig .f{background:rgba(255,255,255,.08)}
+[data-glass-look="pane"][data-glass-ready] .f:focus{background:rgba(255,255,255,.08) padding-box}
+[data-glass-look="pane"][data-glass-ready] .ig .f{background:rgba(255,255,255,.08) padding-box}
 /* clear のボタンは文字を白に（マイページの白い板の黒文字など） */
 [data-glass-plain][data-glass-ready]{color:var(--text) !important;font-weight:600}
 
@@ -1419,8 +1424,8 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 /* シートの中の入力欄は、L2 の板の上でも文字が読めるよう、白をうっすら重ねた L3 の地に細い縁を付ける */
 .card .f,#side .f{box-shadow:var(--hair)}
 [data-glass-look="pane"][data-glass-ready] .f,
-[data-glass-look="pane"][data-glass-ready] .ig .f{background:linear-gradient(180deg,rgba(255,255,255,.1) 0%,rgba(255,255,255,.065) 100%)}
-[data-glass-look="pane"][data-glass-ready] .f:focus{background:linear-gradient(180deg,rgba(255,255,255,.12) 0%,rgba(255,255,255,.08) 100%)}
+[data-glass-look="pane"][data-glass-ready] .ig .f{background:linear-gradient(180deg,rgba(255,255,255,.1) 0%,rgba(255,255,255,.065) 100%) padding-box}
+[data-glass-look="pane"][data-glass-ready] .f:focus{background:linear-gradient(180deg,rgba(255,255,255,.12) 0%,rgba(255,255,255,.08) 100%) padding-box}
 /* 消すボタンのしずく。文字があるときだけ、欄の右の端から芽吹く。空にすると首がもう一度伸びて、溶けて戻る */
 .fdrop-host{position:relative}
 .f.has-drop,#q.has-drop{padding-right:44px}

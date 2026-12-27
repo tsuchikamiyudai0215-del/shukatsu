@@ -507,6 +507,10 @@ test('残りの部品の重なり：一覧とリールは4段目、確認は5段
   for (const sel of ['.card', '.spotbox', '.pcard', '.dlg', '.gmenu']) {
     assert.match(css, new RegExp('\\n\\' + sel + '\\{[^}]*border-radius:var\\(--r-widget\\)'), sel);
   }
+  /* 入力欄は iPhone の検索の候補と同じ丸さ。板の中では塗りを縁の内側で止める（はみ出すと角が二重に見える） */
+  assert.match(css, /\n\.f\{[^}]*border-radius:var\(--r-input\)/);
+  assert.match(css, /\n  \.f\{corner-shape:superellipse\(1\.38\)\}/);
+  for (const m of css.matchAll(/\n(?:\.card|\[data-glass-look="pane"\])[^{}]* \.f(?::focus)?\{([^}]*background:[^}]*)\}/g)) assert.match(m[1], /padding-box/, m[0]);
   /* 動きを減らす設定では、ふくらむ・しずくの動きも止まる（全体の animation・transition を止める規則がある） */
   assert.match(css, /@media \(prefers-reduced-motion:reduce\)\{\s*\*,\*::before,\*::after\{animation-duration:\.01ms !important/);
 });

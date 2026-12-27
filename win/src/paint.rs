@@ -371,14 +371,14 @@ impl Page {
         let rect = pen.snap(g.r, whole);
         let clip = g.clip.map(|v| v * s);
         let radius = (st.radius.of(c.r[2].min(c.r[3])) * g.k[0]).min(g.r[2].min(g.r[3]) * 0.5) * s;
-        let n = if st.squircle { 4.0 } else { 2.0 };
+        let n = st.bend;
         let row = c.pseudo == 0 && c.node_flags & F_ROW != 0;
         let mut base = Shape { rect, clip, shape: [radius, n, 0.0, 0.0], more: [0.0, 1.0, 0.0, 0.0], ..blank() };
         // 棒グラフのように、角の丸い箱の中を塗り分けるとき
         if radius == 0.0 && let Some(up) = self.l.cells.get(c.parent) && up.style.over == [Flow::Clip; 2] && look.bg.iter().all(|p| matches!(p, Paint::Color(_))) {
             let h = &self.geo[c.parent];
             let round = up.style.radius.of(up.r[2].min(up.r[3])) * h.k[0];
-            if round > 0.0 && h.rot == 0.0 { base = Pen::inside(base, Shape { rect: pen.snap(h.r, h.k == [1.0; 2]), shape: [round.min(h.r[2].min(h.r[3]) * 0.5) * s, if up.style.squircle { 4.0 } else { 2.0 }, 0.0, 0.0], ..base }); }
+            if round > 0.0 && h.rot == 0.0 { base = Pen::inside(base, Shape { rect: pen.snap(h.r, h.k == [1.0; 2]), shape: [round.min(h.r[2].min(h.r[3]) * 0.5) * s, up.style.bend, 0.0, 0.0], ..base }); }
         }
         let a = g.alpha;
         // 会社を選ぶ前の右の板も、選んだあとと同じカードにする
@@ -487,7 +487,7 @@ impl Page {
         if g.r[2] < 2.0 || g.r[3] < 2.0 { return true; }
         let (s, ptr) = (self.s, self.pointer());
         let radius = (st.radius.of(c.r[2].min(c.r[3])) * g.k[0]).min(g.r[2].min(g.r[3]) * 0.5);
-        let n = if st.squircle { 4.0 } else { 2.0 };
+        let n = st.bend;
         // 右の板は、画面の地の上に置いてあるだけの板。後ろに何も来ない
         let side = k == Kind::Pane && self.tree.up(id, |n| n.has_flag(F_SIDE)).is_some();
         let whole = pen.snap(g.r, g.k == [1.0; 2]);
@@ -626,7 +626,7 @@ impl Page {
                 let r = [h.r[0] + e, h.r[1] + e, h.r[2] - 2.0 * e, h.r[3] - 2.0 * e].map(|v| v * s);
                 let base = pen.plain([0.0; 4], [r[0] / s, g.clip[1], (r[0] + r[2]) / s, g.clip[3]], col, 0.0);
                 pen.shape(Shape { rect: [r[0], y, r[2], mid - y], c0: fade(col, 0.0), ..base });
-                return pen.shape(Shape { rect: r, shape: [(round - e).max(0.0) * s, if p.style.squircle { 4.0 } else { 2.0 }, 0.0, 0.0], clip: clip_of(base.clip, [r[0], mid, r[0] + r[2], r[1] + r[3]]), ..base });
+                return pen.shape(Shape { rect: r, shape: [(round - e).max(0.0) * s, p.style.bend, 0.0, 0.0], clip: clip_of(base.clip, [r[0], mid, r[0] + r[2], r[1] + r[3]]), ..base });
             }
             up = p.parent;
         }

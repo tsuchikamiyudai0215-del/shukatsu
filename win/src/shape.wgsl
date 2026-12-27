@@ -62,7 +62,8 @@ fn sd(p: vec2f, half: vec2f, r: f32, n: f32) -> f32 {
   let q = abs(p) - half + r;
   let m = max(q, vec2f(0.0));
   var c = length(m);
-  if (n > 2.5) { let k = m * m; c = sqrt(length(k)); }
+  if (n > 3.9) { let k = m * m; c = sqrt(length(k)); }
+  else if (n > 2.5 && m.x > 0.0 && m.y > 0.0) { c = pow(pow(m.x, n) + pow(m.y, n), 1.0 / n); }
   let d = c + min(max(q.x, q.y), 0.0) - r;
   if (n < 2.5 && r > half.y * 0.9 && half.x > half.y) { return d + pill_end(p, half); }
   return d;

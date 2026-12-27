@@ -76,7 +76,7 @@ pub struct Style {
     pub w: Len, pub h: Len, pub min_w: Len, pub min_h: Len, pub max_w: Len, pub max_h: Len,
     pub margin: [Len; 4], pub pad: [Len; 4],
     pub border: [f32; 4], pub border_color: [Rgba; 4], pub border_on: [bool; 4], pub dotted: bool,
-    pub radius: Len, pub squircle: bool,
+    pub radius: Len, pub squircle: bool, /* 角の曲がり方の指数（2 は丸、4 は squircle） */ pub bend: f32,
     pub over: [Flow; 2],
     pub dir_col: bool, pub wrap: bool, pub grow: f32, pub shrink: f32, pub basis: Len,
     pub items: Align, pub own: Align, pub justify: Align, pub justify_items: Align, pub gap: [f32; 2], pub order: i32, pub cols: Option<Cols>,
@@ -100,7 +100,7 @@ impl Default for Style {
         let clear = [0.0; 4];
         Style {
             display: Display::Inline, pos: Pos::Static, inset: [Len::AUTO; 4], w: Len::AUTO, h: Len::AUTO, min_w: Len::AUTO, min_h: Len::AUTO, max_w: Len::AUTO, max_h: Len::AUTO,
-            margin: [Len::ZERO; 4], pad: [Len::ZERO; 4], border: [0.0; 4], border_color: [clear; 4], border_on: [false; 4], dotted: false, radius: Len::ZERO, squircle: false, over: [Flow::Visible; 2],
+            margin: [Len::ZERO; 4], pad: [Len::ZERO; 4], border: [0.0; 4], border_color: [clear; 4], border_on: [false; 4], dotted: false, radius: Len::ZERO, squircle: false, bend: 2.0, over: [Flow::Visible; 2],
             dir_col: false, wrap: false, grow: 0.0, shrink: 1.0, basis: Len::AUTO, items: Align::Normal, own: Align::Normal, justify: Align::Normal, justify_items: Align::Normal, gap: [0.0; 2], order: 0, cols: None,
             apart: false, z: None, isolate: false, opacity: 1.0, xf: Xf::default(), zoom: 1.0, origin: [Len { pct: 0.5, ..Len::ZERO }; 2],
             color: [1.0; 4], bg: Vec::new(), shadow: Vec::new(), text_shadow: None, blur: 0.0,
@@ -793,7 +793,12 @@ fn set(s: &mut Style, parent: &Style, name: &str, v: &str, cx: &Cx) {
             // 角ごとに違う指定は、いちばん大きい丸みにそろえる（使っているのは、中身を切り抜くだけの箱）
             if let Some(r) = words(v).into_iter().filter_map(l).reduce(|a, b| if b.of(100.0) > a.of(100.0) { b } else { a }) { s.radius = r; }
         }
-        "corner-shape" => s.squircle = v == "squircle",
+        "corner-shape" => {
+            // superellipse(k) の指数は 2^k。ピルの 1.12 は丸として渡し、端の形はシェーダーの pill_end で描く
+            let k = v.strip_prefix("superellipse(").and_then(|x| x.strip_suffix(')')).and_then(|x| x.trim().parse::<f32>().ok());
+            s.bend = match k { _ if v == "squircle" => 4.0, Some(k) if k > 1.2 => k.exp2(), _ => 2.0 };
+            s.squircle = s.bend == 4.0;
+        }
         "overflow" => { let w = words(v); s.over = [flow(w[0]), flow(w.get(1).unwrap_or(&w[0]))]; }
         "overflow-x" => s.over[0] = flow(v), "overflow-y" => s.over[1] = flow(v),
         "scroll-snap-type" => s.snap = v.contains("mandatory"),
@@ -901,13 +906,16 @@ mod tests {
         let mut css = Css::new(APP);
         css.resize(1440.0, 900.0);
         assert_eq!(css.lost.iter().filter(|s| !s.contains("::-webkit")).collect::<Vec<_>>(), Vec::<&String>::new());
-        let t = page(&format!(r#"{{"n":[{},{},{},{},{}],"g":[],"f":0,"root":1}}"#,
+        let t = page(&format!(r#"{{"n":[{},{},{},{},{},{}],"g":[],"f":0,"root":1}}"#,
             node(1, "html", "", "2"), node(2, "body", "", "3,5"), node(3, "div", r#""class":"row is-hot","style":"animation-delay:18ms""#, "4"),
-            node(4, "b", r#""class":"name""#, ""), node(5, "div", r#""class":"card detail""#, "")));
+            node(4, "b", r#""class":"name""#, ""), node(5, "div", r#""class":"card detail""#, "6"), node(6, "input", r#""class":"f""#, "")));
         let body = walk(&mut css, &t, &[1, 2]);
         assert_eq!((body.display, body.gap, body.pad[3].px, body.pad[0].px), (Display::Flex, [28.0; 2], 36.0, 28.0));
         let row = walk(&mut css, &t, &[1, 2, 3]);
         assert_eq!((row.radius.px, row.squircle, row.pad[0].px, row.shadow.len(), row.bg.len()), (46.0, true, 15.0, 3, 2));
+        // 入力欄は、丸と squircle の間の曲がり方
+        let field = walk(&mut css, &t, &[1, 2, 5, 6]);
+        assert!(field.radius.px == 21.0 && !field.squircle && (field.bend - 2.6).abs() < 0.01, "{:?} {}", field.radius.px, field.bend);
         assert_eq!(row.moves.len(), 2);
         let name = walk(&mut css, &t, &[1, 2, 3, 4]);
         assert_eq!((name.weight, name.white, name.dots), (600, White::Nowrap, true));
