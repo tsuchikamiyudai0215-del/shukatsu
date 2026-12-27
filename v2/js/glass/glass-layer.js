@@ -426,9 +426,11 @@ export function glassLayer(host, props = {}) {
           const style = getComputedStyle(host)
           const pxOf = (rounding        ) => (rounding.endsWith('%') ? (Math.min(w, h) * parseFloat(rounding)) / 100 : parseFloat(rounding) || 0)
           const px = pxOf(style.borderTopLeftRadius)
-          corner = px >= Math.min(w, h) / 2 - 0.5 ? null : px
+          // 就活ボード：squircle の低いカードは、角が高さの半分に届いてもピルにしない（CSS は半分までの squircle で描くので、形がずれる）
+          const sq = px < 400 && /superellipse\(2\)|squircle/.test(style.getPropertyValue('corner-top-left-shape'))
+          corner = sq ? Math.min(px, w / 2, h / 2) : px >= Math.min(w, h) / 2 - 0.5 ? null : px
           // 就活ボード：CSS の角の形を読む（どちらのエンジンでも computed は superellipse(2)）。ピルは指数4にすると端が平たくなるので円のまま
-          squircle = corner !== null && /superellipse\(2\)|squircle/.test(style.getPropertyValue('corner-top-left-shape'))
+          squircle = sq
           // A host whose corners differ (`rounded-t-2xl`) keeps each its own.
           const four                                   = [px, pxOf(style.borderTopRightRadius), pxOf(style.borderBottomRightRadius), pxOf(style.borderBottomLeftRadius)]
           corners = corner !== null && four.some((r) => Math.abs(r - px) > 0.01) ? four : null

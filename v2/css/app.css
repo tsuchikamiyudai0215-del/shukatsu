@@ -68,8 +68,7 @@
      丸い端の部品（ピル・丸）は --r-chip で、corner-shape:round のまま。
      中に入れる部品の丸みは「外の丸み − 外の内側の余白」にして、外と内の角の中心をそろえる（同心）。
      ただし小さすぎると角ばって見えるので、--r-min より小さくはしない */
-  --r-sheet:40px;
-  /* 一覧の行と、幅いっぱいのカード（次の締切・記録・空の案内）。iPhone のウィジェットと同じ丸さ。
+  /* 一覧の行と、幅いっぱいのカード（次の締切・記録・空の案内）・詳細などの板・検索。iPhone のウィジェットと同じ丸さ。
      角の形が効くブラウザでは、同じ丸さに見える squircle の大きさに替える（下の corner-shape の一覧の所） */
   --r-tile:26px;
   --r-widget:30px;
@@ -80,11 +79,12 @@
   --r-min:10px;
   --pad-sheet:20px;  /* シートの横の余白 */
   --pad-card:20px;   /* カードの余白 */
-  --r-in-sheet:max(var(--r-min), calc(var(--r-sheet) - var(--pad-sheet)));
+  /* 板の中の入力欄とボタン。低い部品なので、板と同心の大きさまで丸めると端がピルのようになる */
+  --r-in-sheet:20px;
   --r-in-card:max(var(--r-min), calc(var(--r-card) - var(--pad-card)));
   /* squircle（superellipse(2)）は同じ半径でも角の近くまで直線が伸びて、丸より尖って見える。
-     角の形が効くブラウザでだけ、目で見て丸の 20px と同じ柔らかさになる大きさに替える（ファイルの最後で使う） */
-  --r-in-sheet-sq:32px;
+     角の形が効くブラウザでだけ、板と同心の大きさに替える（ファイルの最後で使う） */
+  --r-in-sheet-sq:calc(var(--r-widget) - var(--pad-sheet));
   /* リールの板：中の丸いボタン（半径 20px・すき間 11px）と同心に見える大きさ */
   --r-float-sq:46px;
   /* まとまりとまとまりの間（上の帯と次の締切など）。iPhone の設定の段落の間くらい */
@@ -129,17 +129,17 @@
 @supports (corner-shape: squircle){
   /* iPhone のウィジェットの角を測ると、squircle の 53px だった。行は高さの半分より丸くできないので、高さの違う行でも角がそろう大きさにする */
   :root{--r-tile:46px;--r-widget:53px}
-  .row,.coRow,.hero,.stripitem,.pcard,.card,.spotbox,.setupBox,.ig,
+  .row,.coRow,.hero,.stripitem,.pcard,.card,.spotbox,#qres,.setupBox,.ig,
   .gh,.big,.f,.tabbar,.seg,.pill,.chiprow button,
-  .sideclose,#toast,#stale,#ptr,#side,.setupErr,.logo.mono,
+  #side,.setupErr,.logo.mono,
   .dlg,.gmenu,.gopt,.wband,details.acc > summary{
     corner-shape:squircle;
   }
   /* 正円はただの円。ピル（丸い端）は、直線から少しずつ曲がり始める形にする。ただの半円だと、つなぎ目でがくっと折れて見える。
      値は、ガラスのピル（js/glass/engine.js の pillEnd。iPhone のバーを測った形）にいちばん近い丸み。squircle だと端が平たくなる */
-  .acct,.slide-knob,.qbud,.fclear,.ab-drop,.lane > .accord-btn{corner-shape:round}
+  .acct,.sideclose,#ptr,.slide-knob,.qbud,.fclear,.ab-drop,.lane > .accord-btn{corner-shape:round}
   .tabbar,.seg,.pill,.chiprow button,.gh,.btngroup,.tabseg,.glass-on .big,
-  .slide,.rq,.rfoot button,.dlg-btns .big,.stage,.day .tag{corner-shape:superellipse(1.12)}
+  .slide,.rq,.rfoot button,.dlg-btns .big,.stage,.day .tag,#toast,#stale{corner-shape:superellipse(1.12)}
   [data-glass-highlight]{corner-shape:inherit}
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -348,7 +348,7 @@ input,textarea{-webkit-user-select:text;user-select:text}
   height:85vh;height:85dvh;display:flex;flex-direction:column;
   /* overflow:hidden はスクロール枠になり、中のタブ切り替え移動で毎フレーム Layout が走る。clip で見た目を変えずに防ぐ */
   overflow:hidden;overflow:clip;
-  border-radius:var(--r-sheet);border:none;
+  border-radius:var(--r-widget);border:none;
   /* すりガラスにはしない。後ろの一覧の赤い締切などを拾って色味が変わり、
      後ろのカウントダウンが動くたびにぼかしを計算し直して、中の操作がカクつくため */
   border:1px solid transparent;background:var(--panel) padding-box;
@@ -755,7 +755,7 @@ input[type="date"],input[type="time"]{
 
 /* ---------- spotlight ---------- */
 .sheet.spot{align-items:flex-start;padding-top:14vh}
-.spotbox{width:100%;max-width:520px;margin:0 16px;border-radius:var(--r-card);overflow:hidden;overflow:clip;
+.spotbox{width:100%;max-width:520px;margin:0 16px;border-radius:var(--r-widget);overflow:hidden;overflow:clip;
   background:var(--panel) padding-box;
   border:1px solid transparent;box-shadow:var(--hair),var(--glass-drop-lg);
   animation:popIn .42s var(--spring)}
@@ -768,7 +768,7 @@ input[type="date"],input[type="time"]{
 /* ガラスが描けたら、検索の板と詳細のシートは切り取らない。overflow:clip は縁の内側で切るので、ガラスの外周の光が 1px 削られ、
    角の弧だけが残って途切れた光に見えた。背景はガラスが描くので切る理由がない。中でスクロールする欄に角を持たせる */
 .spotbox[data-glass-ready],.sheet > .card.detail[data-glass-ready]{overflow:visible}
-#qres{border-radius:0 0 calc(var(--r-card) - 1px) calc(var(--r-card) - 1px)}
+#qres{border-radius:0 0 calc(var(--r-widget) - 1px) calc(var(--r-widget) - 1px)}
 #qres button{width:100%;display:flex;align-items:center;gap:12px;background:none;border:none;
   padding:12px 18px;cursor:pointer;color:var(--text);text-align:left;
   transition:background .16s var(--ease),transform .42s var(--spring)}
@@ -997,7 +997,7 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 @media (min-width:820px){
   body{max-width:960px;padding-left:28px;padding-right:28px}
   .sheet{align-items:center}
-  .sheet .card{max-width:600px;height:84vh;height:84dvh;border-radius:var(--r-sheet);
+  .sheet .card{max-width:600px;height:84vh;height:84dvh;border-radius:var(--r-widget);
     padding:10px 28px calc(24px + env(safe-area-inset-bottom));
     transform:scale(.88) translate3d(0,20px,0);opacity:0;
     transition:transform .5s var(--spring),opacity .22s var(--ease)}
@@ -1031,17 +1031,17 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
   .chips{margin:16px 0 10px;padding:10px 0 8px}
   .row:hover{background:var(--surface-hi)}
   /* 板は #side でなく中の .card に持たせる。ガラスは .card に付くので、#side に不透明な板があると後ろが何も透けず、
-     角も外 24・内 40 の二重に見えた。描けたらガラスの CSS が .card の塗りを消す */
+     角も外と内で二重に見えた。描けたらガラスの CSS が .card の塗りを消す */
   #side{display:block;position:sticky;top:28px;flex:0 0 380px;width:380px;
-    height:calc(100vh - 138px);height:calc(100dvh - 138px);border-radius:var(--r-sheet)}
-  #side > .card{padding:22px 20px 0;max-width:none;height:100%;border-radius:var(--r-sheet);
+    height:calc(100vh - 138px);height:calc(100dvh - 138px);border-radius:var(--r-widget)}
+  #side > .card{padding:22px 20px 0;max-width:none;height:100%;border-radius:var(--r-widget);
     transform:none;opacity:1;position:relative;backdrop-filter:none;-webkit-backdrop-filter:none}
   #side > .card[data-glass-ready]{overflow:visible}
   /* 下の余白はスクロールする欄に持たせ、欄をカードの下の端まで伸ばす（途中で水平に切れて見えないように） */
   #side .tab-pane{padding-bottom:calc(32px + 24px);border-radius:0 0 var(--r-in-sheet) var(--r-in-sheet)}
   /* 会社を選ぶ前（#sideEmpty）は .card が無いので、#side に板を残す */
   #side:not(:has(> .card)){background:var(--panel) padding-box;border:1px solid transparent;
-    border-radius:var(--r-card);box-shadow:var(--hair),var(--glass-drop-lg);padding:22px 20px 24px;overflow:hidden}
+    border-radius:var(--r-widget);box-shadow:var(--hair),var(--glass-drop-lg);padding:22px 20px 24px;overflow:hidden}
   #side .grab{display:none}
   /* 最初の画面では選ぶ会社がまだ無いので、右の空の板は出さない */
   body:has(.setup) #side{display:none}

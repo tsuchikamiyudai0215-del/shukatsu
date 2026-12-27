@@ -504,6 +504,10 @@ test('残りの部品の重なり：一覧とリールは4段目、確認は5段
   assert.ok(sq > css.lastIndexOf('\n.ig{') && sq > css.lastIndexOf('\n.gmenu{'), 'squircle の大きさ合わせが部品の規則より前にある');
   assert.match(css.slice(sq), /\.ig,details\.acc > summary\{border-radius:var\(--r-in-sheet-sq\)\}/);
   assert.match(css.slice(sq), /\.reelmenu\{border-radius:var\(--r-float-sq\)\}/);
+  /* 詳細の板と検索は、一覧のカードと同じ丸さ（iPhone のウィジェット） */
+  for (const sel of ['.card', '.spotbox', '.pcard']) {
+    assert.match(css, new RegExp('\\n\\' + sel + '\\{[^}]*border-radius:var\\(--r-widget\\)'), sel);
+  }
   /* 動きを減らす設定では、ふくらむ・しずくの動きも止まる（全体の animation・transition を止める規則がある） */
   assert.match(css, /@media \(prefers-reduced-motion:reduce\)\{\s*\*,\*::before,\*::after\{animation-duration:\.01ms !important/);
 });
