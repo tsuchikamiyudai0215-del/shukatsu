@@ -21,7 +21,7 @@ const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'shukatsu-sync-'));
 const PW = 'nagai aikotoba 1234';
 const nap = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/* 窓を出さない Windows 版。手順を1行ずつ送る（手順の種類は src/main.rs の act） */
+/* 窓を出さない Windows 版。手順を1行ずつ送る（手順の種類は src/bench/act.rs） */
 class Win {
   constructor(t, name) {
     this.dir = path.join(TMP, t.name + '-' + name);

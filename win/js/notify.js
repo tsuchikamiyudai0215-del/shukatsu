@@ -1,5 +1,5 @@
 /*
- * 締切と予定の通知の係。いつ・何と出すかは plan.js が決め、出すのは窓の側（src/desk.rs）。
+ * 締切と予定の通知の係。いつ・何と出すかは plan.js が決め、出すのは窓の側（src/desk/toast.rs）。
  */
 import { plan, wait } from './plan.js';
 import * as store from './store.js';

@@ -376,7 +376,7 @@ sw.js / manifest.json
 - **読み込みは上から下への一方向だけ。** main → app → views → ui・保存と通信。輪を作らない。下が上に頼みたいときは、`main.js` が関数を渡す
 - **分けたフォルダーの中へは、同じ名前の入り口からだけ入る**（例：`views/detail/` は `views/detail.js` から）。中の分け方を、ほかを直さずに変えられるように
 - 入り口の名前と、そこから出している関数の名前は変えない。更新の途中で新旧のファイルが混ざっても動くように
-- ファイルを足したら、`sw.js` の一覧（`VERSION` も上げる）・起動で読むものなら `index.html` の `modulepreload` と `js/boot.js` の一覧・`win/src/js.rs` の `FILES` にも足す。漏れるとテストが落ちる
+- ファイルを足したら、`sw.js` の一覧（`VERSION` も上げる）・起動で読むものなら `index.html` の `modulepreload` と `js/boot.js` の一覧・`win/src/js/bundle.rs` の `FILES` にも足す。漏れるとテストが落ちる
 
 ほかの決まり
 
@@ -401,7 +401,7 @@ sw.js / manifest.json
 - `e2ee.test.js`：鍵の作り方、暗号化と復号、暗号文・IV・AAD の書き換えを見分けるか、削除の印
 - `sync.test.js`：端末内保存の操作、LWW、送る列、遅れて届いた変更、削除の印と片付け、時計のずれ、上限、ログイン、書き出しと読み込み。同期は本物の Worker（`worker/src/index.js`）を同じプロセスで動かし、端末を2〜3台に見立てる
 - `localui.test.js`：jsdom の上で端末内保存の画面を起動し、最初の画面・オフラインの編集・外部サービスの OFF・「アカウント」・登録・ログイン・ログアウト・つなぐリンクと QR・iPhone の Safari で開いたとき・GAS からの取り込みを通す
-- `structure.test.js`：ファイルの分け方の見張り。読み込みの輪・向き・入り口・SQL の置き場所・長すぎるファイル・`modulepreload`・`js/boot.js`・`win/src/js.rs` の一覧の漏れ
+- `structure.test.js`：ファイルの分け方の見張り。読み込みの輪・向き・入り口・SQL の置き場所・長すぎるファイル・`modulepreload`・`js/boot.js`・`win/src/js/bundle.rs` の一覧の漏れ。Windows 版（Rust）の、使い合いの輪・向き・入り口・長すぎるファイルと関数も見る
 - `qr.test.js`：QR を、別に組んだ読み取り（規格の式から位置を出し直す）で読み戻す。誤り訂正の語・書式・型番のビットを規格の例と比べる
 - `../worker/test/worker.test.js`：同期サーバーの入力の確かめ・上限・レート制限・LWW・削除・ログイン。D1 の代わりに `node:sqlite` で本物の SQL を回す（Node 22.5 以上）。Free プランと同じ、1回の呼び出しで SQL 50回の上限も真似する
 
@@ -532,7 +532,7 @@ sw.js / manifest.json
   4. 仕上げ：記録・アカウント・締切の通知・常駐。2章の機能一覧と照らす
 - 1段目から3段目は合格（本人の OK あり）。**4段目は作り終えて、本人の確かめ待ち**。GAS の互換モードは本番に関わるので、Windows 版では試していない。`v2/` の画面のコードと CSS をそのまま読み込み、`win/js/dom.js` を通して動かす。同じ操作を今のアプリと両方にかけ、70か所で保存の中身と画面の文字が一致した
 - 3段目（同期）の作り：
-  - 同期の手順と暗号の組み立ては `v2/js/sync/engine.js`・`v2/js/e2ee.js` をそのまま動かす。足したのは、ブラウザの代わりに計算と通信をする所だけ。暗号は Windows 付属の CNG（`win/src/crypt.rs`）、通信は WinHTTP（`win/src/net.rs`）で、外の暗号の部品は足していない
+  - 同期の手順と暗号の組み立ては `v2/js/sync/engine.js`・`v2/js/e2ee.js` をそのまま動かす。足したのは、ブラウザの代わりに計算と通信をする所だけ。暗号は Windows 付属の CNG（`win/src/crypt.rs`）、通信は WinHTTP（`win/src/net/http.rs`。送ってよい相手は `net/site.rs`）で、外の暗号の部品は足していない
   - 通信してよい相手は `v2/index.html` の CSP（connect-src）から読む。行き先が変わる返事は、そのつど相手を確かめ直し、別の相手に鍵を持って行かない
   - 同期キーは、この Windows のアカウントでしか開けない形（DPAPI）に包んで `sk2_sync_key.key` に置く。会社などのほかのデータは、今のアプリと同じく暗号化せずに置く
   - ロゴの画像は `pictures` フォルダに30日取っておく（ファイル名は URL のハッシュ）。外部サービスが OFF の間は、今のアプリと同じくどこにも聞かない
@@ -566,13 +566,33 @@ sw.js / manifest.json
 - 保存先は `%LOCALAPPDATA%\shukatsu-win`。環境変数 `SHUKATSU_DATA` で変えられる
 - まだ直していないこと：追加・検索などの板が開くときだけは、文字も板と一緒に大きくなる
 - **つまみは、いつも元の所からすべる**：選んでいない項目を長く押すと押した所にガラスが出るが、長押しと見なすのは 0.35 秒から（`glass::HOLD`。今のアプリの `glass-lens.js` も同じ）。0.1 秒だと、ふつうのクリックでも押し方しだいで、すべったり飛んだりした
-- 初めて出す画面は文字の準備で1〜2コマ遅れる。待たせた時間を動きに足すと動き出しが飛ぶので、ふだんのコマの間隔で進める（`main.rs` の `even`）
-- 会社のロゴは、画面に出す点の数ちょうどに縮めてから、点にそろえて置く（`gfx.rs` の `upload`）。半分ずつ縮めた写しを混ぜると、横長のロゴの文字がぼやける
-- アプリの印は3か所に要る：窓の左上（小）・タスクバー（大、`main.rs` の `badge`）・exe の中（`win/app.ico` を `build.rs` が埋め込む。タスクバーに留めたときやファイルの一覧で使う）
+- 初めて出す画面は文字の準備で1〜2コマ遅れる。待たせた時間を動きに足すと動き出しが飛ぶので、ふだんのコマの間隔で進める（`app/frame.rs` の `even`）
+- 会社のロゴは、画面に出す点の数ちょうどに縮めてから、点にそろえて置く（`gfx/send.rs` の `upload`）。半分ずつ縮めた写しを混ぜると、横長のロゴの文字がぼやける
+- アプリの印は3か所に要る：窓の左上（小）・タスクバー（大、`app/open.rs` の `badge`）・exe の中（`win/app.ico` を `build.rs` が埋め込む。タスクバーに留めたときやファイルの一覧で使う）
 - ボタンのガラスは、真ん中は透明のまま、縁の近くの細い帯だけにまわりを映す（`Look` の `band`）。帯が深いとすりガラスに、無いとただの板に見える
 - 詳細の上の端では、中身を1つずつ薄くする（`Geo` と `Pen` の `top`）。後ろの板はぼかした絵で場所ごとに色が違うので、地の色を重ねると黒い四角の縁が見える
-- 軽くした作り：変換済みのシェーダーを `%TEMP%\shukatsu-win-dxbc` に控える（鍵はソースのハッシュなので、直せば作り直す）／GPU の準備と画面の組み立てを同時に進める／マウスが動いただけのコマは、後ろの絵と並びを使い回して、ガラスの光の向きだけ直す（`gfx.rs` の `bg_cache`）。ガラスの上に乗るガラス（タブバーの楕円）は、下のガラスを描き直したら必ず描き直す
+- 軽くした作り：変換済みのシェーダーを `%TEMP%\shukatsu-win-dxbc` に控える（鍵はソースのハッシュなので、直せば作り直す）／GPU の準備と画面の組み立てを同時に進める／マウスが動いただけのコマは、後ろの絵と並びを使い回して、ガラスの光の向きだけ直す（`gfx/keep.rs`）。ガラスの上に乗るガラス（タブバーの楕円）は、下のガラスを描き直したら必ず描き直す
 - 重さ：`--bench` は平均 3.1ms・99% 4.9ms で、120fps の枠（8.33ms）に収まる。起動から窓が見えるまでは約0.7秒。9回に2回ほど、1コマだけ 25ms 前後かかる（軽くする前の版でも同じくらいの割合で出る。原因は分かっていない）
+- コードの分け方（`win/src/`）。同じ名前のフォルダーがあるファイルは、`.rs` が入り口で、中身はフォルダーに置く。1つのファイルに1つの役割だけを持たせる
+
+  ```
+  main.rs     起動。place.rs（データの置き場所）・gpu.rs（GPU を選ぶ）
+  app.rs      窓。app/ に open（作る）・input（操作を受ける）・frame（1コマの間隔と描き直し）
+  core.rs     画面と、画面のコードのつなぎ役。core/ に mouse・keys
+  js.rs       v2 の JavaScript を動かす。js/ に bundle（埋め込むファイル）・port（渡す窓口）・events（知らせる）
+  page.rs     1枚の画面。page/ に place（置き場所）・order（描く順）・scroll・motion（動き）・look・restyle・step・press・lens・input・art・host
+  layout.rs   箱を並べる。layout/ に build・convert・words
+  css.rs      app.css を読む。css/ に style（値の形）・select（選び方）・read（規則）・value（値）・set（当てる）
+  paint.rs    画面を、四角・文字・ガラスの列に直す。paint/ に pen（筆）・color・body・pane・knob・edge・words・field・art
+  gfx.rs      GPU で描く。gfx/ に scene（描く物の形）・setup・shader・send・words・back（後ろの絵）・keep（使い回し）・draw・shot
+  glass/      Liquid Glass UI の移植。spring（ばね）・light（光）・plate（ふくらむ板）・pane（動かない板）・lens（つまみ）
+  desk.rs     Windows との窓口。desk/ に tray（右下のアイコン）・toast（通知）・auto（Windows と一緒に始める）
+  net.rs      通信。net/ に site（送ってよい相手）・http・watch（つながった・切れた）
+  bench.rs    試しと計測。bench/act.rs に手順の種類
+  tree.rs・text.rs・field.rs・picture.rs・store.rs・crypt.rs・files.rs   木・文字・入力欄の文字・画像・保存・暗号・ファイルの窓
+  ```
+
+  使い合いは一方向だけ（main → app → core → 画面と通信）。画面の側（`page`・`layout`・`css`・`paint`・`gfx`・`glass`）は、窓・保存・通信のことを知らない。`v2/test/structure.test.js` が見張る
 - 試し方は `win/src/main.rs` の先頭に書いてある。テストは `win/` で `cargo test` と `node --test test/notify.test.mjs`
 
 ### 決めごと（ほかのファイルに書いていないもの）

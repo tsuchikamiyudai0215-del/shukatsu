@@ -42,36 +42,9 @@ impl Page {
             let mut now = to.clone();
             if let Some((from, t)) = &mut a.from {
                 *t += dt;
-                let t = *t;
-                let mut left = false;
-                let mut k = |names: &[&str], differs: bool| -> f32 {
-                    let Some(m) = st.moves.iter().rev().find(|m| names.contains(&m.name.as_str()) || m.name == "all") else { return 1.0 };
-                    if !differs || m.dur <= 0.0 { return 1.0; }
-                    let p = (t - m.delay) / m.dur;
-                    if p < 1.0 { left = true; } else if p - dt / m.dur < 1.0 { self.ended.push((key.0, "transitionend", names[0].to_owned())); }
-                    m.ease.at(p)
-                };
-                now.opacity = lerp(from.opacity, to.opacity, k(&["opacity"], from.opacity != to.opacity));
-                let p = k(&["transform"], from.xf != to.xf);
-                if p != 1.0 {
-                    let (a, b) = (from.xf, to.xf);
-                    now.xf = Xf { x: between(a.x, b.x, p), y: between(a.y, b.y, p), sx: lerp(a.sx, b.sx, p), sy: lerp(a.sy, b.sy, p), rot: lerp(a.rot, b.rot, p) };
-                }
-                now.zoom = lerp(from.zoom, to.zoom, k(&["scale"], from.zoom != to.zoom));
-                now.color = mix(from.color, to.color, k(&["color"], from.color != to.color));
-                now.bg = mix_bg(&from.bg, &to.bg, k(&["background", "background-color"], from.bg != to.bg));
-                now.edge = mix(from.edge, to.edge, k(&["border-color"], from.edge != to.edge));
-                now.shadow = mix_shadow(&from.shadow, &to.shadow, k(&["box-shadow"], from.shadow != to.shadow));
-                now.dash = lerp(from.dash, to.dash, k(&["stroke-dashoffset"], from.dash != to.dash));
-                // 消えるときは、最後のコマまで見えたままにする（出るときはすぐに見える）
-                now.shown = to.shown || k(&["visibility"], from.shown != to.shown) < 1.0;
-                if let (Some(a), Some(b)) = (from.width, to.width) { now.width = Some(between(a, b, k(&["width"], a != b))); }
-                if let (Some(a), Some(b)) = (from.fold, to.fold) {
-                    let (p, m) = (k(&["padding"], a.pad != b.pad), k(&["margin"], a.margin != b.margin));
-                    let f = Fold { most: between(a.most, b.most, k(&["max-width"], a.most != b.most)), pad: std::array::from_fn(|i| between(a.pad[i], b.pad[i], p)), margin: std::array::from_fn(|i| between(a.margin[i], b.margin[i], m)) };
-                    now.fold = Some(f);
-                    if a != b { folds.push((*key, f)); }
-                }
+                let left;
+                (now, left) = blend(key.0, st, from, &to, (*t, dt), &mut self.ended);
+                if let (Some(a), Some(b), Some(f)) = (from.fold, to.fold, now.fold) && a != b { folds.push((*key, f)); }
                 if !left { a.from = None; } else { busy = true; }
             }
             for p in &mut a.plays {
@@ -118,4 +91,36 @@ impl Page {
         let list = if old.is_some_and(|o| plays(o) == plays(st)) { was.map_or(Vec::new(), |a| a.plays) } else { st.plays.iter().filter(|m| !m.name.is_empty()).map(|m| Play { m: m.clone(), t: 0.0, ended: false }).collect() };
         if from.is_some() || !list.is_empty() { self.anims.insert(key, Anim { now: from.as_ref().map_or(to, |f| f.0.clone()), from, plays: list }); }
     }
+}
+/// 前の見た目（from）から今の見た目（to）へ移る途中の見た目と、まだ途中かどうか。終わった動きの名前は ended に足す
+fn blend(id: u32, st: &Style, from: &Look, to: &Look, (t, dt): (f32, f32), ended: &mut Vec<(u32, &'static str, String)>) -> (Look, bool) {
+    let mut now = to.clone();
+    let mut left = false;
+    let mut k = |names: &[&str], differs: bool| -> f32 {
+        let Some(m) = st.moves.iter().rev().find(|m| names.contains(&m.name.as_str()) || m.name == "all") else { return 1.0 };
+        if !differs || m.dur <= 0.0 { return 1.0; }
+        let p = (t - m.delay) / m.dur;
+        if p < 1.0 { left = true; } else if p - dt / m.dur < 1.0 { ended.push((id, "transitionend", names[0].to_owned())); }
+        m.ease.at(p)
+    };
+    now.opacity = lerp(from.opacity, to.opacity, k(&["opacity"], from.opacity != to.opacity));
+    let p = k(&["transform"], from.xf != to.xf);
+    if p != 1.0 {
+        let (a, b) = (from.xf, to.xf);
+        now.xf = Xf { x: between(a.x, b.x, p), y: between(a.y, b.y, p), sx: lerp(a.sx, b.sx, p), sy: lerp(a.sy, b.sy, p), rot: lerp(a.rot, b.rot, p) };
+    }
+    now.zoom = lerp(from.zoom, to.zoom, k(&["scale"], from.zoom != to.zoom));
+    now.color = mix(from.color, to.color, k(&["color"], from.color != to.color));
+    now.bg = mix_bg(&from.bg, &to.bg, k(&["background", "background-color"], from.bg != to.bg));
+    now.edge = mix(from.edge, to.edge, k(&["border-color"], from.edge != to.edge));
+    now.shadow = mix_shadow(&from.shadow, &to.shadow, k(&["box-shadow"], from.shadow != to.shadow));
+    now.dash = lerp(from.dash, to.dash, k(&["stroke-dashoffset"], from.dash != to.dash));
+    // 消えるときは、最後のコマまで見えたままにする（出るときはすぐに見える）
+    now.shown = to.shown || k(&["visibility"], from.shown != to.shown) < 1.0;
+    if let (Some(a), Some(b)) = (from.width, to.width) { now.width = Some(between(a, b, k(&["width"], a != b))); }
+    if let (Some(a), Some(b)) = (from.fold, to.fold) {
+        let (p, m) = (k(&["padding"], a.pad != b.pad), k(&["margin"], a.margin != b.margin));
+        now.fold = Some(Fold { most: between(a.most, b.most, k(&["max-width"], a.most != b.most)), pad: std::array::from_fn(|i| between(a.pad[i], b.pad[i], p)), margin: std::array::from_fn(|i| between(a.margin[i], b.margin[i], m)) });
+    }
+    (now, left)
 }

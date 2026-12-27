@@ -90,7 +90,6 @@ impl Gfx {
             enc.copy_texture_to_texture(src, dst, Extent3d { width: x1 - x0, height: y1 - y0, depth_or_array_layers: 1 });
         }
     }
-
 }
 
 /// 各ガラスの back 領域（縮小ミップの余白込み）が互いに重ならないよう、64px 単位で空き場所へ配置する。

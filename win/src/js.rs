@@ -1,58 +1,18 @@
 //! 画面のコード（v2/js）を動かすエンジン。
-//! ファイルは v2 のものをそのまま読む。書き写すと、計算や操作の決まりが2か所になってしまうため。
-//! 差し替えるのは、ガラスのように Rust が自分で描くものだけ（win/js/ui）。
-use crate::files::{Files, Saved};
-use crate::net::{self, Net, Reply, Site};
+//!   js/bundle.rs  動かすファイルの一覧と読み込み
+//!   js/port.rs    画面のコードに渡す窓口（__native）
+//!   js/events.rs  マウス・キー・返事・時間を、画面のコードへ知らせる
+mod bundle;
+mod events;
+mod port;
+
+use crate::files::Files;
+use crate::net::{Net, Site};
 use crate::store::Store;
-use rquickjs::loader::{ImportAttributes, Loader, Resolver};
-use rquickjs::module::Declared;
-use rquickjs::prelude::Opt;
-use rquickjs::{CatchResultExt, Context, Ctx, Function, Module, Object, Runtime, TypedArray};
+use bundle::{Bundle, DOMAIN, INDEX};
+use rquickjs::{CatchResultExt, Context, Function, Module, Object, Runtime};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::Instant;
-
-macro_rules! files { ($($n:literal)*) => { &[$(($n, include_str!(concat!("../../v2/", $n)))),*] } }
-const FILES: &[(&str, &str)] = files!(
-    "js/api.js" "js/e2ee.js" "js/format.js" "js/html.js" "js/logo.js" "js/main.js" "js/prefs.js" "js/qr.js" "js/state.js" "js/storage.js" "js/store.js"
-    "js/app/actions.js" "js/app/cloud.js" "js/app/connect.js" "js/app/detail-sync.js" "js/app/events.js" "js/app/gate.js" "js/app/keyboard.js" "js/app/mods.js" "js/app/panes.js" "js/app/pull.js" "js/app/refresh.js" "js/app/render.js" "js/app/resume.js" "js/app/run.js" "js/app/shell.js" "js/app/splash.js" "js/app/startup.js" "js/app/tick.js"
-    "js/local/backend.js" "js/local/companies.js" "js/local/db.js" "js/local/events.js" "js/local/records.js" "js/local/transfer.js"
-    "js/logo/domain.js" "js/logo/find.js" "js/logo/save.js" "js/logo/show.js" "js/logo/state.js"
-    "js/sync/account.js" "js/sync/endpoint.js" "js/sync/engine.js" "js/sync/link.js" "js/sync/login.js" "js/sync/merge.js" "js/sync/net.js" "js/sync/records.js" "js/sync/run.js" "js/sync/state.js" "js/sync/wire.js"
-    "js/ui/dialog.js" "js/ui/editing.js" "js/ui/fieldfx.js" "js/ui/notice.js" "js/ui/popover.js" "js/ui/reel.js" "js/ui/reorder.js" "js/ui/select.js" "js/ui/sheet.js" "js/ui/stage.js"
-    "js/views/add.js" "js/views/data.js" "js/views/detail.js" "js/views/fields.js" "js/views/ig.js" "js/views/list.js" "js/views/passport.js" "js/views/search.js" "js/views/setup.js"
-    "js/views/data/ask.js" "js/views/data/common.js" "js/views/data/link.js" "js/views/data/login.js" "js/views/data/paint.js" "js/views/data/parts.js" "js/views/data/place.js"
-    "js/views/detail/common.js" "js/views/detail/company.js" "js/views/detail/events.js" "js/views/detail/mypage.js" "js/views/detail/paint.js" "js/views/detail/parts.js" "js/views/detail/route.js"
-    "js/views/list/chips.js" "js/views/list/countdown.js" "js/views/list/filter.js" "js/views/list/lanes.js" "js/views/list/paint.js" "js/views/list/parts.js"
-    "js/views/passport/paint.js" "js/views/passport/parts.js"
-);
-const OURS: &[(&str, &str)] = &[
-    ("js/ui/glass.js", include_str!("../js/ui/glass.js")),
-    ("js/ui/liquid.js", include_str!("../js/ui/liquid.js")),
-    ("js/ui/glow.js", include_str!("../js/ui/glow.js")),
-    ("js/demo.js", include_str!("../js/demo.js")),
-    ("js/plan.js", include_str!("../js/plan.js")),
-    ("js/notify.js", include_str!("../js/notify.js")),
-];
-const DOMAIN: &str = include_str!("../../v2/shared/domain.js");
-const INDEX: &str = include_str!("../../v2/index.html");
-
-struct Bundle;
-impl Resolver for Bundle {
-    fn resolve<'js>(&mut self, _: &Ctx<'js>, base: &str, name: &str, _: Option<ImportAttributes<'js>>) -> rquickjs::Result<String> {
-        if !name.starts_with('.') { return Ok(name.into()); }
-        let mut at: Vec<&str> = base.split('/').collect();
-        at.pop();
-        for p in name.split('/') { match p { "." => {} ".." => { at.pop(); } p => at.push(p) } }
-        Ok(at.join("/"))
-    }
-}
-impl Loader for Bundle {
-    fn load<'js>(&mut self, cx: &Ctx<'js>, name: &str, _: Option<ImportAttributes<'js>>) -> rquickjs::Result<Module<'js, Declared>> {
-        let (_, src) = OURS.iter().chain(FILES).find(|f| f.0 == name).ok_or_else(|| rquickjs::Error::new_loading(name))?;
-        Module::declare(cx.clone(), name, *src)
-    }
-}
 
 /// 画面のコードが、並べた結果や窓について聞いてくる相手
 pub trait Host {
@@ -70,19 +30,6 @@ pub trait Host {
     /// 読めた画像を受け取る
     fn picture(&mut self, url: String, i: image::RgbaImage);
 }
-
-type Bytes<'js> = TypedArray<'js, u8>;
-/// 画面のコードから来たバイト列を写し取る
-fn raw(b: &Bytes) -> Vec<u8> {
-    // SAFETY: 写し終わるまで JS は動かないので、元の場所が書き換わったり消えたりしない
-    unsafe { b.as_bytes() }.unwrap_or_default().to_vec()
-}
-fn give<'js>(c: Ctx<'js>, v: Option<Vec<u8>>) -> rquickjs::Result<Option<Bytes<'js>>> { v.map(|v| TypedArray::new(c, v)).transpose() }
-fn digest<'js>(c: Ctx<'js>, b: Bytes<'js>) -> rquickjs::Result<Option<Bytes<'js>>> { give(c, Some(crate::crypt::sha256(&raw(&b)).to_vec())) }
-fn hkdf<'js>(c: Ctx<'js>, key: Bytes<'js>, salt: Bytes<'js>, info: Bytes<'js>, len: usize) -> rquickjs::Result<Option<Bytes<'js>>> { give(c, crate::crypt::hkdf(&raw(&key), &raw(&salt), &raw(&info), len)) }
-fn seal<'js>(c: Ctx<'js>, key: Bytes<'js>, iv: Bytes<'js>, aad: Bytes<'js>, data: Bytes<'js>) -> rquickjs::Result<Option<Bytes<'js>>> { give(c, crate::crypt::encrypt(&raw(&key), &raw(&iv), &raw(&aad), &raw(&data))) }
-fn unseal<'js>(c: Ctx<'js>, key: Bytes<'js>, iv: Bytes<'js>, aad: Bytes<'js>, data: Bytes<'js>) -> rquickjs::Result<Option<Bytes<'js>>> { give(c, crate::crypt::decrypt(&raw(&key), &raw(&iv), &raw(&aad), &raw(&data))) }
-fn encode<'js>(c: Ctx<'js>, s: String) -> rquickjs::Result<Bytes<'js>> { TypedArray::new(c, s.into_bytes()) }
 
 /// 窓の側でやってもらうこと
 #[derive(Debug, PartialEq)]
@@ -114,54 +61,8 @@ impl Js {
         rt.set_max_stack_size(4 << 20);
         rt.set_gc_threshold(16 << 20);
         let cx = Context::full(&rt).expect("JS を動かせません");
-        let move_watch = Rc::new(Cell::new(false));
-        let me = Self { cx, host: host.clone(), asks: Default::default(), errors: Default::default(), move_watch: move_watch.clone(), dirty: Cell::new(true) };
-        let began = Instant::now();
-        me.cx.with(|c| -> rquickjs::Result<()> {
-            let n = Object::new(c.clone())?;
-            macro_rules! f { ($name:literal, $body:expr) => { n.set($name, Function::new(c.clone(), $body)?)?; } }
-            let h = host.clone(); f!("commit", move |s: String| h.borrow_mut().commit(&s));
-            let w = move_watch.clone(); f!("watch", move |on: bool| w.set(on));
-            let h = host.clone(); f!("box", move |id: u32| h.borrow_mut().rect(id).to_vec());
-            let h = host.clone(); f!("scroll", move |id: u32, x: f64, y: f64, smooth: bool| h.borrow_mut().scroll(id, x, y, smooth));
-            let h = host.clone(); f!("reveal", move |id: u32, smooth: bool| h.borrow_mut().reveal(id, smooth));
-            let h = host.clone(); f!("hit", move |x: f64, y: f64| h.borrow_mut().hit(x, y));
-            let h = host.clone(); f!("size", move || h.borrow().size().to_vec());
-            let h = host.clone(); f!("select", move |id: u32, a: usize, b: usize| h.borrow_mut().select(id, a, b));
-            f!("now", move || began.elapsed().as_secs_f64() * 1000.0);
-            f!("random", |n: usize| { let mut b = vec![0u8; n]; getrandom::fill(&mut b).expect("乱数を作れません"); b });
-            // 時間のかかる計算と通信は、裏の係に頼む。返事は reply で届く
-            f!("digest", digest); f!("hkdf", hkdf); f!("seal", seal); f!("unseal", unseal); f!("encode", encode);
-            f!("decode", |b: Bytes| String::from_utf8_lossy(&raw(&b)).into_owned());
-            let w = net.clone(); f!("pbkdf2", move |id: u32, pw: Bytes, salt: Bytes, turns: u32, len: usize| { let (pw, salt) = (raw(&pw), raw(&salt)); w.work(id, move || crate::crypt::pbkdf2(&pw, &salt, turns, len)) });
-            let w = net.clone(); f!("fetch", move |id: u32, url: String, method: String, headers: Vec<Vec<String>>, body: String| {
-                let headers = headers.into_iter().filter_map(|h| <[String; 2]>::try_from(h).ok()).map(|[k, v]| (k, v)).collect();
-                w.fetch(id, net::Ask { url, method, headers, body: body.into_bytes() })
-            });
-            let w = net.clone(); f!("stop", move |id: u32| w.stop(id));
-            let w = net.clone(); f!("picture", move |url: String| w.picture(url));
-            let (w, d) = (net.clone(), files.clone()); f!("pick", move |id: u32, json: bool| { let d = d.clone(); w.later(move || Reply::Picked(id, d.pick(json))) });
-            let (w, d) = (net.clone(), files.clone()); f!("save", move |name: String, body: String| { let d = d.clone(); w.later(move || Reply::Saved(d.save(&name, body.as_bytes()))) });
-            f!("base64", |b: Bytes| crate::picture::base64(&raw(&b)));
-            f!("thumb", |url: String, w: u32, h: u32, at: Vec<f64>| crate::picture::thumb(&url, (w, h), &at));
-            f!("paste", || arboard::Clipboard::new().and_then(|mut b| b.get_text()).ok());
-            n.set("site", site.url.as_str())?;
-            let s = store.clone(); f!("get", move |k: String| s.borrow().get(&k).cloned());
-            let s = store.clone(); f!("set", move |k: String, v: String| s.borrow_mut().set(k, v));
-            let s = store.clone(); f!("del", move |k: String| s.borrow_mut().del(&k));
-            let s = store.clone(); f!("keys", move || s.borrow().keys());
-            let a = me.asks.clone(); f!("open", move |u: String| a.borrow_mut().push(Ask::Open(u)));
-            let a = me.asks.clone(); f!("copy", move |t: String| a.borrow_mut().push(Ask::Copy(t)));
-            let a = me.asks.clone(); f!("notify", move |key: String, company: String, title: String, body: String| a.borrow_mut().push(Ask::Notify(Note { key, company, title, body })));
-            let a = me.asks.clone(); f!("reload", move || a.borrow_mut().push(Ask::Reload));
-            let e = me.errors.clone();
-            f!("log", move |kind: String, msg: String| {
-                if cfg!(debug_assertions) { eprintln!("[{kind}] {msg}"); }
-                if kind == "error" { e.borrow_mut().push(msg); }
-            });
-            c.globals().set("__native", n)?;
-            Ok(())
-        }).expect("JS の窓口を作れません");
+        let me = Self { cx, host, asks: Default::default(), errors: Default::default(), move_watch: Default::default(), dirty: Cell::new(true) };
+        me.cx.with(|c| port::open(&c, &me, store, net, site, files)).expect("JS の窓口を作れません");
         me.eval(include_str!("../js/dom.js"), "dom.js");
         me.eval(DOMAIN, "domain.js");
         me
@@ -215,60 +116,12 @@ impl Js {
         self.jobs();
         out
     }
-    fn mouse<'js>(c: &Ctx<'js>, m: Mouse) -> rquickjs::Result<Object<'js>> {
-        let o = Object::new(c.clone())?;
-        o.set("x", m.x)?; o.set("y", m.y)?; o.set("dx", m.dx)?; o.set("dy", m.dy)?; o.set("b", m.button)?; o.set("bs", m.buttons)?;
-        o.set("ctrl", m.ctrl)?; o.set("shift", m.shift)?; o.set("alt", m.alt)?; o.set("n", m.n)?;
-        Ok(o)
-    }
-    /// 裏の係からの返事を、待っている処理に渡す
-    pub fn reply(&self, r: Reply) {
-        self.dirty.set(true);
-        match r {
-            Reply::Bytes(id, v) => self.page::<()>("reply", |_, f| { let b = give(f.ctx().clone(), v)?; f.call((id, b)) }),
-            Reply::Http(id, r) => { let (status, body) = r.map_or((0, String::new()), |r| (r.status, String::from_utf8_lossy(&r.body).into_owned())); self.page::<()>("answer", |_, f| f.call((id, status, body))) }
-            Reply::Picture(url, i) => {
-                let (w, h) = i.as_ref().map_or((0, 0), |i| i.dimensions());
-                if let Some(i) = i { self.host.borrow_mut().picture(url.clone(), i); }
-                self.page::<()>("picture", |_, f| f.call((url, w, h)));
-            }
-            Reply::Picked(id, p) => self.page::<()>("picked", |_, f| {
-                let Some(p) = p else { return f.call((id,)) };
-                let body = Bytes::new(f.ctx().clone(), p.body)?;
-                f.call((id, p.name, p.size as f64, body))
-            }),
-            // 「書き出しました」は、本当に書き終わってから出す
-            Reply::Saved(s) => self.module(&format!("import {{ toast }} from './js/ui/notice.js'; __page.saved(toast, {});", match s { Saved::Done => 1, Saved::Quit => 0, Saved::Failed => -1 })),
-            Reply::Online(on) => self.page::<()>("online", |_, f| f.call((on,))),
-        }
-    }
-    pub fn flush(&self) { self.page::<()>("flush", |_, f| f.call(())); }
-    pub fn watching_move(&self) -> bool { self.move_watch.get() }
-    /// 止められたら true
-    pub fn pointer(&self, kind: &str, id: u32, m: Mouse) -> bool { self.dirty.set(true); self.page("pointer", |_, f| { let o = Self::mouse(f.ctx(), m)?; f.call((kind, id, o)) }) }
-    pub fn click(&self, id: u32, m: Mouse) { self.dirty.set(true); self.page::<()>("click", |_, f| { let o = Self::mouse(f.ctx(), m)?; f.call((id, o)) }) }
-    pub fn wheel(&self, id: u32, dx: f32, dy: f32, m: Mouse) -> bool { self.dirty.set(true); self.page("wheel", |_, f| { let o = Self::mouse(f.ctx(), m)?; f.call((id, dx, dy, o)) }) }
-    pub fn key(&self, down: bool, key: &str, m: Mouse, repeat: bool, ime: bool) -> bool {
-        self.dirty.set(true);
-        self.page("key", |_, f| { let o = Self::mouse(f.ctx(), m)?; o.set("key", key)?; o.set("rep", repeat)?; o.set("ime", ime)?; f.call((if down { "keydown" } else { "keyup" }, o)) })
-    }
-    pub fn input(&self, id: u32, v: &str, from: usize, to: usize) { self.dirty.set(true); self.page::<()>("input", |_, f| f.call((id, v, from, to))) }
-    pub fn scrolled(&self, id: u32) { self.dirty.set(true); self.page::<()>("scroll", |_, f| f.call((id,))) }
-    pub fn ended(&self, id: u32, kind: &str, name: &str) { self.dirty.set(true); self.page::<()>("ended", |_, f| f.call((id, kind, name))) }
-    pub fn resized(&self) { self.dirty.set(true); self.page::<()>("resize", |_, f| f.call(())) }
-    pub fn visible(&self, on: bool) { self.dirty.set(true); self.page::<()>("visible", |_, f| f.call((on,))) }
-    pub fn close(&self) { self.dirty.set(true); self.page::<()>("close", |_, f| f.call(())) }
-    /// 次のコマを待っていた処理を動かす
-    pub fn frame(&self, ms: f64) -> bool { self.page("frame", |_, f| f.call((ms, Opt(None::<bool>)))) }
-    /// 時間が来た処理を動かし、次に起きるまでのミリ秒を返す（無ければマイナス）
-    pub fn tick(&self) -> f64 { self.page("tick", |_, f| f.call(())) }
-    /// frame の中で増えたタイマーも含め、次に起きるまでのミリ秒を返す（無ければマイナス）
-    pub fn next_timer(&self) -> f64 { self.page("next", |_, f| f.call(())) }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
     /// 並べることをしない相手。計算と保存だけを試す
     struct Blind;
     impl Host for Blind {

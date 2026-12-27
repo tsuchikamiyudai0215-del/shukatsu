@@ -1,7 +1,7 @@
 //! すべての箱が、いま窓のどこに見えているかを計算する係。
 use super::Page;
 use crate::css::{Flow, Pos, Xf};
-use crate::layout::NONE;
+use crate::layout::{Cell, NONE};
 use crate::tree::{F_CHIPROW, F_CHIPTRACK, F_WHEEL, F_WI};
 
 /// 箱が今どこに見えているか（窓の左上からの CSS の px）
@@ -87,24 +87,27 @@ impl Page {
             let r = [x, y, w * kx, h * ky];
             let clip = if c.base == NONE && c.parent != NONE { win.clip } else { b.kid_clip };
             let mut g = Geo { r, k: [kx, ky], alpha: p.alpha * alpha.clamp(0.0, 1.0), clip, rot: xf.rot + p.rot, map: [kx, ky, x, y], kid_clip: clip, port: p.port, chips: p.chips || c.pseudo == 0 && c.node_flags & F_CHIPTRACK != 0, top: if c.base == NONE { None } else { p.top }, keep: p.keep || look.is_some_and(|l| l.shown && !st.shown) };
-            if i > 0 && st.over != [Flow::Visible; 2] {
-                let e = st.border;
-                let inner = [x + e[3] * kx, y + e[0] * ky, x + r[2] - e[1] * kx, y + r[3] - e[2] * ky];
-                if st.over[0] != Flow::Visible { (g.kid_clip[0], g.kid_clip[2]) = (g.kid_clip[0].max(inner[0]), g.kid_clip[2].min(inner[2])); }
-                if st.over[1] != Flow::Visible { (g.kid_clip[1], g.kid_clip[3]) = (g.kid_clip[1].max(inner[1]), g.kid_clip[3].min(inner[3])); g.port = [inner[1] + st.pad[0].of(c.r[2]) * ky, inner[3] - st.pad[2].of(c.r[2]) * ky]; }
-                // 上へ送ってある分だけ薄くする。先頭まで戻っているときは、何も隠れていないので薄くしない
-                let (none, full) = (st.fade[1].0.of(h) * ky, st.fade[1].1.of(h) * ky);
-                let much = (roll[1] / 16.0).clamp(0.0, 1.0);
-                if full > none && much > 0.0 && c.node_flags & (F_WHEEL | F_CHIPROW) == 0 { g.top = Some([y + none, y + full, much]); }
-                // 文字がにじまないように、送った量は画面の点にそろえる
-                let f = |v: f32| (v * self.s).round() / self.s;
-                g.map[2] -= f(roll[0]) * kx;
-                g.map[3] -= f(roll[1]) * ky;
-            }
+            if i > 0 && st.over != [Flow::Visible; 2] { self.frame(&mut g, c, roll); }
             // ガラスの板がふくらんでも、上の文字は動かさない。4％の伸び縮みに合わせて文字を毎コマ作り直すと、字がふるえて見える
             self.geo[i] = g;
         }
         self.need_resolve = false;
         self.scene_dirty = true;
+    }
+    /// 中身を切り取る箱。見える範囲・送った量・上の端の薄れを、中の箱へ伝える
+    fn frame(&self, g: &mut Geo, c: &Cell, roll: [f32; 2]) {
+        let (st, r, h, [x, y, ..], [kx, ky]) = (&c.style, g.r, c.r[3], g.r, g.k);
+        let e = st.border;
+        let inner = [x + e[3] * kx, y + e[0] * ky, x + r[2] - e[1] * kx, y + r[3] - e[2] * ky];
+        if st.over[0] != Flow::Visible { (g.kid_clip[0], g.kid_clip[2]) = (g.kid_clip[0].max(inner[0]), g.kid_clip[2].min(inner[2])); }
+        if st.over[1] != Flow::Visible { (g.kid_clip[1], g.kid_clip[3]) = (g.kid_clip[1].max(inner[1]), g.kid_clip[3].min(inner[3])); g.port = [inner[1] + st.pad[0].of(c.r[2]) * ky, inner[3] - st.pad[2].of(c.r[2]) * ky]; }
+        // 上へ送ってある分だけ薄くする。先頭まで戻っているときは、何も隠れていないので薄くしない
+        let (none, full) = (st.fade[1].0.of(h) * ky, st.fade[1].1.of(h) * ky);
+        let much = (roll[1] / 16.0).clamp(0.0, 1.0);
+        if full > none && much > 0.0 && c.node_flags & (F_WHEEL | F_CHIPROW) == 0 { g.top = Some([y + none, y + full, much]); }
+        // 文字がにじまないように、送った量は画面の点にそろえる
+        let f = |v: f32| (v * self.s).round() / self.s;
+        g.map[2] -= f(roll[0]) * kx;
+        g.map[3] -= f(roll[1]) * ky;
     }
 }

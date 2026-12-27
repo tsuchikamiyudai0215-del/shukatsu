@@ -96,9 +96,62 @@ test('起動で一緒に読むファイルは、index.html の先読みと boot.
   assert.deepEqual(boot.sort(), [...seen].filter((f) => f !== 'js/boot.js' && f !== 'js/main.js').sort(), 'boot.js の一覧');
 });
 
-test('Windows 版に埋め込むファイルの一覧（win/src/js.rs）が、実際のファイルとそろっている', () => {
+test('Windows 版に埋め込むファイルの一覧（win/src/js/bundle.rs）が、実際のファイルとそろっている', () => {
   /* ガラス・つまみ・押した光は Windows 版が自分で描き、起動の入り口も別にある */
   const own = /^js\/(boot\.js|fallback\.js|ui\/(glass|liquid|glow)\.js)$/;
-  const list = read('../win/src/js.rs').match(/const FILES: &\[\(&str, &str\)\] = files!\(\n([\s\S]*?)\);/)[1];
+  const list = read('../win/src/js/bundle.rs').match(/const FILES: &\[\(&str, &str\)\] = files!\(\n([\s\S]*?)\);/)[1];
   assert.deepEqual([...list.matchAll(/"([^"]+)"/g)].map((m) => m[1]).sort(), screen.filter((f) => !own.test(f)).sort());
+});
+
+/* ---------- Windows 版（win/src の Rust） ---------- */
+const WIN = '../win/src';
+const rustFiles = (d = WIN) => fs.readdirSync(path.join(V2, d), { withFileTypes: true })
+  .flatMap((e) => (e.isDirectory() ? rustFiles(d + '/' + e.name) : e.name.endsWith('.rs') ? [d + '/' + e.name] : []));
+/* 係の名前（page.rs と page/ の中は、どちらも page） */
+const partOf = (f) => f.slice(WIN.length + 1).split('/')[0].replace('.rs', '');
+/* テストとコメントを除いた中身。試すときだけ使う相手は、つながりに数えない */
+const bodyOf = (f) => read(f).split('#[cfg(test)]\nmod tests')[0].replace(/\/\/.*$/gm, '');
+const rust = rustFiles();
+const parts = new Set(rust.map(partOf));
+const uses = new Map([...parts].map((p) => [p, new Set()]));
+for (const f of rust) {
+  for (const m of bodyOf(f).matchAll(/crate::(\{[^}]*\}|\w+)/g)) {
+    for (const to of m[1].match(/\w+/g)) if (parts.has(to) && to !== partOf(f)) uses.get(partOf(f)).add(to);
+  }
+}
+
+test('Windows 版：係どうしの使い合いが輪になっていない', () => {
+  assert.ok(uses.get('page').has('layout') && uses.get('app').has('core'), 'つながりを読めている');
+  const state = new Map();
+  const visit = (p, trail) => {
+    if (state.get(p) === 'done') return;
+    assert.notEqual(state.get(p), 'open', '輪：' + trail.slice(trail.indexOf(p)).concat(p).join(' → '));
+    state.set(p, 'open');
+    uses.get(p).forEach((to) => visit(to, trail.concat(p)));
+    state.set(p, 'done');
+  };
+  for (const p of parts) visit(p, []);
+});
+
+test('Windows 版：画面の側は、窓・保存・通信のことを知らない', () => {
+  for (const p of ['tree', 'css', 'text', 'layout', 'glass', 'gfx', 'page', 'paint', 'field']) {
+    for (const to of ['app', 'core', 'desk', 'net', 'store', 'files', 'bench', 'place']) assert.ok(!uses.get(p).has(to), p + ' → ' + to);
+  }
+});
+
+test('Windows 版：フォルダーの中へは、入り口のファイルからだけ入る', () => {
+  for (const f of rust) assert.doesNotMatch(bodyOf(f), /^\s*pub(\([^)]*\))? mod /m, f + '：外で使う物は、入り口で名前を挙げて出す（pub use）');
+});
+
+test('Windows 版：1つのファイルや関数に、役割を詰め込まない', () => {
+  for (const f of rust) {
+    const lines = read(f).split('\n');
+    assert.ok(lines.length <= 400, f + ' が ' + lines.length + ' 行ある');
+    lines.forEach((l, i) => {
+      const m = l.match(/^( *)(?:pub(?:\([^)]*\))? )?(?:unsafe )?(?:extern "system" )?fn (\S+?)[(<]/);
+      if (!m || /\}\s*$/.test(l)) return;
+      const n = lines.slice(i).findIndex((x) => x.startsWith(m[1] + '}')) + 1;
+      assert.ok(n <= 100, f + ' の ' + m[2] + ' が ' + n + ' 行ある');
+    });
+  }
 });

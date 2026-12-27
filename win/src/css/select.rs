@@ -37,6 +37,37 @@ pub(super) fn split(s: &str, by: char) -> Vec<&str> {
 }
 pub(super) fn words(s: &str) -> Vec<&str> { split(s, ' ').into_iter().map(str::trim).filter(|x| !x.is_empty()).collect() }
 
+/// [名前] や [名前^=値] を読む
+fn attr(x: &str) -> Option<Test> {
+    Some(match x.find('=') {
+        None => Test::Attr(atom(x.trim()), None),
+        Some(p) => {
+            let op = x[..p].chars().last()?;
+            let (k, op) = if "^$*~".contains(op) { (&x[..p - 1], op) } else { (&x[..p], '=') };
+            Test::Attr(atom(k.trim()), Some((op, x[p + 1..].trim().trim_matches(['"', '\'']).to_owned())))
+        }
+    })
+}
+/// :hover や :not(…) を読む。数は、強さ（どちらの規則が勝つか）に足す分
+fn state(name: &str, arg: Option<&str>) -> Option<(Test, u32)> {
+    let list = |a: &str| -> Option<(Vec<Sel>, u32)> {
+        let l: Vec<_> = split(a, ',').into_iter().map(selector).collect::<Option<_>>()?;
+        let most = l.iter().map(|x| x.1).max().unwrap_or(0);
+        Some((l.into_iter().map(|x| x.0).collect(), most))
+    };
+    Some(match name {
+        "is" => { let (l, m) = list(arg?)?; (Test::Is(l), m) }
+        "where" => (Test::Is(list(arg?)?.0), 0),
+        "not" => { let (l, m) = list(arg?)?; (Test::Not(l), m) }
+        "has" => { let (l, m) = list(arg?)?; (Test::Has(l), m) }
+        _ => (match name {
+            "hover" => Test::Hover, "active" => Test::Active, "focus" => Test::Focus, "focus-visible" => Test::FocusVisible, "checked" => Test::Checked,
+            "empty" => Test::Empty, "first-child" => Test::First, "last-child" => Test::Last, "only-child" => Test::Only, "root" => Test::Root,
+            "nth-child" => Test::Nth(arg?.trim().parse().ok()?),
+            _ => return None,
+        }, 100),
+    })
+}
 /// 選び方1つを読む。返すのは、選び方・詳しさ・擬似要素（0 なし, 1 ::before, 2 ::after）。知らない書き方なら None
 pub(super) fn selector(s: &str) -> Option<(Sel, u32, u8)> {
     let b = s.trim();
@@ -69,14 +100,7 @@ pub(super) fn selector(s: &str) -> Option<(Sel, u32, u8)> {
                     let e = r.find(']')?;
                     let x = &r[1..e];
                     spec += 100;
-                    tests.push(match x.find('=') {
-                        None => Test::Attr(atom(x.trim()), None),
-                        Some(p) => {
-                            let op = x[..p].chars().last()?;
-                            let (k, op) = if "^$*~".contains(op) { (&x[..p - 1], op) } else { (&x[..p], '=') };
-                            Test::Attr(atom(k.trim()), Some((op, x[p + 1..].trim().trim_matches(['"', '\'']).to_owned())))
-                        }
-                    });
+                    tests.push(attr(x)?);
                     i += e + 1;
                 }
                 ':' => {
@@ -96,22 +120,9 @@ pub(super) fn selector(s: &str) -> Option<(Sel, u32, u8)> {
                         pseudo = match name { "before" => 1, "after" => 2, _ => return None };
                         spec += 1;
                     } else {
-                        let list = |a: &str| -> Option<(Vec<Sel>, u32)> {
-                            let l: Vec<_> = split(a, ',').into_iter().map(selector).collect::<Option<_>>()?;
-                            let most = l.iter().map(|x| x.1).max().unwrap_or(0);
-                            Some((l.into_iter().map(|x| x.0).collect(), most))
-                        };
-                        if !matches!(name, "is" | "where" | "not" | "has") { spec += 100; }
-                        tests.push(match name {
-                            "is" => { let (l, m) = list(arg?)?; spec += m; Test::Is(l) }
-                            "where" => Test::Is(list(arg?)?.0),
-                            "not" => { let (l, m) = list(arg?)?; spec += m; Test::Not(l) }
-                            "has" => { let (l, m) = list(arg?)?; spec += m; Test::Has(l) }
-                            "hover" => Test::Hover, "active" => Test::Active, "focus" => Test::Focus, "focus-visible" => Test::FocusVisible, "checked" => Test::Checked,
-                            "empty" => Test::Empty, "first-child" => Test::First, "last-child" => Test::Last, "only-child" => Test::Only, "root" => Test::Root,
-                            "nth-child" => Test::Nth(arg?.trim().parse().ok()?),
-                            _ => return None,
-                        });
+                        let (t, n) = state(name, arg)?;
+                        spec += n;
+                        tests.push(t);
                     }
                     i += len;
                 }

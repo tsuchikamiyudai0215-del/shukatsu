@@ -27,22 +27,7 @@ impl Gfx {
         }))?;
         let info = adapter.get_info();
 
-        let uniform = |binding, vis| BindGroupLayoutEntry {
-            binding, visibility: vis, count: None,
-            ty: BindingType::Buffer { ty: BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
-        };
-        let g_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor { label: None, entries: &[uniform(0, ShaderStages::VERTEX_FRAGMENT)] });
-        let tex_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor { label: None, entries: &[
-            BindGroupLayoutEntry { binding: 0, visibility: ShaderStages::FRAGMENT, count: None,
-                ty: BindingType::Texture { sample_type: TextureSampleType::Float { filterable: true }, view_dimension: TextureViewDimension::D2, multisampled: false } },
-            BindGroupLayoutEntry { binding: 1, visibility: ShaderStages::FRAGMENT, count: None,
-                ty: BindingType::Texture { sample_type: TextureSampleType::Float { filterable: true }, view_dimension: TextureViewDimension::D2, multisampled: false } },
-            BindGroupLayoutEntry { binding: 2, visibility: ShaderStages::FRAGMENT, count: None, ty: BindingType::Sampler(SamplerBindingType::Filtering) },
-        ] });
-        let glass_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor { label: None, entries: &[BindGroupLayoutEntry {
-            binding: 0, visibility: ShaderStages::VERTEX_FRAGMENT, count: None,
-            ty: BindingType::Buffer { ty: BufferBindingType::Uniform, has_dynamic_offset: true, min_binding_size: None },
-        }] });
+        let (g_layout, tex_layout, glass_layout) = layouts(&device);
         let buf = |size, usage| device.create_buffer(&BufferDescriptor { label: None, size, usage: usage | BufferUsages::COPY_DST, mapped_at_creation: false });
         let globals = buf(16, BufferUsages::UNIFORM);
         let glass_buf = buf(GLASSES * size_of::<Glass>() as u64, BufferUsages::UNIFORM);
@@ -86,4 +71,24 @@ impl Gfx {
             layer_cache: Vec::new(), layer_meta: ((0, 0), 0, 0), since_trim: 0, icons: Vec::new(), empty: Some(empty),
         })
     }
+}
+/// シェーダーへの渡し方：画面の大きさ・絵とならし方・ガラスの値
+fn layouts(device: &Device) -> (BindGroupLayout, BindGroupLayout, BindGroupLayout) {
+    let uniform = |binding, vis| BindGroupLayoutEntry {
+        binding, visibility: vis, count: None,
+        ty: BindingType::Buffer { ty: BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+    };
+    let g_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor { label: None, entries: &[uniform(0, ShaderStages::VERTEX_FRAGMENT)] });
+    let tex_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor { label: None, entries: &[
+        BindGroupLayoutEntry { binding: 0, visibility: ShaderStages::FRAGMENT, count: None,
+            ty: BindingType::Texture { sample_type: TextureSampleType::Float { filterable: true }, view_dimension: TextureViewDimension::D2, multisampled: false } },
+        BindGroupLayoutEntry { binding: 1, visibility: ShaderStages::FRAGMENT, count: None,
+            ty: BindingType::Texture { sample_type: TextureSampleType::Float { filterable: true }, view_dimension: TextureViewDimension::D2, multisampled: false } },
+        BindGroupLayoutEntry { binding: 2, visibility: ShaderStages::FRAGMENT, count: None, ty: BindingType::Sampler(SamplerBindingType::Filtering) },
+    ] });
+    let glass_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor { label: None, entries: &[BindGroupLayoutEntry {
+        binding: 0, visibility: ShaderStages::VERTEX_FRAGMENT, count: None,
+        ty: BindingType::Buffer { ty: BufferBindingType::Uniform, has_dynamic_offset: true, min_binding_size: None },
+    }] });
+    (g_layout, tex_layout, glass_layout)
 }
