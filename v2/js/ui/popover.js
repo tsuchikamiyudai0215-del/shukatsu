@@ -23,14 +23,14 @@ let cur = null;
 export function menuAnchor() { return cur ? cur.anchor : null; }
 export function menuEl() { return cur ? cur.el : null; }
 
-/* 開いたボタンのそばに置く。下に入らなければ上に出す */
-function place() {
+/* 開いたボタンのそばに置く。下に入らなければ上に出す。preRect は DOM 追加前に測ったボタンの矩形（省略可） */
+function place(preRect) {
   const c = cur;
   if (!c) return;
   c.raf = 0;
   const a = c.anchor;
   if (!a.isConnected) { closeMenu('gone'); return; }
-  const r = a.getBoundingClientRect();
+  const r = preRect || a.getBoundingClientRect();
   const vw = window.innerWidth || document.documentElement.clientWidth || 390;
   /* キーボードが出ている間は、見えている範囲の下の端までにする（iPhone） */
   const vv = window.visualViewport;
@@ -39,7 +39,8 @@ function place() {
   if (r.bottom < 0 || r.top > vh) { closeMenu('scroll'); return; }
   const el = c.el;
   const w = Math.min(vw - EDGE * 2, Math.max(r.width, c.opts.minWidth || 0, c.opts.width || 0));
-  el.style.width = w + 'px';
+  const wPx = w + 'px';
+  if (el.style.width !== wPx) el.style.width = wPx;
   /*
    * 板の高さは、中に隠れている分も足して測る。今の高さ（max-height で切られた高さ）のまま置く場所を決めると、
    * このあと max-height を広げたときに板が伸びて、開いたボタンに重なる
@@ -77,7 +78,7 @@ function place() {
 }
 
 function schedule() {
-  if (cur && !cur.raf) cur.raf = requestAnimationFrame(place);
+  if (cur && !cur.raf) cur.raf = requestAnimationFrame(() => place());
 }
 
 function onDown(e) {
@@ -131,10 +132,17 @@ export function openMenu(anchor, content, opts = {}) {
   const neck = document.createElement('div');
   neck.className = 'gneck';
   neck.setAttribute('aria-hidden', 'true');
+  /* DOM 追加の前にボタンの矩形を読んで幅を決めておき、追加直後の強制レイアウトを1回で済ませる */
+  const preRect = anchor.isConnected ? anchor.getBoundingClientRect() : null;
+  if (preRect) {
+    const vw = window.innerWidth || document.documentElement.clientWidth || 390;
+    const w = Math.min(vw - EDGE * 2, Math.max(preRect.width, opts.minWidth || 0, opts.width || 0));
+    el.style.width = w + 'px';
+  }
   cur = { el, neck, anchor, opts, raf: 0 };
   document.body.appendChild(neck);
   document.body.appendChild(el);
-  place();
+  place(preRect);
   anchor.setAttribute('aria-expanded', 'true');
   /* 板は body 直下に置くので、読み上げでは aria-controls でボタンと板をつなぐ */
   if (opts.id) anchor.setAttribute('aria-controls', opts.id);

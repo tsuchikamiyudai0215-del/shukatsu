@@ -129,6 +129,10 @@ function commit(w) {
 
 function wireWheel(w) {
   w.el.addEventListener('scroll', () => {
+    if (w.key === 'd' && cur && cur.expand) {
+      const i = w.el.scrollTop / ITEM;
+      if (i < 8 || i > w.items.length - 9) cur.expand();
+    }
     if (!w.raf) w.raf = requestAnimationFrame(() => paintWheel(w));
     clearTimeout(w.settle);
     w.settle = setTimeout(() => {
@@ -147,6 +151,7 @@ function wireWheel(w) {
     scrollWheel(w, i, true);
   });
   w.el.addEventListener('keydown', (e) => {
+    if (w.key === 'd' && cur && cur.expand) cur.expand();
     const big = w.key === 'd' ? 7 : w.key === 'h' ? 6 : 10;
     const map = { ArrowUp: -1, ArrowDown: 1, PageUp: -big, PageDown: big };
     let to = null;
@@ -196,6 +201,7 @@ function quickList(wrap, today) {
 function applyQuick(q) {
   const c = cur;
   if (!c) return;
+  if (c.expand && (q.day < c.first || q.day >= c.first + c.wheels.d.labels.length)) c.expand();
   const f = fieldsOf(c.wrap);
   if (f.d) f.d.value = ymdOf(q.day);
   if (f.h && q.hh) f.h.value = q.hh;
@@ -220,9 +226,13 @@ export function openReel(btn) {
   const today = todayNum();
   const curDay = f.d ? numOf(f.d.value) : null;
   const pick = curDay == null ? today : curDay;
-  /* 日付の輪は、今日と今の値を含めて、前は2か月・後ろは1年半 */
-  const first = Math.min(today, pick) - 60;
-  const last = Math.max(today, pick) + 540;
+  /* 日付の輪は、今日と今の値を含めて、前は2か月・後ろは1年半。
+     実ブラウザでは開いた瞬間の1コマ目に前後10〜14日ぶんだけ作ってレイアウトを軽くし、少し置いて残りを前後へ補完する */
+  const fullFirst = Math.min(today, pick) - 60;
+  const fullLast = Math.max(today, pick) + 540;
+  const canDefer = typeof document.body.animate === 'function' && typeof requestAnimationFrame === 'function';
+  const first = canDefer ? Math.max(fullFirst, pick - 10) : fullFirst;
+  const last = canDefer ? Math.min(fullLast, pick + 14) : fullLast;
   const days = [];
   for (let n = first; n <= last; n++) days.push(dayLabel(n, today));
   const hh = f.h ? f.h.value : '00';
@@ -233,12 +243,15 @@ export function openReel(btn) {
   const optional = wrap.dataset.optional === '1';
   const content = html`<div class="reel${noTime ? ' no-time' : ''}">${wheelHtml('d', '日付', days, pick - first)}${!noTime && html`${wheelHtml('h', '時', HOURS, hi)}<span class="wcolon" aria-hidden="true">:</span>${wheelHtml('m', '分', MINS, mi)}`}<div class="wband" aria-hidden="true"></div></div><div class="rquick">${join(quick.map(([t], i) => html`<button type="button" class="rq" data-q="${i}">${t}</button>`))}</div><div class="rfoot">${(optional || curDay != null) && html`<button type="button" class="rclear">日付を消す</button>`}<button type="button" class="rdone">決定</button></div>`;
   const before = { d: f.d ? f.d.value : '', h: hh, m: mm };
+  let focusRaf = 0;
   const el = openMenu(btn, content, {
     cls: 'reelmenu', role: 'dialog', label: noTime ? '日付を選ぶ' : '日時を選ぶ', minWidth: noTime ? 240 : 300, width: noTime ? 240 : 320,
     onClose: (reason) => {
+      if (focusRaf) { cancelAnimationFrame(focusRaf); focusRaf = 0; }
       const c = cur;
       cur = null;
       if (!c) return;
+      clearTimeout(c.expandTimer);
       Object.values(c.wheels).forEach((w) => { clearTimeout(w.settle); if (w.raf) cancelAnimationFrame(w.raf); });
       /* Esc は、開く前の値に戻す */
       if (reason === 'escape') {
@@ -257,8 +270,61 @@ export function openReel(btn) {
     const o = { key, el: w, labels, items: Array.from(w.querySelectorAll('.wi')), idx: +w.getAttribute('aria-valuenow'), painted: new Set(), raf: 0, settle: 0 };
     wheels[key] = o;
   });
-  cur = { wrap, btn, wheels, before, today, first, quick };
-  Object.values(wheels).forEach((w) => { scrollWheel(w, w.idx, false); wireWheel(w); });
+  const c = { wrap, btn, wheels, before, today, first, quick, expand: null, expandTimer: 0 };
+  if (first > fullFirst || last < fullLast) {
+    c.expand = () => {
+      if (!c.expand) return;
+      c.expand = null;
+      clearTimeout(c.expandTimer);
+      c.expandTimer = 0;
+      const w = c.wheels.d;
+      if (!w || !w.el.isConnected) return;
+      const track = w.el.querySelector('.wtrack');
+      if (!track) return;
+      const shift = first - fullFirst;
+      const fullDays = [];
+      const makeItem = (t, i) => {
+        const d = document.createElement('div');
+        d.className = 'wi';
+        d.dataset.i = String(i);
+        d.textContent = t;
+        return d;
+      };
+      if (shift > 0) {
+        const frag = document.createDocumentFragment();
+        for (let n = fullFirst; n < first; n++) {
+          const t = dayLabel(n, today);
+          fullDays.push(t);
+          frag.appendChild(makeItem(t, n - fullFirst));
+        }
+        track.insertBefore(frag, track.firstChild);
+      }
+      for (let i = 0; i < days.length; i++) fullDays.push(days[i]);
+      if (last < fullLast) {
+        const frag = document.createDocumentFragment();
+        for (let n = last + 1; n <= fullLast; n++) {
+          const t = dayLabel(n, today);
+          fullDays.push(t);
+          frag.appendChild(makeItem(t, n - fullFirst));
+        }
+        track.appendChild(frag);
+      }
+      w.labels = fullDays;
+      w.items = Array.from(w.el.querySelectorAll('.wi'));
+      for (let i = 0; i < w.items.length; i++) w.items[i].dataset.i = String(i);
+      c.first = fullFirst;
+      w.idx += shift;
+      const shiftedPainted = new Set();
+      w.painted.forEach((i) => shiftedPainted.add(i + shift));
+      w.painted = shiftedPainted;
+      w.el.setAttribute('aria-valuemax', String(fullDays.length - 1));
+      w.el.setAttribute('aria-valuenow', String(w.idx));
+      if (shift > 0) w.el.scrollTop += shift * ITEM;
+      paintWheel(w);
+    };
+    c.expandTimer = setTimeout(() => { if (cur === c && c.expand) c.expand(); }, 260);
+  }
+  cur = c;
   el.addEventListener('click', (e) => {
     const t = e.target.closest && e.target.closest('button');
     if (!t || !cur) return;
@@ -272,7 +338,19 @@ export function openReel(btn) {
     }
   });
   const first0 = wheels.d && wheels.d.el;
-  if (first0) { try { first0.focus({ preventScroll: true }); } catch (e) { /* 何もしない */ } }
+  const focusIt = () => { if (first0 && first0.isConnected) { try { first0.focus({ preventScroll: true }); } catch (e) { /* 何もしない */ } } };
+  if (canDefer) {
+    /* opening クラス付与直後の同期スタイル再計算を避け、初回ペイント直前の rAF でスクロール位置・傾き・フォーカスをまとめて合わせる */
+    focusRaf = requestAnimationFrame(() => {
+      focusRaf = 0;
+      if (cur !== c) return;
+      Object.values(wheels).forEach((w) => { w.el.scrollTop = w.idx * ITEM; paintWheel(w); wireWheel(w); });
+      focusIt();
+    });
+  } else {
+    Object.values(wheels).forEach((w) => { scrollWheel(w, w.idx, false); wireWheel(w); });
+    focusIt();
+  }
   return el;
 }
 

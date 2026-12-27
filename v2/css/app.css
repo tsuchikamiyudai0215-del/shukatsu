@@ -1437,8 +1437,8 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 .wheel.wd{flex:1.8 1 0}
 .wheel:focus-visible{outline:2px solid var(--focus-ring);outline-offset:-2px}
 .wtrack{padding:calc(var(--item) * 2) 0}
-.wi{height:var(--item);display:flex;align-items:center;justify-content:center;scroll-snap-align:center;
-  font-size:17px;color:var(--text);white-space:nowrap;cursor:pointer;backface-visibility:hidden}
+.wi{height:var(--item);display:block;line-height:var(--item);text-align:center;scroll-snap-align:center;
+  font-size:17px;color:var(--text);white-space:nowrap;cursor:pointer;backface-visibility:hidden;contain:layout style}
 .wheel.wd .wi{font-size:15px}
 .wcolon{position:relative;z-index:1;align-self:center;font-family:var(--mono);font-size:17px;color:var(--muted)}
 .wband{position:absolute;left:0;right:0;top:calc(var(--item) * 2);height:var(--item);border-radius:var(--r-input);
