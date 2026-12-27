@@ -2976,6 +2976,57 @@ test('日時のリール（Date Reel）：上の層に開き、すぐ選べる�
   R.stop();
 });
 
+test('日時のリールは、ボタンで回している途中の位置を値にしない。手前で止まったら回し直し、自分で回したら止まった所を値にする', async () => {
+  const R = await boot();
+  R.click(`.row[data-id="${R.ids.b}"]`);
+  const val = () => ['D', 'H', 'M'].map((k) => R.$('#sheet #coDue' + k).value).join(' ');
+  const wheel = (c) => R.$('.reelmenu .wheel.' + c);
+  const press = () => R.click(R.$$('.reelmenu .rq').find((b) => b.textContent === '明日 23:59'));
+  const asked = {};
+  /* jsdom には滑らかに回す仕組みが無い。頼まれた先だけを控えて、途中の位置はテストから動かす */
+  const open = () => {
+    R.click('#sheet #coDueWrap .dtf-btn');
+    for (const c of ['wd', 'wh', 'wm']) { asked[c] = []; wheel(c).scrollTo = (o) => asked[c].push(o.top / 36); }
+    press();
+  };
+  const at = (c, i) => { wheel(c).scrollTop = i * 36; wheel(c).dispatchEvent(new R.w.Event('scroll')); };
+  const want = jstDay(1) + ' 23 59';
+
+  /* 合図が 0.11秒より間をあけて届いても、途中の位置は値にならない */
+  open();
+  for (const [d, h, m] of [[30, 9, 20], [45, 15, 38], [55, 20, 51]]) {
+    at('wd', d); at('wh', h); at('wm', m);
+    await sleep(150);
+    assert.equal(val(), want, '回っている途中の位置が値になった');
+  }
+  R.click('.reelmenu .rdone');
+  assert.equal(val(), want);
+  assert.match(R.$('#sheet #coDueWrap .dtf-tv').textContent, /23:59/);
+  await until(() => !R.$('.reelmenu'));
+
+  /* はじいた勢いに負けて手前で止まったら、もう一度回し、それでもだめならその場で合わせる */
+  open();
+  await until(() => asked.wm.length === 1);
+  at('wm', 2);
+  await until(() => asked.wm.length === 2);
+  assert.deepEqual(asked.wm, [59, 59]);
+  await until(() => wheel('wm').scrollTop === 59 * 36);
+  assert.equal(val(), want);
+
+  /* 指やホイールで回し直したら、行き先は忘れる。マウスで押しただけでは忘れない */
+  for (const [type, extra, i, m] of [['pointerdown', { pointerType: 'mouse' }, 31, '59'], ['pointerdown', { pointerType: 'touch' }, 32, '32'], ['wheel', { deltaY: 40 }, 33, '33']]) {
+    press();
+    /* 分の輪は3番目に回り始める（0.18秒後） */
+    await sleep(260);
+    wheel('wm').dispatchEvent(Object.assign(new R.w.Event(type, { bubbles: true }), extra));
+    at('wm', i);
+    await sleep(150);
+    assert.equal(R.$('#sheet #coDueM').value, m, type + ' ' + JSON.stringify(extra));
+  }
+  assert.deepEqual(R.errors, []);
+  R.stop();
+});
+
 test('開いた一覧：項目が多くて切れているときも、隠れた分まで測って置き、ボタンに重ねない', async () => {
   const R = await boot();
   R.click('[data-act="add"]');

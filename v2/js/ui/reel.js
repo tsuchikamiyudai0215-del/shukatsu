@@ -5,6 +5,7 @@
  * ・輪はふつうのスクロール（scroll-snap）で回す。指ではじくと、ブラウザの慣性で滑って項目の上に止まる。
  *   マウスのホイールでも回る。止まったら、その輪の値だけを隠した欄（#〇〇D・#〇〇H・#〇〇M）に書く
  *   （1つの輪の止まりで全部を書くと、続けて回している途中のほかの輪の古い値で上書きしてしまう）
+ * ・ボタンや項目を押して回すときは、行き先が先に決まっている。着くまでは輪の位置を値として読まない
  * ・回っている間は、真ん中から離れた項目ほど傾けて小さく薄くし、太鼓のように見せる（ライブラリは1項目20°）
  * ・下に「明日 23:59」などのすぐ選べるボタン。押すと値を書いてから、輪を1つずつ順に回して見せる
  * ・キーボード：輪の上で ↑↓ は1つ、PageUp/PageDown は大きく、Home/End は端へ。Enter で閉じる。
@@ -105,9 +106,42 @@ function paintWheel(w) {
 
 function scrollWheel(w, i, smooth) {
   const top = i * ITEM;
-  if (smooth && typeof w.el.scrollTo === 'function') w.el.scrollTo({ top, behavior: 'smooth' });
-  else w.el.scrollTop = top;
+  if (smooth && typeof w.el.scrollTo === 'function') {
+    w.goal = i;
+    w.at = null;
+    w.el.scrollTo({ top, behavior: 'smooth' });
+    waitRest(w);
+  } else {
+    letGo(w);
+    w.el.scrollTop = top;
+  }
   if (!w.raf) w.raf = requestAnimationFrame(() => paintWheel(w));
+}
+
+function letGo(w) {
+  w.goal = null;
+  w.again = false;
+}
+
+function waitRest(w) {
+  clearTimeout(w.settle);
+  w.settle = setTimeout(() => rest(w), SETTLE_MS);
+}
+
+/* 動いた合図がしばらく来なかったとき。動作が重いと、回っている途中でもここへ来る */
+function rest(w) {
+  const top = w.el.scrollTop;
+  const i = Math.round(top / ITEM);
+  if (w.goal == null) {
+    if (i !== w.idx) { setIdx(w, i); commit(w); }
+    return;
+  }
+  /* 行き先が決まっている間は、位置を値にしない（途中の時刻が締切に入ってしまう）。2回続けて同じ所にいたら止まったとみなす */
+  if (top !== w.at) { w.at = top; waitRest(w); return; }
+  if (i === w.goal) { letGo(w); return; }
+  /* はじいた勢いに負けて手前で止まったら、もう一度回す。それでも届かなければ、その場で合わせる */
+  w.again = !w.again;
+  scrollWheel(w, w.goal, w.again);
 }
 
 function setIdx(w, i) {
@@ -132,12 +166,11 @@ function wireWheel(w) {
   w.el.addEventListener('scroll', () => {
     if (w.key === 'd' && cur && cur.rest && w.el.scrollTop / ITEM > w.items.length - 20) cur.rest();
     if (!w.raf) w.raf = requestAnimationFrame(() => paintWheel(w));
-    clearTimeout(w.settle);
-    w.settle = setTimeout(() => {
-      const i = Math.round(w.el.scrollTop / ITEM);
-      if (i !== w.idx) { setIdx(w, i); commit(w); }
-    }, SETTLE_MS);
+    waitRest(w);
   }, { passive: true });
+  /* 自分で回し始めたら、行き先は忘れて、止まった所を値にする。マウスで押すだけでは輪は止まらないので、指とホイールだけを見る */
+  w.el.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'mouse') letGo(w); }, { passive: true });
+  w.el.addEventListener('wheel', (e) => { if (e.deltaY) letGo(w); }, { passive: true });
   /* 上か下の項目を押したら、そこまで回す */
   w.el.addEventListener('click', (e) => {
     const it = e.target.closest && e.target.closest('.wi');
@@ -210,6 +243,8 @@ function applyQuick(q) {
     const w = c.wheels[k];
     if (!w || i < 0) return;
     setIdx(w, i);
+    /* 順番を待つ輪にも、行き先は先に渡す。前にはじいた勢いがまだ残っていて、待つ間に止まることがある */
+    w.goal = w.idx;
     if (n === 0) scrollWheel(w, w.idx, true);
     else setTimeout(() => { if (cur === c) scrollWheel(w, w.idx, true); }, n * 90);
   });
@@ -265,7 +300,7 @@ export function openReel(btn) {
   el.querySelectorAll('.wheel').forEach((w) => {
     const key = w.dataset.w;
     const labels = key === 'd' ? days : key === 'h' ? HOURS : MINS;
-    const o = { key, el: w, labels, items: Array.from(w.querySelectorAll('.wi')), idx: +w.getAttribute('aria-valuenow'), painted: new Set(), raf: 0, settle: 0 };
+    const o = { key, el: w, labels, items: Array.from(w.querySelectorAll('.wi')), idx: +w.getAttribute('aria-valuenow'), painted: new Set(), raf: 0, settle: 0, goal: null, at: null, again: false };
     wheels[key] = o;
   });
   const c = { wrap, btn, wheels, before, today, first, quick, rest: null, restTimer: 0 };
