@@ -1944,9 +1944,18 @@ function createEngine()                     {
   const BACK_SKIP = { most: 2 }
   const backSkipOf = (m           , dpr        ) => {
     const r = m.refraction
-    if (!r || m.blob?.material || clamp(r.blurMix ?? 1) < 1) return 0
+    if (!r || m.blob?.material) return 0
     const soft = Math.max(0, r.blur ?? 0) * Math.min(1, Math.max(0.05, m.tune?.frostEdge ?? 1)) * dpr
-    return soft > 0 ? clamp(Math.floor(Math.log2(soft * 0.8) - 0.5), 0, BACK_SKIP.most) : 0
+    if (!(soft > 0)) return 0
+    let minLod = Math.log2(soft * 0.8) - 0.5
+    // 就活ボード：blurMix < 1（シート・メニューの L2/MENU）でも、大きい板では sharp 側も uBlurShift 以上の mip しか読まない。
+    // 両方の下限のうち小さい方まで縮小すれば、シェーダーが参照する絵を変えずに背景撮影と転送を 1/4〜1/16 にできる
+    if (clamp(r.blurMix ?? 1) < 1) {
+      const blurShift = Math.log2(Math.max((m.unit * dpr) / 2.27, 1e-3))
+      const sharpLod = (r.radial ?? 0) > 0 ? Math.max(blurShift, 0) : Math.max(Math.min(r.blurCenter, r.blurEdge) + blurShift, 0)
+      minLod = Math.min(minLod, sharpLod)
+    }
+    return clamp(Math.floor(minLod), 0, BACK_SKIP.most)
   }
   /** `held`: what of the page's picture its texture holds (refraction.part), null = all of it. */
 

@@ -1,9 +1,10 @@
 // MIT License — Copyright (c) 2026 Bilal Abdullah Gürşen。全文は js/glass/LICENSE にある。
 // 就活ボードへの移植：Liquid Glass UI（https://github.com/bilalgursen/liquid-glass）の dom-snapshot.ts から型を外したもの。
-// 3か所だけ足した（「就活ボード：」の印）：
+// 4か所だけ足した（「就活ボード：」の印）：
 // 1. isClean で自前の非汚染ガラス canvas（data-glass-clean）と同一オリジン／CORS確認済みの非SVG画像は getImageData を省き、プローブ用 1×1 canvas も使い回す。drawSvg のブラウザ対応確認も初回1回だけにする。
 // 2. drawChildren・drawText・paintBox のホットパスを軽量化（skip/非表示の早期除外、!found 時の矩形先判定、単一子ノードの layerOf/sort 省略、フォントメトリクスキャッシュと1行テキスト高速経路、角丸の遅延取得）。
 // 3. drawDom の options.full（要素の並び）に入っている要素は、薄く出てくる途中でも opacity 1 として描く。
+// 4. paintMasked で親 canvas からの2回読み戻しをやめ、使い回す1枚の補助 canvas へ描いてマスクしてから重ねる。
 
 // dom-snapshot — paints a DOM subtree into a Canvas2D context at its on-screen position.
 //
@@ -577,13 +578,15 @@ function drawText(
   let fm = fontMetricsCache.get(mKey)
   if (!fm) {
     if (fontMetricsCache.size > 200) fontMetricsCache.clear()
-    const metrics = ctx.measureText('Hgİş')
-    fm = { ascent: metrics.fontBoundingBoxAscent, descent: metrics.fontBoundingBoxDescent, space: ctx.measureText(' ').width }
+    // 就活ボード：fontBoundingBoxAscent/Descent はフォント全体の値で文字によらないため ASCII だけで測り、不要な代替フォント探索と空白幅計測を省く
+    const metrics = ctx.measureText('Hg')
+    fm = { ascent: metrics.fontBoundingBoxAscent, descent: metrics.fontBoundingBoxDescent, space: -1 }
     fontMetricsCache.set(mKey, fm)
   }
-  const { ascent, descent, space } = fm
+  const { ascent, descent } = fm
+  const spaceOf = () => (fm.space < 0 ? (fm.space = ctx.measureText(' ').width) : fm.space)
   if (single) {
-    const lead = !rtl && /^\s/.test(raw) && single.width - ctx.measureText(text).width > space * 0.5 ? space : 0
+    const lead = !rtl && /^\s/.test(raw) && single.width - ctx.measureText(text).width > spaceOf() * 0.5 ? spaceOf() : 0
     const baseline = single.top - originY + (single.height - (ascent + descent)) / 2 + ascent
     ctx.fillText(text, single.left - originX + lead, baseline)
     return
@@ -606,7 +609,7 @@ function drawText(
     if (!line || !isVisible(rect)) continue
     // A leading space takes room only after an inline neighbour (not at the start of a
     // block): then the line box is wider than its words, and the text starts further in.
-    const lead = i === 0 && !rtl && /^\s/.test(raw) && rect.width - ctx.measureText(line).width > space * 0.5 ? space : 0
+    const lead = i === 0 && !rtl && /^\s/.test(raw) && rect.width - ctx.measureText(line).width > spaceOf() * 0.5 ? spaceOf() : 0
     const baseline = rect.top - originY + (rect.height - (ascent + descent)) / 2 + ascent
     ctx.fillText(line, rect.left - originX + lead, baseline)
   }
@@ -677,15 +680,16 @@ function maskOf(style                     , box     )                  {
   return image && image.kind !== 'url' ? image : null
 }
 
-/** Two canvases for each mask inside another: what was there before the element, and the element. */
+/** One reusable canvas per nested mask level. */
 const maskScratch                                           = []
 let maskDepth = 0
 
 /**
  * Paints an element through its mask: what `paint` draws shows as much as the mask says, and what
  * was there before it shows through the rest. As on the page, nothing of the element shows
- * outside its box. The two are weighed pixel by pixel (before × (1 − mask) + after × mask), so a
- * backdrop blur under a mask blurs only where its mask lets it.
+ * outside its box.
+ * 就活ボード：親の大きな canvas から before/after へ2回 drawImage すると GPU フラッシュで大きく止まるため、
+ * 使い回す1枚の補助 canvas へ直接描いて destination-in でマスクしてから親へ1回重ねる。
  */
 function paintMasked(ctx                          , box     , mask          , paint            ) {
   const matrix = ctx.getTransform()
@@ -694,51 +698,53 @@ function paintMasked(ctx                          , box     , mask          , pa
   const w = Math.min(ctx.canvas.width, Math.ceil((box.x + box.w) * matrix.a + matrix.e)) - left
   const h = Math.min(ctx.canvas.height, Math.ceil((box.y + box.h) * matrix.d + matrix.f)) - top
   if (w < 1 || h < 1) return
-  const pair = (maskScratch[maskDepth] ??= [document.createElement('canvas'), document.createElement('canvas')])
-  const contexts = pair.map((canvas) => {
-    canvas.width = w
-    canvas.height = h
-    return canvas.getContext('2d')
-  })
-  const [before, after] = contexts
-  if (!before || !after) return void paint()
-  before.drawImage(ctx.canvas, left, top, w, h, 0, 0, w, h)
-  ctx.save()
-  ctx.beginPath()
-  ctx.rect(box.x, box.y, box.w, box.h)
-  ctx.clip()
+  let entry = maskScratch[maskDepth]
+  if (!entry) {
+    const canvas = document.createElement('canvas')
+    entry = { canvas, ctx: canvas.getContext('2d') }
+    maskScratch[maskDepth] = entry
+  }
+  const { canvas, ctx: layer } = entry
+  if (!layer) return void paint(ctx)
+  if (canvas.width < w || canvas.height < h) {
+    canvas.width = Math.max(canvas.width, w)
+    canvas.height = Math.max(canvas.height, h)
+  }
+  layer.setTransform(1, 0, 0, 1, 0, 0)
+  layer.globalAlpha = 1
+  layer.filter = 'none'
+  layer.globalCompositeOperation = 'source-over'
+  layer.clearRect(0, 0, w, h)
+  layer.save()
+  layer.setTransform(matrix.a, matrix.b, matrix.c, matrix.d, matrix.e - left, matrix.f - top)
+  layer.beginPath()
+  layer.rect(box.x, box.y, box.w, box.h)
+  layer.clip()
   maskDepth++
   try {
-    paint()
+    paint(layer)
   } finally {
     maskDepth--
-    ctx.restore()
+    layer.restore()
   }
-  after.drawImage(ctx.canvas, left, top, w, h, 0, 0, w, h)
   try {
     // The mask's own alpha is what counts (`mask-mode: alpha`, as a gradient's is read).
-    for (const [side, mode] of [
-      [before, 'destination-out'],
-      [after, 'destination-in'],
-    ]         ) {
-      side.globalCompositeOperation = mode
-      side.setTransform(matrix.a, 0, 0, matrix.d, matrix.e - left + box.x * matrix.a, matrix.f - top + box.y * matrix.d)
-      fillGradient(side, mask, box.w, box.h)
-      side.setTransform(1, 0, 0, 1, 0, 0)
-      side.globalCompositeOperation = 'source-over'
-    }
+    layer.globalAlpha = 1
+    layer.filter = 'none'
+    layer.globalCompositeOperation = 'destination-in'
+    layer.setTransform(matrix.a, 0, 0, matrix.d, matrix.e - left + box.x * matrix.a, matrix.f - top + box.y * matrix.d)
+    fillGradient(layer, mask, box.w, box.h)
+    layer.setTransform(1, 0, 0, 1, 0, 0)
+    layer.globalCompositeOperation = 'source-over'
   } catch {
-    // A mask this browser's canvas cannot draw: the element stays as it was painted, unmasked.
-    return
+    layer.setTransform(1, 0, 0, 1, 0, 0)
+    layer.globalCompositeOperation = 'source-over'
   }
   ctx.save()
   ctx.setTransform(1, 0, 0, 1, 0, 0)
   ctx.globalAlpha = 1
   ctx.filter = 'none'
-  ctx.clearRect(left, top, w, h)
-  ctx.drawImage(pair[0], left, top)
-  ctx.globalCompositeOperation = 'lighter'
-  ctx.drawImage(pair[1], left, top)
+  ctx.drawImage(canvas, 0, 0, w, h, left, top, w, h)
   ctx.restore()
 }
 
@@ -991,7 +997,11 @@ export function drawDom(ctx                          , root         , options   
     try {
       // A mask that is one gradient weighs the element against what is under it.
       const mask = maskOf(style, box)
-      if (mask) paintMasked(ctx, box, mask, () => paintBox(element, style, rect, box, opacity, drawChildren))
+      if (mask) paintMasked(ctx, box, mask, (layer) => {
+        const prev = ctx
+        ctx = layer
+        try { paintBox(element, style, rect, box, opacity, drawChildren) } finally { ctx = prev }
+      })
       else paintBox(element, style, rect, box, opacity, drawChildren)
     } finally {
       if (shape) ctx.restore()
