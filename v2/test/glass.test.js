@@ -533,8 +533,19 @@ test('描き直した直後の1コマも、ガラスが描けたあとと同じ�
 
 test('下から上がってくる板は、止まったときの位置で後ろの絵を写す（止まった瞬間に、黒い地が1コマで透けた地へ変わらないように）', () => {
   const src = fs.readFileSync(path.join(__dirname, '../js/glass/glass-layer.js'), 'utf8');
-  assert.match(src, /const base = viewportSlack && host\.offsetParent \? host\.offsetParent\.getBoundingClientRect\(\) : null/);
+  assert.match(src, /const base = !atRest \? null : host\.offsetParent \? host\.offsetParent\.getBoundingClientRect\(\) : \{ left: 0, top: 0 \}/);
   assert.match(src, /const ly = base \? base\.top \+ host\.offsetTop : /);
+});
+
+test('開くときに薄い所から出てくる暗幕と板は、開ききったときの濃さでガラスに写す（止まったあとに段をつけて暗くならないように）', () => {
+  const layer = fs.readFileSync(path.join(__dirname, '../js/glass/glass-layer.js'), 'utf8');
+  const snap = fs.readFileSync(path.join(__dirname, '../js/glass/dom-snapshot.js'), 'utf8');
+  const ui = fs.readFileSync(path.join(__dirname, '../js/ui/glass.js'), 'utf8');
+  assert.match(snap, /const opacity = parentOpacity \* \(full\?\.includes\(element\) \? 1 : Number\(style\.opacity\)\)/);
+  assert.match(layer, /\n\s+full,\r?\n\s+onStale:/);
+  /* 板・小窓・検索（L2）と、一覧・リール（MENU）の両方が、止まったときの位置で写す */
+  assert.equal(ui.split('atRest: true').length - 1, 2);
+  assert.match(ui, /el\.closest\('\.sheet'\), el\.closest\('\.sheet > \.card, \.spotbox'\), el\.closest\('\.dlg'\), wrap && wrap\.querySelector\('\.dlgveil'\)/);
 });
 
 test('残りの部品の重なり：一覧とリールは4段目、確認は5段目。透明度を下げる設定では不透明にする', () => {

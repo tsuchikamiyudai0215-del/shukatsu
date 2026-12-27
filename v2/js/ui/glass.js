@@ -111,7 +111,7 @@ const L2_TINT = 0.84;
 const L2_BLUR = 18;
 const L2 = (slackY, except = SHEET_EXCEPT, viewport = false) => {
   const o = paneOptics();
-  return { material: 'clear', tint: L2_TINT, blur: L2_BLUR, swell: false, slack: slackY ? (viewport ? { y: slackY, viewport: true } : { y: slackY }) : 0, except,
+  return { material: 'clear', tint: L2_TINT, blur: L2_BLUR, swell: false, atRest: true, slack: slackY ? (viewport ? { y: slackY, viewport: true } : { y: slackY }) : 0, except,
     optics: { ...o, saturation: 1, dark: { ...o.dark, tint: L2_TINT } } };
 };
 /* シートが上がってくる・引かれる分の余裕。DOM 挿入直後に window.innerHeight を読むと強制レイアウトになるためキャッシュする */
@@ -144,7 +144,7 @@ const L3 = () => ({
 const MENU_TINT = 0.8;
 const MENU = () => {
   const o = paneOptics();
-  return { material: 'clear', tint: MENU_TINT, blur: 14, swell: false, pull: false, except: MENU_EXCEPT,
+  return { material: 'clear', tint: MENU_TINT, blur: 14, swell: false, pull: false, atRest: true, except: MENU_EXCEPT,
     optics: { ...o, saturation: 1, dark: { ...o.dark, tint: MENU_TINT } } };
 };
 /*
@@ -453,6 +453,16 @@ function inClosedDetails(el) {
 /* 全ルールのセレクタを1本にまとめ、DOM が足されるたびに21回見て回るのを1回に減らす */
 const ALL_SEL = [...new Set(RULES.map((r) => r.sel))].join(',');
 
+/*
+ * el を載せている板と、その後ろの暗幕。開くときは薄い所から出てくるので、途中の濃さで写すと、
+ * 暗くなる前の明るい画面がガラスに残り、止まったあとの撮り直しで段をつけて暗くなる。開ききった濃さで写させる
+ */
+function carriers(el) {
+  const wrap = el.closest('.dlgwrap');
+  const list = [el.closest('.sheet'), el.closest('.sheet > .card, .spotbox'), el.closest('.dlg'), wrap && wrap.querySelector('.dlgveil')];
+  return list.filter((x) => x && x !== el);
+}
+
 function mountOne(el, rule, accentMap) {
   let list = mounted.get(el);
   if (list && list.some((m) => m.rule === rule)) return;
@@ -467,7 +477,10 @@ function mountOne(el, rule, accentMap) {
     /* clear にしたボタンは、元の塗りに合わせた文字色（白い板の黒など）だと読めないので、CSS で白にそろえる。
        data-glass-tone はライブラリが自分で書き換えるので、別の印を使う */
     if (rule.look === 'button' && !accent) el.setAttribute('data-glass-plain', '');
-    const handle = mods.layer.glassLayer(el, rule.props(el, accent));
+    const props = rule.props(el, accent);
+    const full = carriers(el);
+    if (full.length) props.full = full;
+    const handle = mods.layer.glassLayer(el, props);
     const unwire = rule.wire ? rule.wire(el, handle) : null;
     m = { rule, handle, undo() { if (unwire) unwire(); handle.destroy(); el.removeAttribute('data-glass-host'); el.removeAttribute('data-glass-alone'); delete el.dataset.glassLook; el.removeAttribute('data-glass-plain'); } };
   } else if (rule.kind === 'lens') {

@@ -3,7 +3,7 @@
 // 就活ボードへの移植：Liquid Glass UI の glass-layer.tsx を React 抜きで動くようにしたもの。
 // useEffect の本体はそのまま使い、React の殻（props・ref・<canvas>）だけを glassLayer() に置き換えた。
 // 型は Node の stripTypeScriptTypes で外しただけ。見た目の数字は1つも変えていない。
-// 9か所だけ足した（「就活ボード：」の印）：
+// 10か所だけ足した（「就活ボード：」の印）：
 // 1. host の CSS の corner-shape が squircle なら、エンジンに squircle を渡す
 //    （engine.js の uSquircle）。描けたあとの角を、描ける前の CSS の角と同じ連続曲線にするため。
 // 2. 自分の内側のスクロールや except に含まれる上層のスクロール・画面外のガラスでは、背景の撮り直しを起こさない（onScroll / ignoresScroll）。
@@ -13,7 +13,8 @@
 // 6. 破棄時に canvas と page.canvas のサイズを 0 にして Canvas2D バッキングストアを即時解放し、tinted / plainBackdrop では page.canvas を作らない。
 // 7. optics.hairline（縁の線を上下の辺だけの細い光にする）と optics.rest（ふだんの色。濃くするにつれて --glass-tint の色へ移す）を渡せる
 // 8. settled：付けた瞬間から、しずく（droplet）が離れ終わった形で出す
-// 9. viewportSlack（下から上がってくる板）は、今の位置ではなく止まったときの位置で後ろの絵を写す
+// 9. atRest：動きながら出てくる板・一覧で、今の位置ではなく止まったときの位置で後ろの絵を写す
+// 10. full：薄く出てくる途中の要素（自分の後ろの暗幕など）を、開ききったときの濃さで写す
 //
 // 元の説明：
 // GlassLayer — turns any positioned element (a button, a link, a pill) into liquid glass.
@@ -198,6 +199,10 @@ export function glassLayer(host, props = {}) {
     even = false,
     // 就活ボード：付けた瞬間から、しずくが離れ終わった形で出す
     settled = false,
+    // 就活ボード：止まったときの位置（transform の入らない offsetLeft/Top）で後ろを写す
+    atRest = false,
+    // 就活ボード：開ききったときの濃さで写す要素の並び
+    full,
   } = props
   const canvas = document.createElement('canvas')
   canvas.setAttribute('aria-hidden', 'true')
@@ -705,10 +710,10 @@ export function glassLayer(host, props = {}) {
                   }
                   const root = (backdrop ? host.closest(backdrop) : null) ?? document.body
                   const r = host.getBoundingClientRect()
-                  // 就活ボード：下から上がってくる板は、止まったときの位置（transform の入らない offsetLeft/Top）で写す。
-                  // 動いている間は写し直さないので、今の位置で写すと、画面の外にあった所が真っ黒のまま上がってきて、
-                  // 止まった瞬間に後ろの絵が1コマで現れる
-                  const base = viewportSlack && host.offsetParent ? host.offsetParent.getBoundingClientRect() : null
+                  // 就活ボード：動きながら出てくる板は、止まったときの位置で写す。動いている間は写し直さないので、今の位置で写すと、
+                  // 画面の外にあった所が真っ黒だったり、少しずれた絵だったりして、止まった瞬間に1コマで変わる。
+                  // position: fixed の要素は offsetParent が無く、offsetLeft/Top が画面の左上からの位置になる
+                  const base = !atRest ? null : host.offsetParent ? host.offsetParent.getBoundingClientRect() : { left: 0, top: 0 }
                   const lx = base ? base.left + host.offsetLeft : r.left + (r.width - w) / 2
                   const ly = base ? base.top + host.offsetTop : r.top + (r.height - h) / 2
                   const key = `${target.width}:${target.height}:${Math.round(lx * 2)}:${Math.round(ly * 2)}:${Math.round(scrollX)}:${Math.round(scrollY)}`
@@ -822,6 +827,7 @@ export function glassLayer(host, props = {}) {
                       // 就活ボード：viewportSlack では画面内の固定・sticky 要素もまとめて写し込み、スライド中に still が外れないようにする
                       pinnedIn: viewportSlack ? reach : region,
                       skip: (el) => el === host || el.hasAttribute('data-glass-skip') || !!view.near?.includes(el) || (!!except && el.matches(except)),
+                      full,
                       onStale: () => {
                         page.stale = true
                         view.dirty = true

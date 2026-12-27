@@ -1,8 +1,9 @@
 // MIT License — Copyright (c) 2026 Bilal Abdullah Gürşen。全文は js/glass/LICENSE にある。
 // 就活ボードへの移植：Liquid Glass UI（https://github.com/bilalgursen/liquid-glass）の dom-snapshot.ts から型を外したもの。
-// 2か所だけ足した（「就活ボード：」の印）：
+// 3か所だけ足した（「就活ボード：」の印）：
 // 1. isClean で自前の非汚染ガラス canvas（data-glass-clean）と同一オリジン／CORS確認済みの非SVG画像は getImageData を省き、プローブ用 1×1 canvas も使い回す。drawSvg のブラウザ対応確認も初回1回だけにする。
 // 2. drawChildren・drawText・paintBox のホットパスを軽量化（skip/非表示の早期除外、!found 時の矩形先判定、単一子ノードの layerOf/sort 省略、フォントメトリクスキャッシュと1行テキスト高速経路、角丸の遅延取得）。
+// 3. drawDom の options.full（要素の並び）に入っている要素は、薄く出てくる途中でも opacity 1 として描く。
 
 // dom-snapshot — paints a DOM subtree into a Canvas2D context at its on-screen position.
 //
@@ -842,7 +843,7 @@ function localeOf(lang        ) {
 }
 
 export function drawDom(ctx                          , root         , options                    ) {
-  const { origin, region, pinnedIn, skip, onStale, cacheKey = document.documentElement.className, found } = options
+  const { origin, region, pinnedIn, skip, onStale, cacheKey = document.documentElement.className, found, full } = options
   const originX = origin.left
   const originY = origin.top
   const deferred                                          = []
@@ -854,7 +855,8 @@ export function drawDom(ctx                          , root         , options   
   const walk = (element         , parentOpacity        , isDeferred = false, style = getComputedStyle(element), measured          ) => {
     if (skip?.(element)) return
     if (style.display === 'none' || style.visibility === 'hidden') return
-    const opacity = parentOpacity * Number(style.opacity)
+    // 就活ボード：開ききったときの濃さで描く要素（暗幕など）
+    const opacity = parentOpacity * (full?.includes(element) ? 1 : Number(style.opacity))
     if (opacity < 0.01) return
     if (!isDeferred && element !== root && (style.position === 'fixed' || style.position === 'sticky')) {
       deferred.push({ element, opacity: parentOpacity })
