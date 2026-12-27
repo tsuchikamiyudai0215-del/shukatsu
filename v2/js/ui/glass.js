@@ -555,7 +555,9 @@ function mountOne(el, rule, accentMap) {
   if (inClosedDetails(el)) return;
   let m = null;
   if (rule.kind === 'layer') {
-    const accent = rule.look === 'button' ? (accentMap && accentMap.has(el) ? accentMap.get(el) : isAccent(el)) : false;
+    const accent = rule.look === 'button' && rule.props.length >= 2
+      ? (accentMap && accentMap.has(el) ? accentMap.get(el) : isAccent(el))
+      : false;
     el.setAttribute('data-glass-host', '');
     /* alone の部品は、近くのガラスと溶け合わせない（engine.js の cohere） */
     if (rule.alone) el.setAttribute('data-glass-alone', '');
@@ -614,7 +616,7 @@ export function mountGlass(root) {
       if (!el.matches(rule.sel)) continue;
       if (list && list.some((m) => m.rule === rule)) continue;
       work.push([el, rule]);
-      if (rule.kind === 'layer' && rule.look === 'button' && !accentMap.has(el)) {
+      if (rule.kind === 'layer' && rule.look === 'button' && rule.props.length >= 2 && !accentMap.has(el)) {
         accentMap.set(el, isAccent(el));
       }
     }

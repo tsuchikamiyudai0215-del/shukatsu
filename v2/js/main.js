@@ -370,7 +370,10 @@ function hideSplash(glass) {
   if (!el) return;
   clearTimeout(splashTimer);
   const wait = splashTimer = setTimeout(off, glass ? SPLASH_WAIT_MS : 0);
-  if (glass) afterPaint(() => loadGlass().then(() => afterPaint(off)));
+  const nextRaf = (fn) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(fn) : setTimeout(fn, 0));
+  /* 初回描画の rAF 内でガラスの非同期読込を開始し、初回レイアウトと並列に解釈を進める。
+     begin() が engine.frame() を次 rAF へ積んだ直後に off を同じ rAF へ積むことで、ガラス描画完了フレームで幕を外す */
+  if (glass) nextRaf(() => loadGlass().then(() => nextRaf(off)));
   else off();
   function off() {
     /* 時間切れで先に外したあとや、アプリを止めたあとに、もう一度は動かさない */
@@ -602,7 +605,8 @@ function renderAll(pageChanged) {
       renderList(() => { if (!isEditing()) renderAll(); });
     }
   }
-  if (pageChanged) enter();
+  const sp = document.getElementById('splash');
+  if (pageChanged && (!sp || sp.classList.contains('gone'))) enter();
   if (ui.openId) {
     if (!store.company(ui.openId)) { ui.openId = null; if (isWide()) showSideEmpty(); else if (isSheetOpen()) closeSheet(); }
     else if ((detailMod && detailMod.detailShown()) || isWide()) {

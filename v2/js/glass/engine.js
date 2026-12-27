@@ -1795,13 +1795,22 @@ function createEngine()                     {
   const ready = () => {
     if (programReady) return Promise.resolve(true)
     if (dead) return Promise.resolve(false)
+    if (gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR)) {
+      if (!finishProgram()) {
+        dead = true
+        for (const v of views) v.lost()
+        engine = null
+        return Promise.resolve(false)
+      }
+      return Promise.resolve(true)
+    }
     if (!readyPromise) {
       readyPromise = new Promise((resolve) => {
         const poll = () => {
           if (dead) return resolve(false)
           if (programReady) return resolve(true)
           if (!gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR)) {
-            requestAnimationFrame(poll)
+            window.setTimeout(poll, 4)
             return
           }
           if (!finishProgram()) {
@@ -1812,7 +1821,7 @@ function createEngine()                     {
           }
           resolve(true)
         }
-        requestAnimationFrame(poll)
+        window.setTimeout(poll, 4)
       })
     }
     return readyPromise
