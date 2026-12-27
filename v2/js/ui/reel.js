@@ -129,6 +129,7 @@ function commit(w) {
 
 function wireWheel(w) {
   w.el.addEventListener('scroll', () => {
+    if (w.expanding) return;
     if (w.key === 'd' && cur && cur.expand) {
       const i = w.el.scrollTop / ITEM;
       if (i < 8 || i > w.items.length - 9) cur.expand();
@@ -281,6 +282,7 @@ export function openReel(btn) {
       if (!w || !w.el.isConnected) return;
       const track = w.el.querySelector('.wtrack');
       if (!track) return;
+      const curOff = w.el.scrollTop - w.idx * ITEM;
       const shift = first - fullFirst;
       const fullDays = [];
       const makeItem = (t, i) => {
@@ -319,8 +321,11 @@ export function openReel(btn) {
       w.painted = shiftedPainted;
       w.el.setAttribute('aria-valuemax', String(fullDays.length - 1));
       w.el.setAttribute('aria-valuenow', String(w.idx));
-      if (shift > 0) w.el.scrollTop += shift * ITEM;
+      clearTimeout(w.settle);
+      w.expanding = true;
+      w.el.scrollTop = w.idx * ITEM + curOff;
       paintWheel(w);
+      requestAnimationFrame(() => { w.expanding = false; });
     };
     c.expandTimer = setTimeout(() => { if (cur === c && c.expand) c.expand(); }, 260);
   }
