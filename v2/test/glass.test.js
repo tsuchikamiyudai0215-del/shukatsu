@@ -531,6 +531,12 @@ test('描き直した直後の1コマも、ガラスが描けたあとと同じ�
   G.stopGlass();
 });
 
+test('下から上がってくる板は、止まったときの位置で後ろの絵を写す（止まった瞬間に、黒い地が1コマで透けた地へ変わらないように）', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../js/glass/glass-layer.js'), 'utf8');
+  assert.match(src, /const base = viewportSlack && host\.offsetParent \? host\.offsetParent\.getBoundingClientRect\(\) : null/);
+  assert.match(src, /const ly = base \? base\.top \+ host\.offsetTop : /);
+});
+
 test('残りの部品の重なり：一覧とリールは4段目、確認は5段目。透明度を下げる設定では不透明にする', () => {
   const css = fs.readFileSync(path.join(__dirname, '../css/app.css'), 'utf8');
   assert.match(css, /\.gmenu\{[^}]*z-index:var\(--z-menu\)/);
