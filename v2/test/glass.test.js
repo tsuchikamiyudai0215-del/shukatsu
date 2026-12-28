@@ -96,7 +96,8 @@ test('ガラス：表どおりに付き、部品が消えたら外れる', async
   assert.ok(lensRoots.includes('seg'));
   assert.ok(lensRoots.includes('chiptrack'));
   assert.ok(log.layer.some((l) => l.host.id === 'tabbar'));
-  assert.ok(log.layer.some((l) => l.host.id === 'toast'));
+  /* お知らせも、ボタンと同じくぼかさない */
+  assert.ok(!log.layer.find((l) => l.host.id === 'toast').props.blur);
   /* 一覧の行は平らな材質で、ガラスを付けない（60社分の絵を描かない） */
   assert.equal(log.layer.some((l) => l.host.classList && l.host.classList.contains('row')), false);
   assert.equal(document.querySelector('.row[data-glass-host]'), null);
@@ -168,15 +169,17 @@ test('ガラス：表どおりに付き、部品が消えたら外れる', async
   const pane = log.layer.find((l) => l.host === sheet).props;
   assert.equal(pane.optics.saturation, 1);
   assert.ok(pane.optics.dark.tint >= 0.8 && pane.blur >= 16);
-  /* 詳細のタブは、つまみ（lens）と、すりガラスの溝（layer）。溝の canvas は先頭 */
+  /* 詳細のタブは、つまみ（lens）と溝（layer）。溝は下のタブバーと同じ色と濃さで、ぼかさずに透かす。溝の canvas は先頭 */
   const tabseg = sheet.querySelector('.tabseg');
   assert.ok(log.lens.includes(tabseg));
   const tsl = log.layer.find((l) => l.host === tabseg);
-  assert.ok(tsl && tsl.props.blur > 0);
+  assert.ok(tsl && !tsl.props.blur && tsl.props.tint === seg.props.tint);
   assert.ok(tsl.props.optics.hairline && tsl.props.optics.rest.tint === tsl.props.tint);
   assert.equal(tabseg.firstElementChild.tagName, 'CANVAS');
   /* ひとつで立つボタンにも、それぞれガラスが付く */
   for (const sel of ['.primary .big', '#mypage', '.gh', '.sideclose', '.acct']) assert.ok(log.layer.some((l) => l.host === sheet.querySelector(sel)), sel);
+  /* 板はぼかし、その上のボタンはぼかさずに薄い灰色で透かす */
+  for (const sel of ['#mypage', '.gh', '.sideclose']) { const b = log.layer.find((l) => l.host === sheet.querySelector(sel)).props; assert.ok(!b.blur && b.tint < 0.5, sel); }
   /* アカウントのボタンは、隣の区分の溝と同じ濃さで透かす。灰色が濃いと、ここだけ板に見える */
   const ac = log.layer.find((l) => l.host === sheet.querySelector('.acct')).props;
   assert.ok(ac.tint === seg.props.tint && !ac.blur);
@@ -309,6 +312,17 @@ test('縁の細い線：縁が画面の点のどこを通っても、足した�
   assert.match(src, /hair\(dist \/ aa/);
   /* Windows 版の板と、止まったカードも同じ式 */
   for (const p of ['glass/glass.wgsl', 'shape.wgsl']) assert.ok(fs.readFileSync(path.join(__dirname, '../../win/src', p), 'utf8').includes('fn hair(d: f32, w: f32) -> f32 { return ' + body + '; }'), p);
+});
+
+test('透かす部品（溝・灰色のボタン・お知らせ）の濃さは、Windows 版と同じ', () => {
+  const src = (f) => fs.readFileSync(path.join(__dirname, '../..', f), 'utf8');
+  const v2 = src('v2/js/ui/glass.js'), win = (f) => src('win/src/glass/' + f);
+  const mine = (name) => Number(new RegExp('const ' + name + ' = ([\\d.]+);').exec(v2)[1]);
+  /* 濃さと、ぼかし（どれも 0） */
+  const theirs = (text, head) => { const m = new RegExp(head + '[^}]*?tint: ([\\d.]+), blur: ([\\d.]+)').exec(text); return [Number(m[1]), Number(m[2])]; };
+  assert.deepEqual(theirs(win('plate.rs'), 'const TRACK: Look = '), [mine('REST_TINT'), 0]);
+  assert.deepEqual(theirs(win('plate.rs'), '_ => Plate::new\\(Look \\{'), [mine('BUTTON_TINT'), 0]);
+  assert.deepEqual(theirs(win('pane.rs'), 'pub const TOAST: Haze = '), [mine('TOAST_TINT'), 0]);
 });
 
 test('つまみ：ガラスのつまみが付いているときは、元の持ち上げる動きをしない', async () => {

@@ -36,12 +36,10 @@ const CARD_OPTICS = {
 };
 const CARD_DARK = { tintColor: '#262626', tint: 0.62, ...HAIR };
 const PANE = { frostMix: 0.89, frostEdge: 1.15, bendDepth: 0.7, bendCurve: 12 };
-const PANE_TINT = 0.6;
-const PANE_BLUR = 10.25;
-/** GlassCard が Dialog の値をまとめる形（glass-card.tsx の useMemo と同じ順で重ねる） */
-const paneOptics = () => ({
+/** GlassCard が Dialog の値をまとめる形（glass-card.tsx の useMemo と同じ順で重ねる）。濃さは部品ごとに渡す */
+const paneOptics = (tint) => ({
   ...CARD_OPTICS, ...PANE,
-  dark: { tintColor: '#000000', tint: PANE_TINT, ...HAIR }
+  dark: { tintColor: '#000000', tint, ...HAIR }
 });
 const FIELD = {
   ...EDGE, inner: 0.25, reflection: 0.25, caustic: 0.25, saturation: 2, shadow: 1.74, shadowSoftness: 4.17, shadowOffset: 1.82, shadowFlush: true
@@ -54,7 +52,6 @@ const FIELD = {
  */
 const REST_COLOR = '#161616';
 const REST_TINT = 0.73;
-const TABS_TINT = 0.82;
 const PRESS_TINT = 0.94;
 const barOptics = (tint) => ({
   ...EDGE, rest: { color: REST_COLOR, tint, deep: PRESS_TINT },
@@ -64,6 +61,9 @@ const barOptics = (tint) => ({
 const PRESS_HOLD_MS = 900;
 const PRESS_FADE_MS = 700;
 const PRESS_GIVE_UP_MS = 3000;
+/** 塗っていないボタンとお知らせの濃さ */
+const BUTTON_TINT = 0.35;
+const TOAST_TINT = 0.62;
 /** トーストは glass-toast.tsx の SLACK */
 const TOAST_SLACK = { x: 96, y: 240 };
 
@@ -85,10 +85,10 @@ const exceptAbove = (el) => (el.closest('.dlgwrap') ? TOP_EXCEPT : el.closest('.
 
 const L1 = {
   /*
-   * 塗っていないボタン。ライブラリの clear はぼかし無しなので、後ろの縁や線（カードの下の端・タイルのロゴ）が
-   * くっきり曲がって映り、置き場所しだいでボタンの上と下で色が割れて見えた。すりガラスにして、どこに置いても同じ灰色にそろえる
+   * 塗っていないボタン。文字を並べる板はぼかし、その上に乗るボタンはぼかさずに透かす。灰色を薄く重ねるだけにして、板より手前のガラスに見せる
+   * （濃さは Windows 版の plate_for と同じ）。写すのは乗っている板だけ（PLATES）なので、後ろの一覧の縁やロゴは映り込まない
    */
-  button: (el) => ({ material: 'clear', tint: 0.82, blur: 8, optics: EDGE, except: el ? exceptAbove(el) : SHEET_EXCEPT }),
+  button: (el) => ({ material: 'clear', tint: BUTTON_TINT, optics: EDGE, except: el ? exceptAbove(el) : SHEET_EXCEPT }),
   /** 塗ったボタン（青など）。色をそのまま見せる。押してほしいので、上下だけの線（EDGE）は付けず、横の縁まで光らせて浮かせる */
   accent: () => ({ material: 'tinted' }),
   /*
@@ -96,8 +96,8 @@ const L1 = {
    */
   /* 溝は決まった px、つまみは割合でふくらむので、そのままだと横に長い溝では左右の隙間だけが無くなる。同じ割合でふくらませる（even） */
   bar: (tint, extra) => ({ material: 'clear', pull: false, even: true, tint, optics: barOptics(tint), ...extra }),
-  /** お知らせ（Toast）。ライブラリの Toast のまま */
-  toast: () => ({ material: 'clear', tint: PANE_TINT, blur: PANE_BLUR, swell: false, slack: TOAST_SLACK, optics: paneOptics() }),
+  /** お知らせ（Toast）。ボタンと同じくぼかさない。短い文字だけなので、後ろを暗くすれば読める（濃さは Windows 版の TOAST と同じ） */
+  toast: () => ({ material: 'clear', tint: TOAST_TINT, swell: false, slack: TOAST_SLACK, optics: paneOptics(TOAST_TINT) }),
   /** 止まった小さな札（更新中のくるくる・取れなかった知らせ） */
   badge: () => ({ material: 'clear', swell: false, optics: FIELD })
 };
@@ -110,9 +110,8 @@ const L1 = {
 const L2_TINT = 0.84;
 const L2_BLUR = 18;
 const L2 = (slackY, except = SHEET_EXCEPT, viewport = false) => {
-  const o = paneOptics();
   return { material: 'clear', tint: L2_TINT, blur: L2_BLUR, swell: false, atRest: true, slack: slackY ? (viewport ? { y: slackY, viewport: true } : { y: slackY }) : 0, except,
-    optics: { ...o, saturation: 1, dark: { ...o.dark, tint: L2_TINT } } };
+    optics: { ...paneOptics(L2_TINT), saturation: 1 } };
 };
 /* シートが上がってくる・引かれる分の余裕。DOM 挿入直後に window.innerHeight を読むと強制レイアウトになるためキャッシュする */
 let cachedSlack = 0;
@@ -142,11 +141,10 @@ const L3 = () => ({
  * シートの上に重なるので、L2 と同じく後ろはよく曇らせ、色は足さない。中の文字が読めることを先にする
  */
 const MENU_TINT = 0.8;
-const MENU = () => {
-  const o = paneOptics();
-  return { material: 'clear', tint: MENU_TINT, blur: 14, swell: false, pull: false, atRest: true, except: MENU_EXCEPT,
-    optics: { ...o, saturation: 1, dark: { ...o.dark, tint: MENU_TINT } } };
-};
+const MENU = () => ({
+  material: 'clear', tint: MENU_TINT, blur: 14, swell: false, pull: false, atRest: true, except: MENU_EXCEPT,
+  optics: { ...paneOptics(MENU_TINT), saturation: 1 }
+});
 /*
  * つまみを引いて決める（Slide to Confirm）のつまみ。ふだんは白いすりガラスで、引いている間だけ透けて下の文字を曲げる。
  * 指で引くので、ボタンのように指を追って伸びる動き（pull）は切る。位置は dialog.js が動かして、そのたびに測り直させる
@@ -280,11 +278,10 @@ const RULES = [
   /* 横に流れる箱（.chiprow）ではなく、その中の列（.chiptrack）に付ける。箱に付けると、送ったときにつまみが元の位置に残る */
   { sel: '.chiptrack', kind: 'lens', options: 'button[data-v]', role: 'radio', touch: 'pan-x' },
   /*
-   * 詳細のタブ（Tabs）。区分の切り替えと同じく溝もガラス1枚にする（レンズが先）。
-   * シートの中なので、すぐ上の会社名や下の日付が強い屈折で枠の中に引き込まれて写る。すりガラスにして色だけ拾う
+   * 詳細のタブ（Tabs）。区分の切り替えと同じく溝もガラス1枚にする（レンズが先）。色と濃さも同じで、ぼかさない
    */
   { sel: '.tabs .tabseg', kind: 'lens', options: '[data-act="tab"]' },
-  { sel: '.tabs .tabseg', kind: 'layer', look: 'bar', wire: deepenOnPress(TABS_TINT), props: () => L1.bar(TABS_TINT, { blur: 8, except: SHEET_EXCEPT }) },
+  { sel: '.tabs .tabseg', kind: 'layer', look: 'bar', wire: deepenOnPress(REST_TINT), props: () => L1.bar(REST_TINT, { except: SHEET_EXCEPT }) },
   /* L2：下から上がってくる・指で引かれるシートはビューポート内を1回だけ撮って使い回す。縦に動かない右パネルと検索箱は slack 0 */
   { sel: '.sheet > .card', kind: 'layer', look: 'pane', props: () => L2(sheetSlack(), SHEET_EXCEPT, true) },
   { sel: '#side > .card, .sheet .spotbox', kind: 'layer', look: 'pane', props: () => L2(0, SHEET_EXCEPT) },
@@ -313,7 +310,7 @@ const RULES = [
   { sel: '.sideclose, .gh', kind: 'layer', look: 'button', props: (el) => L1.button(el) },
   /* 隣の区分の溝と同じ色と濃さで透かす。ふつうのボタンの灰色だと、並んだときにここだけ透けていない板に見える。
      後ろはいつもページの地だけなので、写さずに済ませる（シートの中をスクロールするたびに撮り直しになるため） */
-  { sel: '.acct', kind: 'layer', look: 'button', props: () => ({ ...L1.button(), tint: REST_TINT, blur: 0, except: BAR_EXCEPT, plainBackdrop: true }) },
+  { sel: '.acct', kind: 'layer', look: 'button', props: () => ({ ...L1.button(), tint: REST_TINT, except: BAR_EXCEPT, plainBackdrop: true }) },
   /* L1：まとまった操作はガラス1枚に（Button Group）。中のボタンは素のまま並べ、どれを押しても全体がふくらむ */
   { sel: '.btngroup', kind: 'layer', look: 'button', props: (el) => L1.button(el) },
   /* L1：「取り消す」などのお知らせ（Toast のガラス）と上の更新の札（止まったガラスの小さな板） */

@@ -1277,13 +1277,13 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 /*
  * ガラスの1コマ目が描けるまで、元の CSS の塗りが1コマだけ出る。保存などで描き直すたびに起きるので、
  * 白い板（マイページ）や明るいグラデーション（記録のカード）のままだと、押していない所がチカッと光る。
- * 描けたあとの面の色（実測）に合わせておく。もう描けている部品と、ガラスの無い端末には効かない
+ * 描けたあとの面の色（実測）に合わせておく。ボタンは透けるので、灰色のまとまりの上と、黒い地の上（閉じる・まとまった操作・確認の小窓・アカウント）で色が違う。
+ * もう描けている部品と、ガラスの無い端末には効かない
  */
-.glass-on [data-glass-plain][data-glass-host]:not([data-glass-ready]){background:#343434 !important;box-shadow:none}
+.glass-on [data-glass-plain][data-glass-host]:not([data-glass-ready]){background:#202020 !important;box-shadow:none}
+.glass-on :is(.sideclose,.btngroup,.acct,.dlg .big)[data-glass-plain][data-glass-host]:not([data-glass-ready]){background:#161616 !important}
 /* 塗りと文字の色をゆっくり変えると、ガラスに替わったあとも前の塗りが重なって残る。動かすのは押したときの縮みだけにする */
 .glass-on :is(.gh,.sideclose)[data-glass-host]{transition:transform .42s var(--spring)}
-.glass-on .sideclose[data-glass-host]:not([data-glass-ready]){background:#2D2D2D !important}
-.glass-on .rjoint .gh[data-glass-host]:not([data-glass-ready]){background:#575757 !important}
 .glass-on :is(.hero,.stripitem,.pcard)[data-glass-host]:not([data-glass-ready]){background:#191919}
 @supports (color:color-mix(in srgb,red,blue)){
   .glass-on .pcard:is(.po1,.po2,.po4):not(.flat)[data-glass-host]:not([data-glass-ready]){background:color-mix(in srgb,var(--stat) 63%,#050505)}
