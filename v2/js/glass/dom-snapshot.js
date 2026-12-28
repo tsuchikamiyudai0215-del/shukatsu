@@ -22,10 +22,7 @@
 //
 // COPY THIS FILE VERBATIM. MIT — https://github.com/bilalgursen/liquid-glass
 
-
-
 /** A box's corners: one length when the four are alike, else each corner's two radii, clockwise from the top left. */
-
 
 const CORNERS = ['TopLeft', 'TopRight', 'BottomRight', 'BottomLeft']
 
@@ -254,12 +251,6 @@ function drawSvg(ctx                          , svg               , color       
 }
 
 // ── Backgrounds: gradients and images ────────────────────────────────────────
-
-
-
-
-
-
 
 function parseStops(args          , currentColor        )                {
   const stops         = []
@@ -781,34 +772,6 @@ function layerOf(style                     , inFlexOrGrid         )             
   return [stacks ? 2 : 1, 0]
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 /**
  * Paints `root` and everything inside it into `ctx`. The context must already be
  * scaled so that one unit is one CSS px. Boxes that clip their overflow clip their
@@ -838,7 +801,6 @@ function clipShape(value        , box     )                {
   shape.roundRect(box.x + left, box.y + top, w, h, Math.min(round ? length(round.trim().split(/\s+/)[0], Math.min(w, h)) : 0, w / 2, h / 2))
   return shape
 }
-
 
 const SIDES = ['Top', 'Right', 'Bottom', 'Left']
 /** The point as far past `p` as `q` is before it. */

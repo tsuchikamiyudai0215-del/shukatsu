@@ -1,10 +1,8 @@
 // 就活ボードへの移植：Liquid Glass UI（https://github.com/bilalgursen/liquid-glass）の controls/glass/physics.ts から型を外しただけのもの。
-// 中身は1文字も変えていない（import の行き先に .js を付けたのと、行末の空白を落としたのを除く）。
+// このアプリで使わない物は入れていない。残した所の中身は1文字も変えていない（import の行き先に .js を付けたのと、行末の空白を落としたのを除く）。
 // MIT License — Copyright (c) 2026 Bilal Abdullah Gürşen。全文は js/glass/LICENSE にある。
 
 // Springs and the rest → pressed lens morph, ported from the hero slider engine.
-
-
 
 /** Damped spring toward `target` (omega = speed, zeta = damping ratio; 1 = critical). */
 export function stepSpring(s        , target        , omega        , zeta        , dt        ) {
@@ -35,63 +33,10 @@ export function stepSpring(s        , target        , omega        , zeta       
 /** The slider's press spring: pressSpeed 16, pressBounce 0.4. */
 export const PRESS = { omega: 16, zeta: 0.6 }
 
-/**
- * Hover swell springs. Width and height use different speeds and low damping, so they
- * overshoot out of phase and the glass wobbles like a drop of liquid as it grows.
- */
-export const HOVER_X = { omega: 17, zeta: 0.42 }
-export const HOVER_Y = { omega: 12, zeta: 0.34 }
-
 export const lerp = (a        , b        , t        ) => a + (b - a) * t
 export const saturate = (v        ) => Math.max(0, Math.min(1, v))
 
 /** All lens values are in design units (the slider's 750 × 532 frame). */
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 /** Defaults of the hero slider (params.ts). */
 export const sliderOptics              = {
@@ -152,4 +97,3 @@ export function pressedLens(
     shadowOffset: o.shadowOffset * lerp(0.5, 1, pc),
   }
 }
-

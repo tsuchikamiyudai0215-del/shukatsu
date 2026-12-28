@@ -65,12 +65,12 @@ const PRESS_HOLD_MS = 900;
 const PRESS_FADE_MS = 700;
 const PRESS_GIVE_UP_MS = 3000;
 /** トーストは glass-toast.tsx の SLACK */
-const TOAST_SLACK = { x: 96, y: 240, fixedWidth: true };
+const TOAST_SLACK = { x: 96, y: 240 };
 
 /*
  * 光の段（L1 / L2 / L3）。部品ごとに数字を書かず、どれかの段に乗せる。
  *   L1：いちばん手前の操作とナビゲーション（タブバー・区分・チップ・詳細のタブ・スイッチ・ボタン・お知らせ・札）。
- *       透け・曲がり・光・溶け合い・ばねを全部効かせる
+ *       透け・曲がり・光・ばねを全部効かせる
  *   L2：シート・パネル・検索・確認（Dialog）の土台。よく曇らせて暗くし、色は足さない（saturation 1）。
  *       中の文字と L1 の部品が映える舞台にする
  *   L3：主役のカード（次の締切・上の帯・記録のカード）。曲がりを L1 より1段弱めて、ガラスの上にガラスが重なってもうるさくならないようにする
@@ -270,16 +270,12 @@ const RULES = [
      その中を黒いつまみが動いて見えた。ふだんは薄く透けて後ろがにじむまま、光っている間だけ紺（CSS の --glass-tint）を
      濃くして、区分の切り替えと同じ青紫に光らせる（deepenOnPress） */
   /* レンズを先に付ける。GlassLayer の canvas は host の最初の子でないといけないので、あとから付けて先頭に置く */
-  /*
-   * 下のタブバーは画面に貼り付く一番手前の操作なので、下をくぐるカードとは溶け合わせない（alone）。
-   * 溶け合うと、下の層は重なった所を空けて描くので、その穴をタブバーが写して中に黒い帯が出る
-   */
   { sel: '#tabbar', kind: 'lens', options: '#tb-list,#tb-pass' },
-  { sel: '#tabbar', kind: 'layer', look: 'bar', alone: true, wire: deepenOnPress(REST_TINT), props: () => L1.bar(REST_TINT, { except: BAR_EXCEPT }) },
+  { sel: '#tabbar', kind: 'layer', look: 'bar', wire: deepenOnPress(REST_TINT), props: () => L1.bar(REST_TINT, { except: BAR_EXCEPT }) },
   /* 区分の切り替え（Tabs）。下のタブバーと同じ形にそろえるため、溝もガラス1枚にする（レンズが先、理由はタブバーと同じ） */
   /* 色と濃さも下のタブバーと同じ。縁の線がほぼ無いので、地と同じ黒だと形が見えない */
   { sel: '#seg', kind: 'lens', options: 'button' },
-  { sel: '#seg', kind: 'layer', look: 'bar', alone: true, wire: deepenOnPress(REST_TINT), props: () => L1.bar(REST_TINT, { except: BAR_EXCEPT }) },
+  { sel: '#seg', kind: 'layer', look: 'bar', wire: deepenOnPress(REST_TINT), props: () => L1.bar(REST_TINT, { except: BAR_EXCEPT }) },
   /* 絞り込みチップ（Tabs）。横に送れるよう、指の横の動きはスクロールに渡す */
   /* 横に流れる箱（.chiprow）ではなく、その中の列（.chiptrack）に付ける。箱に付けると、送ったときにつまみが元の位置に残る */
   { sel: '.chiptrack', kind: 'lens', options: 'button[data-v]', role: 'radio', touch: 'pan-x' },
@@ -288,45 +284,41 @@ const RULES = [
    * シートの中なので、すぐ上の会社名や下の日付が強い屈折で枠の中に引き込まれて写る。すりガラスにして色だけ拾う
    */
   { sel: '.tabs .tabseg', kind: 'lens', options: '[data-act="tab"]' },
-  { sel: '.tabs .tabseg', kind: 'layer', look: 'bar', alone: true, wire: deepenOnPress(TABS_TINT), props: () => L1.bar(TABS_TINT, { blur: 8, except: SHEET_EXCEPT }) },
+  { sel: '.tabs .tabseg', kind: 'layer', look: 'bar', wire: deepenOnPress(TABS_TINT), props: () => L1.bar(TABS_TINT, { blur: 8, except: SHEET_EXCEPT }) },
   /* L2：下から上がってくる・指で引かれるシートはビューポート内を1回だけ撮って使い回す。縦に動かない右パネルと検索箱は slack 0 */
   { sel: '.sheet > .card', kind: 'layer', look: 'pane', props: () => L2(sheetSlack(), SHEET_EXCEPT, true) },
   { sel: '#side > .card, .sheet .spotbox', kind: 'layer', look: 'pane', props: () => L2(0, SHEET_EXCEPT) },
   /* L2：確かめるためのポップアップ（Dialog、5段目）。真ん中で少しふくらんで止まるだけなので、上下の余裕は要らない */
-  { sel: '.dlg', kind: 'layer', look: 'pane', alone: true, props: () => L2(0, TOP_EXCEPT) },
+  { sel: '.dlg', kind: 'layer', look: 'pane', props: () => L2(0, TOP_EXCEPT) },
   /* 4段目：開いた一覧（Popover・Dropdown Menu・Select の一覧・日時のリール） */
-  { sel: '.gmenu', kind: 'layer', look: 'menu', alone: true, props: () => MENU() },
+  { sel: '.gmenu', kind: 'layer', look: 'menu', props: () => MENU() },
   /* L1：つまみを引いて決める（Slide to Confirm）のつまみ */
-  { sel: '.slide-knob', kind: 'layer', look: 'knob', alone: true, props: () => KNOB() },
-  /* L3：次の締切。並んでいる行や帯と動きをそろえるため、ふくらませない。近くのガラス（下をくぐるタブバーなど）とは溶け合わせない */
-  { sel: '.hero', kind: 'layer', look: 'card', alone: true, props: () => L3() },
+  { sel: '.slide-knob', kind: 'layer', look: 'knob', props: () => KNOB() },
+  /* L3：次の締切。並んでいる行や帯と動きをそろえるため、ふくらませない */
+  { sel: '.hero', kind: 'layer', look: 'card', props: () => L3() },
   /*
    * L3：上の帯。ライブラリの Card と同じく、指やマウスの下でふくらませない。ふくらんだガラスは当たり判定より大きく、
    * PC でカードの端にマウスを乗せると出たり入ったりして引っかかって見えた。押した手ごたえは CSS の縮みで返す
    */
-  { sel: '.stripitem', kind: 'layer', look: 'card', alone: true, props: () => L3() },
+  { sel: '.stripitem', kind: 'layer', look: 'card', props: () => L3() },
   /* L3：記録のカード。押せないので、ふくらみも光も無し。色付きのカードの色は CSS の --glass-tint（app.css の --stat）から取る */
-  { sel: '.pcard', kind: 'layer', look: 'card', alone: true, props: () => L3() },
+  { sel: '.pcard', kind: 'layer', look: 'card', props: () => L3() },
   /*
    * L1：ボタン（Button）。塗ったものは tinted、ほかは clear。
-   * ひとつで立つボタンは、近くのガラスと溶け合わせない（alone）。溶け合うと端が尖って形が崩れる。
    * いくつかを1枚にまとめたいときは .btngroup（Button Group）を使う
    */
-  { sel: '.big:not(.actbtn)', kind: 'layer', look: 'button', alone: true, props: (el, accent) => (accent ? L1.accent() : L1.button(el)) },
+  { sel: '.big:not(.actbtn)', kind: 'layer', look: 'button', props: (el, accent) => (accent ? L1.accent() : L1.button(el)) },
   /* L1：進むボタン（Action Button）。矢印（data-glass-drop）がしずくとして離れ、押すと本体に溶け込む。1画面に1つだけ */
-  { sel: '.big.actbtn', kind: 'layer', look: 'button', alone: true, wire: meltOnPress, props: (el, accent) => ACTION(el, accent) },
-  { sel: '.sideclose, .gh', kind: 'layer', look: 'button', alone: true, props: (el) => L1.button(el) },
+  { sel: '.big.actbtn', kind: 'layer', look: 'button', wire: meltOnPress, props: (el, accent) => ACTION(el, accent) },
+  { sel: '.sideclose, .gh', kind: 'layer', look: 'button', props: (el) => L1.button(el) },
   /* 隣の区分の溝と同じ色と濃さで透かす。ふつうのボタンの灰色だと、並んだときにここだけ透けていない板に見える。
      後ろはいつもページの地だけなので、写さずに済ませる（シートの中をスクロールするたびに撮り直しになるため） */
-  { sel: '.acct', kind: 'layer', look: 'button', alone: true, props: () => ({ ...L1.button(), tint: REST_TINT, blur: 0, except: BAR_EXCEPT, plainBackdrop: true }) },
+  { sel: '.acct', kind: 'layer', look: 'button', props: () => ({ ...L1.button(), tint: REST_TINT, blur: 0, except: BAR_EXCEPT, plainBackdrop: true }) },
   /* L1：まとまった操作はガラス1枚に（Button Group）。中のボタンは素のまま並べ、どれを押しても全体がふくらむ */
-  { sel: '.btngroup', kind: 'layer', look: 'button', alone: true, props: (el) => L1.button(el) },
-  /*
-   * L1：「取り消す」などのお知らせ（Toast のガラス）と上の更新の札（止まったガラスの小さな板）。
-   * 今はふくらまない設定なので溶け合いの対象外だが、ふくらむ設定に戻してもほかのガラスと溶けないように alone にしておく
-   */
-  { sel: '#toast', kind: 'layer', look: 'toast', alone: true, props: () => L1.toast() },
-  { sel: '#stale', kind: 'layer', look: 'capsule', alone: true, props: () => L1.badge() },
+  { sel: '.btngroup', kind: 'layer', look: 'button', props: (el) => L1.button(el) },
+  /* L1：「取り消す」などのお知らせ（Toast のガラス）と上の更新の札（止まったガラスの小さな板） */
+  { sel: '#toast', kind: 'layer', look: 'toast', props: () => L1.toast() },
+  { sel: '#stale', kind: 'layer', look: 'capsule', props: () => L1.badge() },
   /* 切り替えスイッチ（Switch） */
   { sel: 'input.sw', kind: 'switch' }
 ];
@@ -574,8 +566,6 @@ function mountOne(el, rule, accentMap) {
       ? (accentMap && accentMap.has(el) ? accentMap.get(el) : isAccent(el))
       : false;
     el.setAttribute('data-glass-host', '');
-    /* alone の部品は、近くのガラスと溶け合わせない（engine.js の cohere） */
-    if (rule.alone) el.setAttribute('data-glass-alone', '');
     if (rule.look) el.dataset.glassLook = rule.look;
     /* clear にしたボタンは、元の塗りに合わせた文字色（白い板の黒など）だと読めないので、CSS で白にそろえる。
        data-glass-tone はライブラリが自分で書き換えるので、別の印を使う */
@@ -586,7 +576,7 @@ function mountOne(el, rule, accentMap) {
     if (el.parentElement && el.parentElement.closest(PLATES)) props.backdrop = PLATES;
     const handle = mods.layer.glassLayer(el, props);
     const unwire = rule.wire ? rule.wire(el, handle) : null;
-    m = { rule, handle, undo() { if (unwire) unwire(); handle.destroy(); el.removeAttribute('data-glass-host'); el.removeAttribute('data-glass-alone'); delete el.dataset.glassLook; el.removeAttribute('data-glass-plain'); } };
+    m = { rule, handle, undo() { if (unwire) unwire(); handle.destroy(); el.removeAttribute('data-glass-host'); delete el.dataset.glassLook; el.removeAttribute('data-glass-plain'); } };
   } else if (rule.kind === 'lens') {
     m = { rule, ...mountLens(el, rule) };
   } else if (rule.kind === 'switch') {

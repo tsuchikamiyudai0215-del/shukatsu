@@ -46,7 +46,6 @@
 //   data-glass-traveling  — paint the selected label as unselected, so it reads under clear glass
 // Without WebGL2 or with reduced motion the highlight simply jumps. COPY VERBATIM. MIT.
 
-
 import { drawAround } from './dom-snapshot.js'
 import { SPRINGS, clamp, getGlassEngine, lerp, stepSpring, surfaceColorOf } from './engine.js'
 
@@ -71,9 +70,6 @@ const ARRIVE = 0.25
 /** 就活ボード：半透明の板へ移す前に待つ時間と、移すのにかける時間（ms）。押した光が引く前に透かすと、板の中が青く変わって見える */
 const MELT_WAIT = 350
 const MELT = 600
-
-/** An option's centre and size; `r` = its corner radius in px, null for a pill. */
-
 
 /** The corner radius of `el` in px (`rounded-lg`, `50%`) on a w × h box. */
 function cornerOf(el         , w        , h        ) {
@@ -212,13 +208,12 @@ function paintOptions(
   walk(root)
 }
 
-
 /**
  * root（選択肢を並べた箱。role="radio" か role="tab" の子を持つ）の先頭に canvas を足して、つまみをガラスにする。
  * 選んでいる子の中に data-glass-highlight の要素を置く。選び直したら sync() を呼ぶと、つまみが滑っていく。
  * WebGL2 が無ければ何もしない（ふつうのつまみが跳ぶだけ）。
  */
-export function glassLens(root0, { orientation, disabled = false } = {}) {
+export function glassLens(root0) {
   const canvas = document.createElement('canvas')
   canvas.setAttribute('aria-hidden', 'true')
   canvas.dataset.glassClean = ''
@@ -230,7 +225,7 @@ export function glassLens(root0, { orientation, disabled = false } = {}) {
     const canvas = canvasRef.current
     const root = canvas?.parentElement
     const ctx = canvas?.getContext('2d')
-    const engine = disabled ? null : getGlassEngine()
+    const engine = getGlassEngine()
     if (!canvas || !root || !ctx || !engine) return
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
 
@@ -327,11 +322,8 @@ export function glassLens(root0, { orientation, disabled = false } = {}) {
       Math.min(...list.map((o) => o.x + o.w / 2)) > Math.max(...list.map((o) => o.x - o.w / 2)) &&
       Math.max(...list.map((o) => o.y)) - Math.min(...list.map((o) => o.y)) > 0.5
     const syncOrientation = () => {
-      if (orientation === 'vertical' || orientation === 'horizontal') vertical = orientation === 'vertical'
-      else {
-        const attr = root.getAttribute('aria-orientation') ?? root.getAttribute('data-orientation')
-        vertical = attr === 'vertical' || attr === 'horizontal' ? attr === 'vertical' : isColumn(options())
-      }
+      const attr = root.getAttribute('aria-orientation') ?? root.getAttribute('data-orientation')
+      vertical = attr === 'vertical' || attr === 'horizontal' ? attr === 'vertical' : isColumn(options())
       root.style.touchAction = root.dataset.glassTouch || (vertical ? 'pan-x' : 'pan-y')
     }
     const clampGoal = (x        , y        , all                            , near                                    , r               )      => {

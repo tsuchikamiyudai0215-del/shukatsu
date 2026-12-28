@@ -100,13 +100,12 @@ test('ガラス：表どおりに付き、部品が消えたら外れる', async
   /* 一覧の行は平らな材質で、ガラスを付けない（60社分の絵を描かない） */
   assert.equal(log.layer.some((l) => l.host.classList && l.host.classList.contains('row')), false);
   assert.equal(document.querySelector('.row[data-glass-host]'), null);
-  /* L3：次の締切・上の帯・記録のカード。曲がりは L1 より控えめで、近くのガラスと溶け合わない */
+  /* L3：次の締切・上の帯・記録のカード。曲がりは L1 より控えめ */
   const card = (id) => log.layer.find((l) => l.host.id === id);
   for (const id of ['hero', 'st1', 'p1', 'p3']) {
     const o = card(id).props.optics;
     assert.ok(o.hairline && o.mirror === 0 && o.rim === 0 && o.dark.borderAlpha > 0 && o.dark.borderWidth <= 0.3, id);
     assert.ok(o.refraction < 1 && o.bendDepth < 0.7, id);
-    assert.ok(document.getElementById(id).hasAttribute('data-glass-alone'), id);
   }
   /* 上の帯と記録のカードは Card と同じくふくらまない（帯は PC でマウスの下で引っかかって見えたため） */
   /* 上のタイルだけふくらむと、並んでいる行や帯と動きがそろわない */
@@ -124,8 +123,6 @@ test('ガラス：表どおりに付き、部品が消えたら外れる', async
   const seg = log.layer.find((l) => l.host.id === 'seg');
   assert.ok(seg);
   assert.ok(seg.props.optics.borderAlpha > 0 && seg.props.optics.dark.borderAlpha > 0);
-  /* 下のタブバーは下をくぐるカードと溶け合わない（溶けると、相手が空けた穴を写して黒い帯が出る） */
-  assert.ok(document.getElementById('tabbar').hasAttribute('data-glass-alone'));
   assert.ok(log.layer.find((l) => l.host.id === 'tabbar').props.optics.borderAlpha > 0);
   /* タブバーはぼかさず、灰色を一律に重ねて後ろを暗くする */
   const barProps = log.layer.find((l) => l.host.id === 'tabbar').props;
@@ -138,9 +135,6 @@ test('ガラス：表どおりに付き、部品が消えたら外れる', async
   /* 縁の線がほぼ無いので、区分の溝も下のタブバーと同じ灰色にして、黒い地の上でも形を見せる */
   assert.equal(seg.props.tint, barProps.tint);
   assert.deepEqual(seg.props.optics.rest, barProps.optics.rest);
-  /* お知らせと札も alone */
-  assert.ok(document.getElementById('toast').hasAttribute('data-glass-alone'));
-  assert.ok(document.getElementById('stale').hasAttribute('data-glass-alone'));
   assert.equal(document.getElementById('seg').firstElementChild.tagName, 'CANVAS');
   /* GlassLayer の canvas は先頭の子：タブバーはつまみより後に付けて先頭に置く */
   assert.equal(document.getElementById('tabbar').firstElementChild.tagName, 'CANVAS');
@@ -162,7 +156,7 @@ test('ガラス：表どおりに付き、部品が消えたら外れる', async
   assert.equal(document.getElementById('sg1').getAttribute('aria-selected'), 'true');
   assert.ok(log.synced > synced);
 
-  /* あとから出た部品（詳細のシート）にも付く。.primary の中のボタンは溶け合わせない */
+  /* あとから出た部品（詳細のシート）にも付く */
   const n0 = G.glassCount();
   document.getElementById('sheet').insertAdjacentHTML('beforeend',
     '<div class="sheet"><div class="card"><div class="tabs"><span class="tabseg"><button data-act="tab" data-v="info" class="on">概要</button><button data-act="tab" data-v="events">予定</button></span></div>' +
@@ -178,11 +172,11 @@ test('ガラス：表どおりに付き、部品が消えたら外れる', async
   const tabseg = sheet.querySelector('.tabseg');
   assert.ok(log.lens.includes(tabseg));
   const tsl = log.layer.find((l) => l.host === tabseg);
-  assert.ok(tsl && tsl.props.blur > 0 && tabseg.hasAttribute('data-glass-alone'));
+  assert.ok(tsl && tsl.props.blur > 0);
   assert.ok(tsl.props.optics.hairline && tsl.props.optics.rest.tint === tsl.props.tint);
   assert.equal(tabseg.firstElementChild.tagName, 'CANVAS');
-  /* ひとつで立つボタンは、近くのガラス（シートの後ろのタイルなど）と溶け合わせない。溶けると端が尖る */
-  for (const sel of ['.primary .big', '#mypage', '.gh', '.sideclose', '.acct']) assert.ok(sheet.querySelector(sel).hasAttribute('data-glass-alone'), sel);
+  /* ひとつで立つボタンにも、それぞれガラスが付く */
+  for (const sel of ['.primary .big', '#mypage', '.gh', '.sideclose', '.acct']) assert.ok(log.layer.some((l) => l.host === sheet.querySelector(sel)), sel);
   /* アカウントのボタンは、隣の区分の溝と同じ濃さで透かす。灰色が濃いと、ここだけ板に見える */
   const ac = log.layer.find((l) => l.host === sheet.querySelector('.acct')).props;
   assert.ok(ac.tint === seg.props.tint && !ac.blur);
@@ -508,10 +502,9 @@ test('残りの部品：確認の板・開いた一覧・つまみ・進むボ�
     '<button class="big blue" id="pl">ふつう</button>');
   G.startGlassWith(mods);
   const at = (id) => log.layer.find((l) => l.host.id === id);
-  /* 4段目・5段目の板と、つまみはほかのガラスと溶け合わない */
+  /* 4段目・5段目の板と、つまみにもガラスが付く */
   for (const id of ['dl', 'mn', 'kn', 'ab', 'pl']) {
     assert.ok(at(id), id);
-    assert.ok(document.getElementById(id).hasAttribute('data-glass-alone'), id);
   }
   /* 首（gneck）と暗幕はガラスにしない（CSS のしずくで足りる） */
   assert.equal(at('nk'), undefined);
@@ -731,10 +724,10 @@ test('軽量化：L2 の slack・上層 except と L3 の単色背景（plainBac
 });
 
 /*
- * engine.js のシェーダーは、このアプリで使わない機能（溶け合い・複数しずく・bezel・blob）を定数 0 にしている。
- * 使う部品を足してもエラーにならず、黙って描かれないだけなので、使っていないことをここで見張る
+ * ガラスの側（js/glass）は、このアプリが使う設定だけを読む。読まない設定を渡してもエラーにならず、
+ * 黙って効かないだけなので、渡している設定を全部読んでいることをここで見張る
  */
-test('軽量化：シェーダーで止めた機能（溶け合い・複数しずく・bezel・blob）を部品が使っていない', async () => {
+test('ガラスの部品が渡す設定は、ガラスの側が全部読んでいる', async () => {
   page();
   const G = await mod('js/ui/glass.js');
   G.stopGlass();
@@ -757,21 +750,28 @@ test('軽量化：シェーダーで止めた機能（溶け合い・複数し�
     const src = fs.readFileSync(path.join(__dirname, '../js/ui/glass.js'), 'utf8');
     const layerRules = [...src.matchAll(/\{ sel: '([^']+)', kind: 'layer'/g)].map((m) => m[1]);
     for (const sel of layerRules) assert.ok([...document.querySelectorAll(sel)].some((el) => layered.has(el)), `${sel} に付いていない`);
-    /* ふくらむガラス（エンジンがボタンとみなすもの）は、すべて alone。溶け合いはシェーダーで止めている */
+    /* 受け取っているのは、glassLayer の引数の分け取りと、`o?.名前`・`line?.名前` などで読む所 */
+    const layerSrc = fs.readFileSync(path.join(__dirname, '../js/glass/glass-layer.js'), 'utf8');
+    const taken = /export function glassLayer\(host, props = \{\}\) \{\n  const \{([\s\S]*?)\} = props/.exec(layerSrc.replace(/\r\n/g, '\n'))[1].replace(/\/\/.*/g, '');
+    const reads = (name) => new RegExp('\\.' + name + '\\b').test(layerSrc);
     for (const { host, props } of log.layer) {
-      if (props.swell !== false) assert.ok(host.hasAttribute('data-glass-alone'), `${host.className || host.id} が alone でない`);
+      const at = host.className || host.id;
+      for (const k of Object.keys(props)) assert.ok(new RegExp('\\b' + k + '\\b').test(taken), `${at} の ${k} を glassLayer が受け取っていない`);
+      const o = props.optics || {};
+      for (const part of [o, o.dark || {}, o.rest || {}, typeof props.slack === 'object' ? props.slack : {}]) {
+        for (const k of Object.keys(part)) assert.ok(reads(k), `${at} の ${k} を glass-layer.js が読んでいない`);
+      }
     }
-    /* bezel の曲げ方は使わない（radial だけ） */
-    for (const { props } of log.layer) assert.notEqual(props.optics?.bendMode, 'bezel');
+    /* 曲げ方は radial だけ（ほかの値を渡しても、ふつうの曲げになる） */
+    for (const { props } of log.layer) assert.ok([undefined, 'radial'].includes(props.optics?.bendMode));
   } finally {
     G.stopGlass();
   }
-  /* しずくはボタン1つに1個まで。2個以上だと複数しずく（uDropCount）になる。blob（GlassPopup）は持ってこない */
+  /* しずくはボタン1つに1個まで。ガラスの側は、1個ぶんの形しか描けない */
   for (const dir of ['../js/views', '../js/ui']) {
     for (const f of fs.readdirSync(path.join(__dirname, dir)).filter((n) => n.endsWith('.js'))) {
       const text = fs.readFileSync(path.join(__dirname, dir, f), 'utf8');
       for (const line of text.split('\n')) assert.ok((line.match(/data-glass-drop/g) || []).length <= 1, `${f}：しずくが2個以上`);
-      assert.equal(/\bblob\s*:/.test(text), false, `${f}：blob を使っている`);
     }
   }
 });
@@ -782,7 +782,6 @@ test('軽量化：onScroll・restyle・resolveColor 高速化・非同期シェ�
   const domSrc = fs.readFileSync(path.join(__dirname, '../js/glass/dom-snapshot.js'), 'utf8');
   const uiGlassSrc = fs.readFileSync(path.join(__dirname, '../js/ui/glass.js'), 'utf8');
   assert.match(engineSrc, /KHR_parallel_shader_compile/);
-  assert.match(engineSrc, /const float uNearCount = 0\.0;/);
   assert.match(engineSrc, /const fastColor = /);
   assert.equal(/glanceOf\(around\.canvas\)/.test(engineSrc), false);
   assert.match(uiGlassSrc, /await eng\.ready\(\)/);
@@ -812,7 +811,7 @@ test('軽量化：手が空いたときに共有 canvas とすりガラスの下
   /* frostRoom と dead より後ろで組み立てる（呼ぶ前に中身がそろっている） */
   assert.ok(src.indexOf('const frostRoom = ') < at && src.indexOf('let dead = false') < at);
   /* 移植ファイルの頭の一覧に書いてある */
-  assert.match(src.slice(0, 3600), /17か所だけ足した/);
+  assert.match(src.slice(0, 3600), /足した所（「就活ボード：」の印）/);
   assert.match(src.slice(0, 3600), /warmUp/);
 });
 

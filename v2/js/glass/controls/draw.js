@@ -1,5 +1,5 @@
 // 就活ボードへの移植：Liquid Glass UI（https://github.com/bilalgursen/liquid-glass）の controls/glass/draw.ts から型を外しただけのもの。
-// 中身は1文字も変えていない（import の行き先に .js を付けたのと、行末の空白を落としたのを除く）。
+// このアプリで使わない物は入れていない。残した所の中身は1文字も変えていない（import の行き先に .js を付けたのと、行末の空白を落としたのを除く）。
 // MIT License — Copyright (c) 2026 Bilal Abdullah Gürşen。全文は js/glass/LICENSE にある。
 
 // Canvas2D helpers for the layers beneath the glass. Coordinates are CSS px.
@@ -22,13 +22,6 @@ export function drawTrack(
   ctx                          ,
   o
 
-
-
-
-
-
-
-
    ,
 ) {
   const { x, y, length, height, fillEnd } = o
@@ -43,57 +36,6 @@ export function drawTrack(
   roundRect(ctx, x, y - height / 2, end - x, height, height / 2)
   ctx.fillStyle = o.accent
   ctx.fill()
-  ctx.restore()
-}
-
-export function drawLabel(
-  ctx                          ,
-  text        ,
-  cx        ,
-  cy        ,
-  size        ,
-  color        ,
-  weight = 600,
-) {
-  ctx.font = `${weight} ${size}px ${fontFamily()}`
-  ctx.fillStyle = color
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'middle'
-  ctx.fillText(text, cx, cy + size * 0.04)
-}
-
-const pathCache = new Map                ()
-
-/** Strokes one of the Icon set's 24 × 24 glyphs centered at (cx, cy). */
-export function drawIcon(
-  ctx                          ,
-  shape                                                           ,
-  cx        ,
-  cy        ,
-  size        ,
-  color        ,
-  strokeWidth = 2,
-) {
-  ctx.save()
-  ctx.translate(cx - size / 2, cy - size / 2)
-  ctx.scale(size / 24, size / 24)
-  ctx.strokeStyle = color
-  ctx.lineWidth = strokeWidth
-  ctx.lineCap = 'round'
-  ctx.lineJoin = 'round'
-  for (const [x, y, r] of shape.circles ?? []) {
-    ctx.beginPath()
-    ctx.arc(x, y, r, 0, Math.PI * 2)
-    ctx.stroke()
-  }
-  for (const d of shape.paths) {
-    let p = pathCache.get(d)
-    if (!p) {
-      p = new Path2D(d)
-      pathCache.set(d, p)
-    }
-    ctx.stroke(p)
-  }
   ctx.restore()
 }
 

@@ -363,7 +363,7 @@ js/ui/              どの画面でも使う部品。画面やデータのこと
   editing.js          入力中かどうか（入力中は裏の描き直しを待たせる）
   glass.js            どの部品にどのガラスを付けるかの決まりと、付け外し
   dialog.js / popover.js / select.js / reel.js / reorder.js / fieldfx.js / glow.js   確かめ・浮く一覧・選ぶ欄・リール・並べ替え・入力欄の動き・押した光
-js/glass/           WebGL2 のガラス（MIT の移植。手を入れた所に「就活ボード：」の印）
+js/glass/           WebGL2 のガラス（MIT の移植。使わない機能は外してある。手を入れた所に「就活ボード：」の印）
 shared/domain.js    状態の変わり方。画面と GAS の両方で使う
 sw.js / manifest.json
 ```

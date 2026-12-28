@@ -16,71 +16,11 @@
 // Plain WebGL2, no dependencies. It was written on three.js (WebGPURenderer on its WebGL
 // backend, the shader as a TSL node graph), and this draws the same pixels: FRAGMENT is the GLSL
 // three made of that graph, statement for statement, with its variables given names.
-import { HANDED_ON, LIGHT, stepSpring,             } from '../engine.js'
+import { LIGHT, stepSpring,             } from '../engine.js'
 
 import { glassTokens, hexToRgb,                                       } from './tokens.js'
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-/** Running totals for one view: GPU passes and main-thread time spent in them. */
-
-
-
-
-
-
-
-
 const SHADER_DPR_REF = 2.27 // device px per design unit of the hero slider on a typical laptop
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 /** What a view last asked the shader for. Lengths are in design units unless they say otherwise. */
 function createUniforms() {
@@ -611,7 +551,7 @@ async function createRuntime() {
   window.addEventListener(
     'pointerdown',
     (e) => {
-      if (!LIGHT.on || e.button !== 0 || HANDED_ON.has(e)) return
+      if (!LIGHT.on || e.button !== 0) return
       beam.x = e.clientX
       beam.y = e.clientY
       beam.over = e.target
@@ -765,7 +705,6 @@ async function createRuntime() {
   }
 
   function render(v      , refresh         ) {
-    const t0 = performance.now()
     const spec = v.spec()
     resizeLayers(v, spec)
     const theme = themeOf(v.canvas)
@@ -826,8 +765,6 @@ async function createRuntime() {
     v.lensHy = lens.visible === false ? 0 : lens.hy * lens.stretchY
     aimLight(v, spec)
     present(v)
-    v.renders++
-    v.renderMs += performance.now() - t0
   }
 
   let last = 0
@@ -911,8 +848,6 @@ async function createRuntime() {
         lensHx: 0,
         lensHy: 0,
         light: { glow: { x: 0, v: 0 }, x: 0, y: 0, press: false, key: false },
-        renders: 0,
-        renderMs: 0,
       }
       views.add(view)
       io.observe(canvas)
@@ -929,7 +864,6 @@ async function createRuntime() {
           view.dirty = true
           wake()
         },
-        stats: () => ({ renders: view.renders, ms: view.renderMs }),
         dispose: () => {
           views.delete(view)
           io.unobserve(canvas)

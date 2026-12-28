@@ -2,7 +2,7 @@
 // MIT License — Copyright (c) 2026 Bilal Abdullah Gürşen — https://github.com/bilalgursen/liquid-glass 全文は同じフォルダの LICENSE にある。
 // 就活ボードへの移植：Liquid Glass UI の glass-layer.tsx を React 抜きで動くようにしたもの。
 // useEffect の本体はそのまま使い、React の殻（props・ref・<canvas>）だけを glassLayer() に置き換えた。
-// 型は Node の stripTypeScriptTypes で外しただけ。見た目の数字は1つも変えていない。
+// 型は Node の stripTypeScriptTypes で外しただけ。見た目の数字は1つも変えていない。このアプリで使わない機能（しずくの列・脈打ち・動く中身の写し直し）は入れていない。
 // 10か所だけ足した（「就活ボード：」の印）：
 // 1. host の CSS の corner-shape が squircle なら、エンジンに squircle を渡す
 //    （engine.js の uSquircle）。描けたあとの角を、描ける前の CSS の角と同じ連続曲線にするため。
@@ -31,44 +31,28 @@
 // also sets `data-glass-tone="light" | "dark"` from the colour it ends up, for the text.
 //
 // Hover swells the glass with wobbly springs and press grows it (the host scales with it);
-// `swell={false}` keeps it still, as a card's glass is. `blur` frosts what clear glass shows.
-// The gooey droplet (used only by GlassActionButton): the host's direct child marked
+// `swell: false` keeps it still, as a card's glass is. `blur` frosts what clear glass shows.
+// The gooey droplet: the host's direct child marked
 // `data-glass-drop` sits at the end, and the glass separates around it (`apart`) or melts
 // back into one body (`merged`). Switching between the two animates, and the glass swells
 // once as it does under the pointer. With more than one such child (GlassSearch's layers) they
-// bud off the body's end as a chain instead, each to the place its own element has (BUD in
-// engine.ts). Each of those elements then carries `--glass-drop-x` (how far its droplet is from
-// that place, px), `--glass-drop-size` (the droplet's size, × its own) and `--glass-drop-out`
-// (how far out it is, 0–1): put them on its `translate`, `scale` and what fades in, and its
-// content rides with the glass. One such child that stands outside the host and says where
-// (`data-glass-drop="beside"`, at either side of it, or `"above"`: the play button beside the
-// dots of a GlassCarousel, over them in a vertical one) buds off the body's end by the same law:
-// merged, the body reaches out over the droplet's place; apart, its end goes back to the host's
-// own and leaves the droplet there.
 // Resize the host yourself, frame by frame (a spring on its height), and dispatch a
 // `glass-measure` event on it each time: the glass measures again on its very next frame
 // instead of waiting to be told the size changed.
-// `pulse`: change it and the glass answers once, as if hovered and pressed for a moment
-// (GlassActionButton does it when its action succeeds). While it does, the host carries `--glass-bend` (two numbers): put `scale: var(--glass-bend, 1)` on the
-// content that should stretch with the glass. `pulseHold` (seconds) keeps it swollen longer
-// before it lets go.
 // Hold the glass and drag away, and it comes after the pointer a little way, stretched along the
-// pull, then swings back like gel when let go (PULL in engine.ts): that is for buttons, which all
-// stand on this layer. `pull={false}` keeps one in its place. The host is stretched with CSS, label
+// pull, then swings back like gel when let go (PULL in engine.js): that is for buttons.
+// `pull: false` keeps one in its place. The host is stretched with CSS, label
 // included; the glass undoes that on its canvas and draws the stretch itself, so it stays a pill
-// and bends what really lies behind it. COPY VERBATIM.
+// and bends what really lies behind it.
 // MIT — https://github.com/bilalgursen/liquid-glass
 
 import { drawAround, drawDom } from './dom-snapshot.js'
 
 import {
-  BUD,
   DESIGN_HEIGHT,
   PULL,
   SPRINGS,
-  TEMPO_CSS,
   clamp,
-  cohesionSoftness,
   getGlassEngine,
   lerp,
   mixRgb,
@@ -76,8 +60,6 @@ import {
   smooth,
   stepSpring,
   surfaceColorOf,
-  onGlassTempo,
-  tempoOf,
         } from './engine.js'
 
 /** Size of the hover/press response. Matches the kit's Button. */
@@ -87,28 +69,12 @@ const HOVER_GROW = 0.08
 const MAX_GROW_PX = 6
 /** Gap between the separated droplet and the body, as a share of the height. */
 const DROPLET_GAP = 0.25
-const lightOf = new WeakMap                     ()
-/**
- * Lights the glass layer of this host once, at its centre, with no press behind it: for glass
- * that has landed by itself (an item that has opened). A button takes the light of a press, a
- * surface the soft light of a choice (the engine's rule, above GLOW). Nothing where there is no glass.
- */
-export const lightGlass = (host         ) => lightOf.get(host)?.()
-
-/** A pulse: the glass swells as if hovered and pressed for this long (seconds, unless `pulseHold` says otherwise), then lets go. */
-const PULSE = 0.16
+/** A nod: the glass swells as if hovered for this long (seconds), then lets go. */
+const NOD = 0.16
 /** A droplet melting in: the glass nods once it is this far in (0–1 of the way out). */
 const NOD_AT = 0.15
-/** Already hovered, its hover swell is at rest: the pulse pushes its width and height instead (per second). */
-const PULSE_KICK = { x: 24, y: 20 }
-/**
- * During a pulse the content stretches with the glass, each way by this much of what the pulse
- * adds to the glass's swell that way (`--glass-bend`). It comes in and fades at these rates (per second).
- * Held swollen, the content does not stay stretched: it evens out at `even`, and as the glass
- * lets go it follows at `back` (per second).
- */
-const PULSE_BEND = { amount: 0.5, in: 30, out: 5, even: 4, back: 12 }
-
+/** Already hovered, its hover swell is at rest: the nod pushes its width and height instead (per second). */
+const NOD_KICK = { x: 24, y: 20 }
 /**
  * Glass with room in its picture of the page (`slack`) that has come to rest away from where
  * the picture was taken takes one where it now is, `after` ms after it was last drawn. A
@@ -124,7 +90,7 @@ let movedAt = 0
  * Asks for a picture of the page once things have come to rest (SETTLE): `take` runs when no
  * glass with room in its picture still moves and no other glass has just taken its own. `hold`
  * is given the timer each time one is set, and 0 once `take` has run: clear it to call the
- * picture off. (GlassPopup's surfaces ask through it too: one queue for the page.)
+ * picture off.
  */
 export function whenSettled(hold                         , take            ) {
   const settle = () => {
@@ -145,56 +111,26 @@ export function whenSettled(hold                         , take            ) {
  * it is drawn the same to the pixel.)
  */
 const GROW = 24
-/**
- * Glass that grows sideways too (room beside it in its picture: an accordion's pill opening into
- * its card) keeps its canvas's width to steps of this many px, the same way: the columns it has
- * to spare lie past the glass's right edge, clear, and the glass keeps its place from the
- * canvas's left. Glass that never changes width has no use for them (`slack.fixedWidth`), and
- * they are in the way where it stands at the edge of a screen: iOS counts what reaches past the
- * right edge of the viewport into the page's width, even from glass that is pinned to it (a
- * toast), and the whole page can then be dragged sideways.
- */
-const GROW_WIDE = 128
 
-/** The CSS the glass relies on. Rendered once per page by <GlassStyles /> (React 19 dedupes it). */
+/** The CSS the glass relies on. ui/glass.js puts it on the page once. */
 export const GLASS_CSS = `
-${TEMPO_CSS}
 /* Layered, so a utility class on the host (absolute, fixed) still wins over relative. */
 @layer components{:where([data-glass-host]){position:relative;isolation:isolate}}
 /* Unlayered on purpose: once the glass draws, it must beat the host's own fill utilities. */
 /* No grey flash on a tap: the glass answers the press itself. */
-[data-glass-host],[data-glass-anchor]{-webkit-tap-highlight-color:transparent}
+[data-glass-host]{-webkit-tap-highlight-color:transparent}
 [data-glass-host][data-glass-ready]{background:transparent!important;border-color:transparent!important;box-shadow:none!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
-@keyframes glass-marquee{to{transform:translateX(-50%)}}
-[data-glass-marquee]{animation:glass-marquee var(--glass-marquee-duration,5s) linear infinite}
-/* Swapped labels and icons rise from a soft blur; a check draws itself in. */
-@keyframes glass-in{from{opacity:0;filter:blur(3px);transform:translateY(4px)}}
-[data-glass-in]{animation:glass-in var(--glass-swap-time,.38s) var(--glass-swap-ease,cubic-bezier(.2,.8,.2,1)) both}
-/* What a button says changes letter by letter, each letter out of a blur and the dark (GlassSwap). */
-@keyframes glass-letter{from{opacity:0;filter:blur(10px) brightness(0)}}
-[data-glass-letter]{animation:glass-letter var(--glass-letter-time,.4s) var(--glass-letter-ease,ease-out) both;animation-delay:calc(var(--glass-c,0) * .01s)}
-@keyframes glass-draw{from{stroke-dashoffset:25}}
-[data-glass-draw]{stroke-dasharray:25;animation:glass-draw .42s cubic-bezier(.65,0,.35,1) .12s both}
-@keyframes glass-spin{to{transform:rotate(1turn)}}
-[data-glass-spin]{animation:glass-spin .8s linear infinite}
-[data-glass-ready] [data-glass-fallback]{visibility:hidden}
-/* A hidden fallback stops moving too. Its marquee ran on unseen, on the main thread, and made the browser work out the page's layers again on every frame of anything else on the page. */
-[data-glass-ready] [data-glass-fallback] [data-glass-marquee]{animation:none}
-/* Reduced motion keeps what is not movement: a swap fades, a spinner breathes instead of turning. */
-@keyframes glass-fade{from{opacity:0}}
-@keyframes glass-breathe{50%{opacity:.35}}
-@media (prefers-reduced-motion:reduce){[data-glass-marquee],[data-glass-draw]{animation:none}[data-glass-in],[data-glass-letter]{animation:glass-fade .15s ease-out both}[data-glass-spin]{animation:glass-breathe 1.6s ease-in-out infinite}}
 `
 
 /**
  * host（位置を持つ要素）の先頭に canvas を足して、ガラスにする。
- * 返す set(props) で tint・blur・optics・droplet・pulse を変えられる（作り直さずに描き直す）。
+ * 返す set(props) で tint・blur・optics・droplet を変えられる（作り直さずに描き直す）。
  * destroy() で外す。WebGL2 が無ければ何もせず、host の CSS の見た目がそのまま残る。
  */
 export function glassLayer(host, props = {}) {
   const {
-    material = 'clear', droplet = 'none', tint = 0.6, blur = 0, backdrop, live = false, slack = 0, except, trigger,
-    disabled = false, swell = true, pulse, pulseHold, pull = true, restHeight, optics, plainBackdrop = false,
+    material = 'clear', droplet = 'none', tint = 0.6, blur = 0, backdrop, slack = 0, except,
+    swell = true, pull = true, optics, plainBackdrop = false,
     // 就活ボード：つまみの乗る溝。中身と同じ割合でだけふくらませ、つまみとの隙間をどの向きも同じに保つ
     even = false,
     // 就活ボード：付けた瞬間から、しずくが離れ終わった形で出す
@@ -213,21 +149,17 @@ export function glassLayer(host, props = {}) {
   const dropletRef = { current: droplet }
   const roomX = Math.max(0, typeof slack === 'number' ? slack : (slack.x ?? 0))
   const roomY = Math.max(0, typeof slack === 'number' ? slack : (slack.y ?? 0))
-  const fixedWidth = typeof slack === 'object' && !!slack.fixedWidth
   const viewportSlack = typeof slack === 'object' && !!slack.viewport
-  const tuneRef = { current: { tint, blur, optics, restHeight } }
+  const tuneRef = { current: { tint, blur, optics } }
   const pokeRef = { current: null }
   const restyleRef = { current: null }
-  const pulseRef = { current: null }
-  const pulseHoldRef = { current: pulseHold }
   const nodRef = { current: null }
   let lastDroplet = droplet
-  let lastPulse = pulse
   const cleanup = (() => {
     const canvas = canvasRef.current
     const host = canvas?.parentElement
     const ctx = canvas?.getContext('2d')
-    const engine = disabled ? null : getGlassEngine()
+    const engine = getGlassEngine()
     if (!canvas || !host || !ctx || !engine) return
 
     const clear = material === 'clear'
@@ -249,8 +181,6 @@ export function glassLayer(host, props = {}) {
     let border                    = null
     /** Clear glass: opacity of the optional rim line (GlassOptics). */
     let borderAlpha = 1
-    /** Clear glass: the optional outline on its very edge (GlassOptics). */
-    let outline                                       = null
     /** Clear glass: the tint ended up dark (optics.dark applies). */
     let darkGlass = false
     let restRgb = null
@@ -300,8 +230,6 @@ export function glassLayer(host, props = {}) {
       passed: false,
       timer: 0,
       staleTimer: 0,
-      /** The glass this one melted into when the picture was taken (COHESION): left out of it. */
-      near: undefined                         ,
     }
     const press         = { x: 0, v: 0 }
     const growX         = { x: 0, v: 0 }
@@ -309,58 +237,23 @@ export function glassLayer(host, props = {}) {
     const scale         = { x: 1, v: 0 }
     // 就活ボード：settled なら、しずくを最初から離しておく（描き直しのたびに離れる動きを見せない）
     const drop         = { x: settled && droplet === 'apart' ? 1 : 0, v: 0 }
-    // A row of droplets (more than one `data-glass-drop`): where each one rests, from the host's
-    // centre, and its radius; how far the body pulls back for them; one spring each, and the
-    // seconds since they were let out (BUD).
-    let buds                                                         = []
-    /** What each droplet's element was last told (see `ride`). */
-    const rode           = []
-    // A droplet's own element rides with it: where it is from its place, its size, how far out it is.
-    const ride = (i        , dx        , size        , out        ) => {
-      const key = `${dx.toFixed(1)}|${size.toFixed(3)}|${out.toFixed(3)}`
-      if (rode[i] === key) return
-      rode[i] = key
-      const style = buds[i].el.style
-      style.setProperty('--glass-drop-x', `${dx.toFixed(1)}px`)
-      style.setProperty('--glass-drop-size', size.toFixed(3))
-      style.setProperty('--glass-drop-out', out.toFixed(3))
-    }
-    let budPull = 0
-    /** A droplet above the host (`data-glass-drop="above"`): how far over the host's top the body reaches while they are one. */
-    let budRise = 0
-    /** A droplet beside the host (`data-glass-drop="beside"`): how far past the host's side the body reaches while they are one, under zero to the left. */
-    let budSide = 0
-    let budClock = 0
-    const budSprings           = []
     /** How much the droplet is on its way in (0–1), eased: the bridge is held flat then (see the lens). */
     let closing = 0
-    // A pulse: seconds of its swell left, and how much the content bends with it (0–1).
-    let settle = 0
     /** A nod: seconds left of a hover's swell alone (the droplet splitting off or melting in). */
     let nod = 0
     /** A nod asked for while the droplet is still on its way in: it plays once the two are one body. */
     let nodDue = false
     const playNod = () => {
       nodDue = false
-      // Hovered, the hover swell is at rest already: its springs are pushed instead (a pulse's push).
+      // Hovered, the hover swell is at rest already: its springs are pushed instead.
       if (hovered) {
-        growX.v += PULSE_KICK.x
-        growY.v += PULSE_KICK.y
-      } else nod = PULSE
+        growX.v += NOD_KICK.x
+        growY.v += NOD_KICK.y
+      } else nod = NOD
     }
-    let bend = 0
-    /** The swell the glass is settling at (0–1, eased): the content bends by what is beyond it, so it is even once the glass holds still. */
-    let bendFrom = 0
-    let bent = ''
     /** What this canvas carries to undo a pull's stretch of the host: its `scale`, and the point it is taken about. */
     let unstretched = ''
     let unstretchedAt = ''
-    const setBend = (next        ) => {
-      if (bent === next) return
-      bent = next
-      if (next) host.style.setProperty('--glass-bend', next)
-      else host.style.removeProperty('--glass-bend')
-    }
     const maxScale = () => 1 + (2 * MAX_GROW_PX) / Math.max(w, 1)
     const view            = {
       canvas,
@@ -378,56 +271,34 @@ export function glassLayer(host, props = {}) {
           press.x = growX.x = growY.x = press.v = growX.v = growY.v = 0
           drop.x = hasDroplet && dropletRef.current === 'apart' ? 1 : 0
           drop.v = 0
-          for (const b of budSprings) {
-            b.x = drop.x
-            b.v = 0
-          }
           closing = drop.x ? 0 : 1
-          bendFrom = hovered ? 1 : 0
-          settle = nod = bend = 0
+          nod = 0
           nodDue = false
-          setBend('')
           scale.x = 1
           view.grow = 1
           if (colorT !== 1) view.dirty = true
           colorT = 1
           return false
         }
-        const greeting = settle > 0
-        settle = Math.max(0, settle - dt)
         const nodding = nod > 0
         nod = Math.max(0, nod - dt)
-        const hov = hovered || greeting || nodding ? 1 : 0
-        // A pulse swells the glass as a press does, on top of the hover.
+        const hov = hovered || nodding ? 1 : 0
         // (A pointer that holds the glass to pull it keeps it pressed outside it too.)
-        const down = pressed || (swell && view.held === true) || greeting
+        const down = pressed || (swell && view.held === true)
         const target = down ? Math.min(PRESS_SCALE, maxScale()) : hov ? Math.min(HOVER_SCALE, maxScale()) : 1
         const a = stepSpring(press, down ? 1 : 0, SPRINGS.press, dt)
         const b = stepSpring(growX, hov, SPRINGS.hoverX, dt)
         const c = stepSpring(growY, hov, SPRINGS.hoverY, dt)
         const d = stepSpring(scale, target, SPRINGS.press, dt)
         const apart = dropletRef.current === 'apart' && view.visible && !pressed
-        const row = buds.length > 0
-        let e = hasDroplet ? stepSpring(drop, apart ? 1 : 0, row ? (apart ? SPRINGS.budBody : SPRINGS.budIn) : apart ? SPRINGS.dropletOut : SPRINGS.dropletIn, dt) : false
-        // The row: the body pulls back first, then the droplets come out, one a moment after the other.
-        budClock = row && apart ? budClock + dt : 0
-        for (let i = 0; i < buds.length; i++) {
-          const out = apart && budClock >= BUD.wait + (i ? BUD.lead + (i - 1) * BUD.stagger : 0)
-          if (stepSpring((budSprings[i] ??= { x: 0, v: 0 }), out ? 1 : 0, out ? SPRINGS.budOut : SPRINGS.budIn, dt) || (apart && !out)) e = true
-        }
+        const e = hasDroplet ? stepSpring(drop, apart ? 1 : 0, apart ? SPRINGS.dropletOut : SPRINGS.dropletIn, dt) : false
         closing = clamp(closing + (apart ? -1 : 1) * dt * 12)
         if (nodDue && (apart || drop.x < NOD_AT)) playNod()
-        // The content follows the glass while the pulse lasts, and lets go as it settles.
-        bend = clamp(bend + ((greeting ? 1 : 0) - bend) * Math.min(1, dt * (greeting ? PULSE_BEND.in : PULSE_BEND.out)))
-        if (!greeting && bend < 0.004) bend = 0
-        bendFrom = clamp(bendFrom + (hov - bendFrom) * Math.min(1, dt * (hov > bendFrom ? PULSE_BEND.even : PULSE_BEND.back)))
-        const by = bend * PULSE_BEND.amount * 2 * HOVER_GROW
-        setBend(bend ? `${(1 + (by * (growX.x - bendFrom) * h) / Math.max(w, 1)).toFixed(4)} ${(1 + by * (growY.x - bendFrom)).toFixed(4)}` : '')
         // The engine writes the host's scale: this, times the stretch of a pull.
         view.grow = scale.x
         const fading = 1 - colorT > 0.004
         colorT = fading ? colorT + (1 - colorT) * Math.min(1, dt * 14) : 1
-        return a || b || c || d || e || greeting || nodding || nodDue || bend > 0 || fading || (clear && live && view.visible)
+        return a || b || c || d || e || nodding || nodDue || fading
       },
       lens: (refresh) => {
         // 就活ボード：.view-stash（content-visibility: hidden）直下の要素は IO 更新前の1コマ目でも描画・計測しない
@@ -449,24 +320,7 @@ export function glassLayer(host, props = {}) {
           corners = corner !== null && four.some((r) => Math.abs(r - px) > 0.01) ? four : null
           // The droplet: a direct child marked `data-glass-drop`, laid out by its owner at the end.
           const had = hasDroplet
-          const marked = dropletRef.current === 'none' ? [] : ([...host.children].filter((c) => c.hasAttribute('data-glass-drop'))                 )
-          hasDroplet = marked.length > 0
-          // More than one is a row (BUD): each rests where its own element is laid out, the nearest first.
-          // (Or the one that stands outside the host, over it or beside it: a row of one, let out of that end of the body.)
-          const lone = marked.length === 1 ? marked[0].dataset.glassDrop : ''
-          const over = lone === 'above' || lone === 'beside'
-          buds =
-            marked.length > 1 || over
-              ? marked
-                  .map((el) => ({ x: el.offsetLeft + host.clientLeft + el.offsetWidth / 2 - w / 2, y: el.offsetTop + host.clientTop + el.offsetHeight / 2 - h / 2, r: el.offsetWidth / 2, el }))
-                  .sort((a, b) => a.x - b.x)
-                  .slice(0, 4)
-              : []
-          // The body ends as far before the first droplet as the droplets are from each other.
-          rode.length = 0
-          budPull = buds.length > 1 ? Math.max(0, w / 2 - (buds[0].x - buds[0].r - Math.max(0, buds[1].x - buds[1].r - buds[0].x - buds[0].r))) : 0
-          budRise = lone === 'above' ? Math.max(0, -h / 2 - (buds[0].y - buds[0].r)) : 0
-          budSide = lone !== 'beside' ? 0 : buds[0].x < 0 ? -Math.max(0, -w / 2 - (buds[0].x - buds[0].r)) : Math.max(0, buds[0].x + buds[0].r - w / 2)
+          hasDroplet = dropletRef.current !== 'none' && [...host.children].some((c) => c.hasAttribute('data-glass-drop'))
           // Springs step before shapes are read: one more frame lets the droplet start moving.
           if (hasDroplet !== had) engine.wake()
           const s = engine.resolveColor(surfaceColorOf(host.parentElement))
@@ -490,8 +344,6 @@ export function glassLayer(host, props = {}) {
             const bc = line?.borderColor && (line.borderAlpha ?? 0) > 0 ? engine.resolveColor(line.borderColor) : null
             border = bc ? [[bc[0], bc[1], bc[2]], [bc[0], bc[1], bc[2]]] : null
             borderAlpha = bc ? clamp((line?.borderAlpha ?? 0) * bc[3]) : 1
-            const oc = (line?.outlineAlpha ?? 0) > 0 ? engine.resolveColor(line?.outlineColor || '#000000') : null
-            outline = oc ? { color: [oc[0], oc[1], oc[2]], alpha: clamp((line?.outlineAlpha ?? 0) * oc[3]) } : null
             colorT = 1
             sampled = true
           } else {
@@ -536,16 +388,8 @@ export function glassLayer(host, props = {}) {
         const s = Math.max(0.5, scale.x)
         const k = even ? 1 : lerp(1, Math.min(PRESS_SCALE, maxScale()), p) / s
         const grow = even ? 0 : (h * HOVER_GROW) / s
-        const row = buds.length > 0
-        const t = hasDroplet ? clamp(drop.x, 0, row ? 1.2 : 1.06) : 0
-        const pull = row ? budPull * t : h * (1 + DROPLET_GAP) * t
-        // A droplet above: the body's top is this far over the host's (under it, as the spring swings past).
-        const rise = budRise * (1 - t)
-        // A droplet beside: the same of the body's side, and which side it is.
-        const aside = Math.abs(budSide) * (1 - t)
-        const sideways = Math.sign(budSide)
-        // The glass is shaded for this height: its own, or the one it has at rest (`restHeight`).
-        const sh = Math.max(1, tuneRef.current.restHeight ?? h)
+        const t = hasDroplet ? clamp(drop.x, 0, 1.06) : 0
+        const pull = h * (1 + DROPLET_GAP) * t
         const hy = (h / 2) * k + grow * growY.x
         // Swollen, the droplet's end sits a little off the body's. It joins it as the two
         // become one, or the end would jump when the droplet goes (the spring's last
@@ -553,9 +397,7 @@ export function glassLayer(host, props = {}) {
         const dropX = (w / 2 - h / 2) * k + grow * lerp(growX.x - growY.x, growX.x * 0.5, smooth(0, 0.15, t))
         // The canvas keeps 8px beside the glass and 10px above it, and more whenever the glass
         // swells past that (a push while it is already swollen): its end is never cut off.
-        // A row's droplets rest inside the host; the canvas keeps room for the furthest one's swing past its place.
-        const swing = row ? Math.ceil((buds[buds.length - 1].x - (w / 2 - budPull)) * BUD.overshoot) + 2 : 0
-        const reach = Math.max((w / 2) * k + grow * growX.x, !row && t > 0.001 ? dropX + hy : 0)
+        const reach = Math.max((w / 2) * k + grow * growX.x, t > 0.001 ? dropX + hy : 0)
         // A pull stretches the host. That stretch is undone on this canvas and drawn by the glass
         // itself: it stays a pill with round ends, as long and as thin as the pull makes it, and
         // bends what really lies behind it (not a picture of it, pulled out of shape with the host).
@@ -564,30 +406,21 @@ export function glassLayer(host, props = {}) {
         // Room for the longest a pull can make it, taken once: a canvas that changed size on
         // every frame of a pull would be painted from scratch each time.
         const most = px === 1 && py === 1 ? 0 : Math.max(w, h) <= PULL.smallUntil ? PULL.smallStretchMax : PULL.stretchMax
-        // A button also keeps room for its side of a bridge to glass it melts into (COHESION).
-        const melt = swell ? Math.ceil(cohesionSoftness(h) / 4) + 3 : 0
         // A drop shadow tuned softer or further than the kit's own (GlassOptics) needs more room
         // below and beside the glass; the kit's own keeps the room it always had.
         const tuned = tuneRef.current.optics
         const cast = (tuned?.shadow ?? 1) > 0
         const softly = (swell ? 34 : 34 * 0.6) * Math.max(0.05, tuned?.shadowSoftness ?? 1) * 1.5
         const below = ((swell ? 22 : 22 * 0.5) * Math.max(0, tuned?.shadowOffset ?? 1) * 1.6 + softly) / DESIGN_HEIGHT
-        const beside = cast && (tuned?.shadowSoftness ?? 1) > 1 ? Math.ceil((sh * softly) / DESIGN_HEIGHT) + 8 : 0
-        // A bezel (see GlassOptics.bendMode): its bevel's width and the pull at the very edge, in px.
-        const bevelWidth = tuned?.bendMode !== 'bezel' ? 0 : tuned.bendDepth === undefined ? Math.min(0.3 * Math.min(w, h), 36) : (clamp(tuned.bendDepth) * Math.min(w, h)) / 2
-        const bezel = bevelWidth > 0 ? { depth: bevelWidth, bend: (tuned?.refraction ?? 2) * 0.5 * bevelWidth, zoom: tuned?.zoom, split: 0.2 * Math.max(0, tuned?.dispersion ?? 0.6), shine: tuned?.rimShine } : undefined
-        // (One that bends the other way reads the page past its own edge: room for that.)
-        const outward = bezel && bezel.bend < 0 ? Math.ceil(-bezel.bend) + 2 : 0
-        const padX = Math.max(8, Math.ceil(reach * (1 + most) - w / 2 + 2), melt, swing, beside, outward, budSide ? Math.ceil(Math.abs(budSide)) + 10 : 0)
-        const above = Math.max(10, Math.ceil(hy * (1 + most) - h / 2 + 2), melt, Math.ceil(beside / 3), outward, budRise ? Math.ceil(budRise) + 10 : 0)
+        const beside = cast && (tuned?.shadowSoftness ?? 1) > 1 ? Math.ceil((h * softly) / DESIGN_HEIGHT) + 8 : 0
+        const padX = Math.max(8, Math.ceil(reach * (1 + most) - w / 2 + 2), beside)
+        const above = Math.max(10, Math.ceil(hy * (1 + most) - h / 2 + 2), Math.ceil(beside / 3))
         // Below the glass the canvas keeps room for its drop shadow. Glass that casts none (a card:
         // its shadow is CSS) needs no more there than above it, and a canvas that much smaller is
         // that much less to paint, upload, shade and copy on every frame.
-        const padBottom = Math.max(!cast ? above : Math.round(sh * Math.max(0.8, below + 0.08) + 4) + (beside ? 8 : 0), outward)
+        const padBottom = !cast ? above : Math.round(h * Math.max(0.8, below + 0.08) + 4) + (beside ? 8 : 0)
         // Glass that grows keeps its canvas to steps of GROW: the rest of a step is spare room above it.
         const padTop = above + (roomX > 0 || roomY > 0 ? (GROW - ((Math.ceil(h) + above + padBottom) % GROW)) % GROW : 0)
-        // Glass that grows sideways keeps its canvas's width to steps of GROW_WIDE: the rest of a step is spare room past its right edge.
-        const spare = roomX > 0 && !fixedWidth ? (GROW_WIDE - ((Math.ceil(w) + 2 * padX) % GROW_WIDE)) % GROW_WIDE : 0
         const origin = `${padX + w / 2}px ${padTop + h / 2}px`
         const undo = px === 1 && py === 1 ? '' : `${(1 / px).toFixed(6)} ${(1 / py).toFixed(6)}`
         if (undo !== unstretched || (undo && origin !== unstretchedAt)) {
@@ -596,7 +429,7 @@ export function glassLayer(host, props = {}) {
         }
         const rect = host.getBoundingClientRect()
         const pc = clamp(press.x)
-        const unit = sh / DESIGN_HEIGHT
+        const unit = h / DESIGN_HEIGHT
         const bevel = lerp(DESIGN_HEIGHT * 0.42, 62, pc)
         // Square corners swell with the glass.
         const radius = corner === null ? 999 : corner * (hy / (h / 2))
@@ -610,38 +443,23 @@ export function glassLayer(host, props = {}) {
         // swell that end past the body (it grew, then shrank as the droplet went). There the
         // bridge only fills the dip between the two: the end stays as tall as the rest.
         const dip = Math.hypot(hy * py, (pull * k * px) / 2) - hy * py
-        // A row: the first droplet swells where it belongs, as the body's end passes it; the others
-        // leave its far side, small, and grow on the way to their own places. Their elements ride along.
-        const droplets = !row
-          ? undefined
-          : buds.flatMap((b, i) => {
-              const d = Math.min(budSprings[i]?.x ?? 0, 1 + BUD.overshoot)
-              const size = lerp(BUD.seed, 1, smooth(0, Math.min(1, BUD.grown + i * BUD.grownStep), d))
-              const x = lerp(lerp(buds[0].x, b.x, clamp(BUD.from)), b.x, d)
-              ride(i, x - b.x, size, clamp(d))
-              if (d <= 0.001) return []
-              const soft = sh * BUD.softness * smooth(0, 0.15, d) * (1 - smooth(0.8, 1, d))
-              // On its way in a droplet is let go of sooner: its bridge would swell the body's end.
-              return [{ x, y: b.y + rise / 2, r: b.r * size, k: soft * (1 - 0.6 * closing) }]
-            })
         return {
           // The canvas is placed against the padding box; the glass is measured on the border box.
           left: -padX - host.clientLeft,
           top: -padTop - host.clientTop,
-          width: w + 2 * padX + spare,
+          width: w + 2 * padX,
           height: h + padTop + padBottom,
           unit,
           cx: padX + w / 2,
-          cy: padTop + h / 2 - rise / 2,
-          hx: ((w / 2 - pull / 2) * k + grow * growX.x) * px + aside / 2,
-          hy: hy * py + rise / 2,
+          cy: padTop + h / 2,
+          hx: ((w / 2 - pull / 2) * k + grow * growX.x) * px,
+          hy: hy * py,
           radius,
           corners: each,
           squircle,
-          bodyX: (-pull / 2) * k * px + (sideways * aside) / 2,
-          droplets,
+          bodyX: (-pull / 2) * k * px,
           droplet:
-            !row && t > 0.001
+            t > 0.001
               ? {
                   x: dropX * px,
                   r: hy * py,
@@ -676,18 +494,16 @@ export function glassLayer(host, props = {}) {
           border: border ? mixRgb(border[0], border[1], colorT) : undefined,
           borderAlpha: clear ? borderAlpha : undefined,
           borderWidth: clear ? o?.borderWidth : undefined,
-          outline: clear && outline ? { ...outline, width: Math.max(0, o?.outlineWidth ?? 1) } : undefined,
           surface,
           edgeClear: 0.2,
           cursorLight: o?.cursorLight ?? true,
           pointerLight: true,
           // What the rim of clear glass mirrors: the page around it. Tinted glass mirrors nothing.
           reflection: !clear ? undefined : {
-            height: sh,
-            live,
+            height: h,
             paint: (around, reach) => {
               const r = host.getBoundingClientRect()
-              const box = { left: r.left + (r.width - w) / 2 - padX, top: r.top + (r.height - h) / 2 - padTop, width: w + 2 * padX + spare, height: h + padTop + padBottom }
+              const box = { left: r.left + (r.width - w) / 2 - padX, top: r.top + (r.height - h) / 2 - padTop, width: w + 2 * padX, height: h + padTop + padBottom }
               drawAround(around, (backdrop ? host.closest(backdrop) : null) ?? document.body, box, reach, {
                 skip: (el) => el === host || el.hasAttribute('data-glass-skip') || (!!except && el.matches(except)),
                 onStale: dirty,
@@ -702,7 +518,7 @@ export function glassLayer(host, props = {}) {
                   const recoloured = fill !== page.fill
                   page.fill = fill
                   back.fillStyle = fill
-                  back.fillRect(-padX, -padTop, w + 2 * padX + spare, h + padTop + padBottom)
+                  back.fillRect(-padX, -padTop, w + 2 * padX, h + padTop + padBottom)
                   const target = back.canvas
                   // 就活ボード：背後にページの地しか残らないカード（L3）は単色塗りだけで完結させ、drawDom と page.canvas を省く
                   if (plainBackdrop) {
@@ -711,7 +527,6 @@ export function glassLayer(host, props = {}) {
                     page.read = read
                     return recoloured || resized
                   }
-                  const root = (backdrop ? host.closest(backdrop) : null) ?? document.body
                   const r = host.getBoundingClientRect()
                   // 就活ボード：動きながら出てくる板は、止まったときの位置で写す。動いている間は写し直さないので、今の位置で写すと、
                   // 画面の外にあった所が真っ黒だったり、少しずれた絵だったりして、止まった瞬間に1コマで変わる。
@@ -744,7 +559,7 @@ export function glassLayer(host, props = {}) {
                     scrollX === page.sx && scrollY === page.sy
                       ? touching.every((el) => page.painted.includes(el))
                       : page.rigid && !touching.length && !page.pins.some((b) => b.right > dx - padX && b.left < dx + w + padX && b.bottom > dy - padTop && b.top < dy + h + padBottom)
-                  const rides = !live && still && page.size === `${target.width}:${target.height}` && Math.abs(dx) < 0.05 && Math.abs(dy) < 0.05
+                  const rides = still && page.size === `${target.width}:${target.height}` && Math.abs(dx) < 0.05 && Math.abs(dy) < 0.05
                   // A picture taken with room to spare (`slack`) still holds the page behind glass that
                   // has moved or grown since, as long as all the glass reads lies inside it: the same
                   // picture is read from where the glass now is. Under the same terms as a scroll.
@@ -761,7 +576,6 @@ export function glassLayer(host, props = {}) {
                     : dy - padTop > page.box.top - 0.05 && dy + h + padBottom < page.box.bottom + 0.05
                   // (A twentieth of a px either way, as a scroll is given: glass with no room one way has not moved that way.)
                   const holds =
-                    !live &&
                     (viewportSlack ? page.capBot > page.capTop : page.ex + page.ey > 0) &&
                     still &&
                     at.a === page.a &&
@@ -771,26 +585,20 @@ export function glassLayer(host, props = {}) {
                     holdsY
                   const byScroll = page.scrolled
                   page.scrolled = false
-                  // Glass this one melts into (COHESION) is the same body now: the picture leaves it out.
-                  if (page.near !== view.near) {
-                    page.near = view.near
-                    page.stale = true
-                  }
                   // The page is re-painted when the glass moves over it, and at most every 120 ms otherwise.
-                  // `live` reads it again every frame at 60 Hz, and every second or third frame on a faster display.
                   // Not while the page scrolls and the glass rides along (`carried`): nothing behind it
                   // changes then, and a picture every 120 ms of a scroll is a hitch every 120 ms on a
                   // phone. It takes one once the scroll has ended instead, for what the scroll brought in.
                   // (Glass inside its picture takes the next one where it comes to rest, or at once
                   // when the colour of the page itself has changed: a theme.)
-                  const aged = now - page.at > (live ? 12 : 120)
+                  const aged = now - page.at > 120
                   const carried = rides && byScroll
                   // 就活ボード：閉じる途中（.sheet.out・.gmenu.closing・.dlgwrap.out）のガラスは直前の背景絵をそのまま使って抜け、
                   // スライドアウト中に毎フレーム drawDom が走らないようにする
                   const closingOut = !!page.size && !!host.closest('.sheet.out, .gmenu.closing, .dlgwrap.out')
-                  // 就活ボード：1px も動いていない（rides）非 live ガラスが、押した膨らみ（moving）だけで
+                  // 就活ボード：1px も動いていない（rides）ガラスが、押した膨らみ（moving）だけで
                   // 120ms ごとに drawDom を繰り返すのを防ぐ。背景変化は glass-measure / onScroll / テーマ変化で反映する
-                  const again = !closingOut && !!page.ctx && (page.stale || recoloured || (!holds && ((moved && !rides) || (aged && (live || !rides || page.passed) && !carried))))
+                  const again = !closingOut && !!page.ctx && (page.stale || recoloured || (!holds && ((moved && !rides) || (aged && (!rides || page.passed) && !carried))))
                   clearTimeout(page.timer)
                   page.timer = 0
                   if (page.ctx && again) {
@@ -805,11 +613,9 @@ export function glassLayer(host, props = {}) {
                     page.ly = ly
                     page.sx = scrollX
                     page.sy = scrollY
-                    const rx = live ? 0 : roomX
-                    const ry = live ? 0 : roomY
-                    const capTop = viewportSlack ? Math.max(region.top - ry, -padTop) : region.top - ry
-                    const capBot = viewportSlack ? Math.min(region.bottom + ry, vh + padBottom) : region.bottom + ry
-                    const ex = Math.round(rx * at.a)
+                    const capTop = viewportSlack ? Math.max(region.top - roomY, -padTop) : region.top - roomY
+                    const capBot = viewportSlack ? Math.min(region.bottom + roomY, vh + padBottom) : region.bottom + roomY
+                    const ex = Math.round(roomX * at.a)
                     const ey = Math.round((region.top - capTop) * at.d)
                     page.ex = ex
                     page.ey = ey
@@ -819,8 +625,8 @@ export function glassLayer(host, props = {}) {
                     page.d = at.d
                     page.e = at.e
                     page.f = at.f
-                    page.box = { left: -padX - rx, top: -padTop - ry, right: w + padX + rx, bottom: h + padBottom + ry }
-                    const reach = { left: region.left - rx, top: capTop, right: region.right + rx, bottom: capBot }
+                    page.box = { left: -padX - roomX, top: -padTop - roomY, right: w + padX + roomX, bottom: h + padBottom + roomY }
+                    const reach = { left: region.left - roomX, top: capTop, right: region.right + roomX, bottom: capBot }
                     const pw = target.width + 2 * ex
                     const ph = viewportSlack ? Math.max(2, Math.round((capBot - capTop) * at.d)) : target.height + 2 * ey
                     if (page.canvas.width !== pw || page.canvas.height !== ph) {
@@ -832,12 +638,12 @@ export function glassLayer(host, props = {}) {
                     pc2.clearRect(0, 0, page.canvas.width, page.canvas.height)
                     pc2.setTransform(at.a, at.b, at.c, at.d, at.e + ex, at.f + ey)
                     const found = { pinned: []             , touched: false, loose: false }
-                    drawDom(pc2, root, {
+                    drawDom(pc2, (backdrop ? host.closest(backdrop) : null) ?? document.body, {
                       origin: { left: lx, top: ly },
                       region: reach,
                       // 就活ボード：viewportSlack では画面内の固定・sticky 要素もまとめて写し込み、スライド中に still が外れないようにする
                       pinnedIn: viewportSlack ? reach : region,
-                      skip: (el) => el === host || el.hasAttribute('data-glass-skip') || !!view.near?.includes(el) || (!!except && el.matches(except)),
+                      skip: (el) => el === host || el.hasAttribute('data-glass-skip') || (!!except && el.matches(except)),
                       full,
                       onStale: () => {
                         // 就活ボード：複数の SVG・ロゴが数 ms 差で読み終わったときに全面 drawDom を何回もやり直さないよう 1 回にまとめる
@@ -908,7 +714,6 @@ export function glassLayer(host, props = {}) {
                 blur,
                 blurMix: o?.frostMix,
                 radial: o?.bendMode === 'radial' ? 0.065 * Math.max(0, o?.refraction ?? 1) : undefined,
-                bezel,
               }
             : undefined,
           screenX: rect.left + rect.width / 2,
@@ -966,7 +771,7 @@ export function glassLayer(host, props = {}) {
     }
     pokeRef.current = dirty
     restyleRef.current = restyle
-    // The nod: a hover's swell alone, for PULSE seconds. A droplet melting in swells once it is
+    // The nod: a hover's swell alone, for NOD seconds. A droplet melting in swells once it is
     // in: pushed while it is still out, its end would stick out past the body's.
     nodRef.current = () => {
       if (!swell || host.matches(':disabled')) return
@@ -974,25 +779,6 @@ export function glassLayer(host, props = {}) {
       else playNod()
       dirty()
     }
-    // The pulse (see `pulse`): the glass swells as under a hover and a press at once, and lets
-    // go. Hovered, its hover swell is at rest already: those springs are pushed, so it wobbles.
-    pulseRef.current = () => {
-      if (!swell || host.matches(':disabled')) return
-      if (hovered) {
-        growX.v += PULSE_KICK.x
-        growY.v += PULSE_KICK.y
-      }
-      settle = Math.max(0, pulseHoldRef.current ?? PULSE)
-      // A button is lit as it swells, as by a press at its centre (the engine's rule, above GLOW).
-      engine.light(view)
-      dirty()
-    }
-    // (See `lightGlass`.)
-    lightOf.set(host, () => {
-      engine.light(view)
-      dirty()
-    })
-    const unlit = () => lightOf.delete(host)
     const onDown = () => {
       if (!swell || isDisabled()) return
       pressed = true
@@ -1012,13 +798,11 @@ export function glassLayer(host, props = {}) {
       hovered = false
       dirty()
     }
-    const target              = (trigger ? host.closest             (trigger) : null) ?? host
-    if (target !== host) view.pressArea = target
-    target.addEventListener('pointerdown', onDown)
-    target.addEventListener('pointerup', onUp)
-    target.addEventListener('pointercancel', onUp)
-    target.addEventListener('pointerenter', onEnter)
-    target.addEventListener('pointerleave', onLeave)
+    host.addEventListener('pointerdown', onDown)
+    host.addEventListener('pointerup', onUp)
+    host.addEventListener('pointercancel', onUp)
+    host.addEventListener('pointerenter', onEnter)
+    host.addEventListener('pointerleave', onLeave)
     const io = new IntersectionObserver(([entry]) => {
       inView = entry.isIntersecting
       syncVisible()
@@ -1122,7 +906,6 @@ export function glassLayer(host, props = {}) {
       canvas.width = canvas.height = 0
       if (page.canvas) page.canvas.width = page.canvas.height = 0
       page.pinned.length = page.painted.length = page.pins.length = 0
-      page.near = undefined
       io.disconnect()
       ro.disconnect()
       host.removeEventListener('glass-measure', onMeasure)
@@ -1133,21 +916,17 @@ export function glassLayer(host, props = {}) {
       host.removeEventListener('animationend', onFadeEnd)
       host.removeEventListener('animationcancel', onFadeEnd)
       removeEventListener('scroll', onScroll, { capture: true })
-      target.removeEventListener('pointerdown', onDown)
-      target.removeEventListener('pointerup', onUp)
-      target.removeEventListener('pointercancel', onUp)
-      target.removeEventListener('pointerenter', onEnter)
-      target.removeEventListener('pointerleave', onLeave)
+      host.removeEventListener('pointerdown', onDown)
+      host.removeEventListener('pointerup', onUp)
+      host.removeEventListener('pointercancel', onUp)
+      host.removeEventListener('pointerenter', onEnter)
+      host.removeEventListener('pointerleave', onLeave)
       delete host.dataset.glassReady
       delete host.dataset.glassTone
-      host.style.removeProperty('--glass-bend')
-      for (const b of buds) for (const name of ['--glass-drop-x', '--glass-drop-size', '--glass-drop-out']) b.el.style.removeProperty(name)
       canvas.style.scale = ''
       pokeRef.current = null
       restyleRef.current = null
-      pulseRef.current = null
       nodRef.current = null
-      unlit()
     }
   })()
   return {
@@ -1159,10 +938,7 @@ export function glassLayer(host, props = {}) {
         'tint' in next &&
         !('blur' in next) &&
         !('optics' in next) &&
-        !('restHeight' in next) &&
-        !('droplet' in next) &&
-        !('pulse' in next) &&
-        !('pulseHold' in next)
+        !('droplet' in next)
       if (tintOnly) {
         if (nextTint === t.tint) return
         t.tint = nextTint
@@ -1173,19 +949,13 @@ export function glassLayer(host, props = {}) {
         tint: nextTint,
         blur: 'blur' in next ? next.blur ?? 0 : t.blur,
         optics: 'optics' in next ? next.optics : t.optics,
-        restHeight: 'restHeight' in next ? next.restHeight : t.restHeight,
       }
-      if ('pulseHold' in next) pulseHoldRef.current = next.pulseHold
       if ('droplet' in next) {
         const from = lastDroplet
         dropletRef.current = lastDroplet = next.droplet
         if (from !== next.droplet && from !== 'none' && next.droplet !== 'none') nodRef.current?.()
       }
       pokeRef.current?.()
-      if ('pulse' in next && !Object.is(lastPulse, next.pulse)) {
-        lastPulse = next.pulse
-        pulseRef.current?.()
-      }
     },
     destroy() {
       if (cleanup) cleanup()
