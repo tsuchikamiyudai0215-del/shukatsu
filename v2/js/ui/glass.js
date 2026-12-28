@@ -28,21 +28,33 @@ const HAIR = { borderColor: '#ffffff', borderAlpha: 0.8, borderWidth: 0.3 };
 const EDGE = { ...HAIR, dark: HAIR, hairline: true, rim: 0, mirror: 0 };
 /*
  * ライブラリの部品ごとの値（数字は各部品のファイルのまま。縁だけは上の EDGE にそろえる）。
- * CARD は glass-card.tsx、PANE は glass-dialog.tsx（Card のガラスをさらに曇らせたもの）、FIELD は glass-input.tsx
+ * CARD は glass-card.tsx
  */
 const CARD_OPTICS = {
   ...EDGE, bendMode: 'radial', frostMix: 1, frostEdge: 1, saturation: 1.5, refraction: 1, bendDepth: 0.7, bendCurve: 12, dispersion: 0,
   magnify: 0, light: 0, cursorLight: false, shadow: 0
 };
 const CARD_DARK = { tintColor: '#262626', tint: 0.62, ...HAIR };
-const PANE = { frostMix: 0.89, frostEdge: 1.15, bendDepth: 0.7, bendCurve: 12 };
-/** GlassCard が Dialog の値をまとめる形（glass-card.tsx の useMemo と同じ順で重ねる）。濃さは部品ごとに渡す */
-const paneOptics = (tint) => ({
-  ...CARD_OPTICS, ...PANE,
-  dark: { tintColor: '#000000', tint, ...HAIR }
-});
-const FIELD = {
-  ...EDGE, inner: 0.25, reflection: 0.25, caustic: 0.25, saturation: 2, shadow: 1.74, shadowSoftness: 4.17, shadowOffset: 1.82, shadowFlush: true
+/*
+ * 文字を並べる板（詳細・検索・確認の小窓など）・開いた一覧・お知らせ・更新中の札の値。2つのアプリで同じ見え方にするため、
+ * Windows 版（win/src/glass/pane.rs の Haze）と同じ数字を置く。片方だけ変えるとテストが落ちる。
+ * tint は黒をかぶせる濃さ、blur はぼかし、bright は後ろの明るさ、pull は縁の曲がりの大きさ、curve は曲がりが縁に寄る強さ
+ */
+const HAZE = {
+  pane: { tint: 0.50, blur: 12, bright: 1.35, pull: 0.7, curve: 7 },
+  menu: { tint: 0.50, blur: 12, bright: 1.3, pull: 0.5, curve: 7 },
+  toast: { tint: 0.62, blur: 0, bright: 1.1, pull: 0.8, curve: 6 },
+  badge: { tint: 0.72, blur: 0, bright: 1, pull: 0.6, curve: 12 }
+};
+/*
+ * 板のガラス。ぼかす板は縁まで全部ぼかし（frostMix 1）、くっきりした絵を混ぜない。混ぜると、後ろの文字がうっすら残って中の文字の邪魔になる。
+ * このエンジンには後ろを明るくする値が無いので、明るくした分だけ黒を薄くかぶせる。黒をかぶせるだけなら、どちらも同じ色になる。
+ * 色は強めない（saturation 1）。強めると、参加決定の緑のタイルの上でシート全体が緑がかって見える
+ */
+const hazeGlass = ({ tint, blur, bright, pull, curve }, more) => {
+  const veil = 1 - (1 - tint) * bright;
+  return { material: 'clear', tint: veil, blur, swell: false,
+    optics: { ...CARD_OPTICS, frostEdge: 1.15, saturation: 1, refraction: pull, bendCurve: curve, dark: { tintColor: '#000000', tint: veil, ...HAIR } }, ...more };
 };
 /*
  * つまみの乗る溝（下のタブバー・上の区分・詳細のタブ）のふだんの色・濃さと、押した時の濃さ（deepenOnPress）。
@@ -61,9 +73,8 @@ const barOptics = (tint) => ({
 const PRESS_HOLD_MS = 900;
 const PRESS_FADE_MS = 700;
 const PRESS_GIVE_UP_MS = 3000;
-/** 塗っていないボタンとお知らせの濃さ */
+/** 塗っていないボタンの濃さ */
 const BUTTON_TINT = 0.35;
-const TOAST_TINT = 0.62;
 /** トーストは glass-toast.tsx の SLACK */
 const TOAST_SLACK = { x: 96, y: 240 };
 
@@ -71,7 +82,7 @@ const TOAST_SLACK = { x: 96, y: 240 };
  * 光の段（L1 / L2 / L3）。部品ごとに数字を書かず、どれかの段に乗せる。
  *   L1：いちばん手前の操作とナビゲーション（タブバー・区分・チップ・詳細のタブ・スイッチ・ボタン・お知らせ・札）。
  *       透け・曲がり・光・ばねを全部効かせる
- *   L2：シート・パネル・検索・確認（Dialog）の土台。よく曇らせて暗くし、色は足さない（saturation 1）。
+ *   L2：シート・パネル・検索・確認（Dialog）の土台。よく曇らせて暗くし、色は足さない。
  *       中の文字と L1 の部品が映える舞台にする
  *   L3：主役のカード（次の締切・上の帯・記録のカード）。曲がりを L1 より1段弱めて、ガラスの上にガラスが重なってもうるさくならないようにする
  * 繰り返し並ぶ一覧の行（.row・.coRow）はガラスにしない（CSS の平らな材質。app.css）
@@ -96,23 +107,19 @@ const L1 = {
    */
   /* 溝は決まった px、つまみは割合でふくらむので、そのままだと横に長い溝では左右の隙間だけが無くなる。同じ割合でふくらませる（even） */
   bar: (tint, extra) => ({ material: 'clear', pull: false, even: true, tint, optics: barOptics(tint), ...extra }),
-  /** お知らせ（Toast）。ボタンと同じくぼかさない。短い文字だけなので、後ろを暗くすれば読める（濃さは Windows 版の TOAST と同じ） */
-  toast: () => ({ material: 'clear', tint: TOAST_TINT, swell: false, slack: TOAST_SLACK, optics: paneOptics(TOAST_TINT) }),
+  /** お知らせ（Toast）。ボタンと同じくぼかさない。短い文字だけなので、後ろを暗くすれば読める */
+  toast: () => hazeGlass(HAZE.toast, { slack: TOAST_SLACK }),
   /** 止まった小さな札（更新中のくるくる・取れなかった知らせ） */
-  badge: () => ({ material: 'clear', swell: false, optics: FIELD })
+  badge: () => hazeGlass(HAZE.badge)
 };
 
 /*
- * L2。シートは画面のほとんどをおおうので、Dialog の値のままだと後ろが透けすぎる。参加決定の緑のタイルが
- * 色を強める設定（saturation 1.5）で濃くなり、シート全体が緑がかって見えた。後ろは気配だけにして、色は足さない。
+ * L2。シートは画面のほとんどをおおう。後ろは大きくぼかして、明るさと色の気配だけを残す。
  * slackY は上下にどれだけ余裕を持って絵を撮るか（下から上がってくる・指で引かれるシートは画面の高さぶん）
  */
-const L2_TINT = 0.84;
-const L2_BLUR = 18;
-const L2 = (slackY, except = SHEET_EXCEPT, viewport = false) => {
-  return { material: 'clear', tint: L2_TINT, blur: L2_BLUR, swell: false, atRest: true, slack: slackY ? (viewport ? { y: slackY, viewport: true } : { y: slackY }) : 0, except,
-    optics: { ...paneOptics(L2_TINT), saturation: 1 } };
-};
+const L2 = (slackY, except = SHEET_EXCEPT, viewport = false) => hazeGlass(HAZE.pane, {
+  atRest: true, slack: slackY ? (viewport ? { y: slackY, viewport: true } : { y: slackY }) : 0, except
+});
 /* シートが上がってくる・引かれる分の余裕。DOM 挿入直後に window.innerHeight を読むと強制レイアウトになるためキャッシュする */
 let cachedSlack = 0;
 function updateSlack() { cachedSlack = Math.round(Math.min((typeof window !== 'undefined' && window.innerHeight) || 800, 900)); }
@@ -140,11 +147,7 @@ const L3 = () => ({
  * Card のすりガラスに落ち着き、光は持たず、柔らかい影で浮かせる。
  * シートの上に重なるので、L2 と同じく後ろはよく曇らせ、色は足さない。中の文字が読めることを先にする
  */
-const MENU_TINT = 0.8;
-const MENU = () => ({
-  material: 'clear', tint: MENU_TINT, blur: 14, swell: false, pull: false, atRest: true, except: MENU_EXCEPT,
-  optics: { ...paneOptics(MENU_TINT), saturation: 1 }
-});
+const MENU = () => hazeGlass(HAZE.menu, { pull: false, atRest: true, except: MENU_EXCEPT });
 /*
  * つまみを引いて決める（Slide to Confirm）のつまみ。ふだんは白いすりガラスで、引いている間だけ透けて下の文字を曲げる。
  * 指で引くので、ボタンのように指を追って伸びる動き（pull）は切る。位置は dialog.js が動かして、そのたびに測り直させる
@@ -177,13 +180,15 @@ function meltOnPress(el, handle) {
  * 押したときだけガラスを濃くする。光（GLOW）は押してすぐ立ち上がり、0.2 秒ほど保ってから 1 秒ほどで消えるので、
  * 押した瞬間に濃くし、離してから光が消えるまで保ってから、ゆっくり元に戻す。速く戻すと、光が残っているうちに
  * 後ろが透けて白っぽくなる。濃さは毎フレーム読まれるだけなので、変えても撮り直しは起きない。
- * rest は離したあとに戻すふだんの濃さ（部品の props の tint と同じ値を渡す）
+ * rest は離したあとに戻すふだんの濃さ（部品の props の tint と同じ値を渡す）。
+ * 元の濃さに戻るまで data-glass-deep を付けておく。上に開いた一覧のガラスが、これを見て後ろを写し直す（glass-layer.js）
  */
 function deepenOnPress(rest) {
   return (el, handle) => deepen(el, handle, rest);
 }
 function deepen(el, handle, rest) {
   let tint = rest, raf = 0, timer = 0, sent = rest;
+  const send = () => { el.toggleAttribute('data-glass-deep', tint !== rest); handle.set({ tint }); };
   const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - ((-2 * t + 2) ** 2) / 2);
   const tween = (to, ms) => {
     cancelAnimationFrame(raf);
@@ -195,7 +200,7 @@ function deepen(el, handle, rest) {
       /* 見て分からないほどの変わり方では送らない。送るたびにガラスの描画が1コマ起きる */
       if (k >= 1 || Math.abs(tint - sent) >= 0.01) {
         sent = tint;
-        handle.set({ tint });
+        send();
       }
       if (k < 1) raf = requestAnimationFrame(step);
     };
@@ -220,7 +225,7 @@ function deepen(el, handle, rest) {
   }
   /* 濃くするのは一気に。光は押したフレームから立ち上がるので、間に合わないと最初の一瞬だけ白っぽく光る */
   const down = () => {
-    clearTimeout(timer); cancelAnimationFrame(raf); tint = PRESS_TINT; handle.set({ tint });
+    clearTimeout(timer); cancelAnimationFrame(raf); tint = PRESS_TINT; send();
     /* 離した知らせがどこからも来なくても、しばらくしたら戻す */
     timer = setTimeout(up, PRESS_GIVE_UP_MS);
     if (held) return;
@@ -232,13 +237,14 @@ function deepen(el, handle, rest) {
   /* 裏に回ると rAF が止まり、戻す途中の濃さで残る。表に戻ったら一気に元の薄さにする */
   const vis = () => {
     if (document.hidden || held || tint === rest) return;
-    clearTimeout(timer); cancelAnimationFrame(raf); tint = rest; handle.set({ tint });
+    clearTimeout(timer); cancelAnimationFrame(raf); tint = rest; send();
   };
   el.addEventListener('pointerdown', down);
   el.addEventListener('lostpointercapture', up);
   document.addEventListener('visibilitychange', vis);
   return () => {
     clearTimeout(timer); cancelAnimationFrame(raf); unlisten();
+    el.removeAttribute('data-glass-deep');
     el.removeEventListener('pointerdown', down);
     el.removeEventListener('lostpointercapture', up);
     document.removeEventListener('visibilitychange', vis);
@@ -549,7 +555,7 @@ function carriers(el) {
 
 /*
  * 板（詳細・追加・確認の小窓・開いた一覧）の上に乗るガラスは、乗っている板だけを写す。
- * ページ全体を写すと、スマホでは板を入れている箱（#sheet）の高さが0なので板が写らず、後ろの一覧がじかに透けて残る
+ * ページ全体を写すと、板の中身を切り替えたあとも、後ろの一覧の色や数字がうっすら残って見える
  */
 const PLATES = '.dlg, .gmenu, .spotbox, .sheet > .card, #side > .card';
 

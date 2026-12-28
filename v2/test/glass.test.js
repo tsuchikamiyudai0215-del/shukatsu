@@ -165,10 +165,10 @@ test('ガラス：表どおりに付き、部品が消えたら外れる', async
   await tick();
   const sheet = document.querySelector('#sheet .card');
   assert.ok(G.glassCount() > n0);
-  /* L2：シートの土台は色を足さず（saturation 1）、暗く曇らせる */
+  /* L2：シートの土台は色を足さず（saturation 1）、縁までよくぼかす。濃さは Windows 版と比べるテストで見る */
   const pane = log.layer.find((l) => l.host === sheet).props;
   assert.equal(pane.optics.saturation, 1);
-  assert.ok(pane.optics.dark.tint >= 0.8 && pane.blur >= 16);
+  assert.ok(pane.optics.frostMix === 1 && pane.blur >= 10);
   /* 詳細のタブは、つまみ（lens）と溝（layer）。溝は下のタブバーと同じ色と濃さで、ぼかさずに透かす。溝の canvas は先頭 */
   const tabseg = sheet.querySelector('.tabseg');
   assert.ok(log.lens.includes(tabseg));
@@ -314,7 +314,7 @@ test('縁の細い線：縁が画面の点のどこを通っても、足した�
   for (const p of ['glass/glass.wgsl', 'shape.wgsl']) assert.ok(fs.readFileSync(path.join(__dirname, '../../win/src', p), 'utf8').includes('fn hair(d: f32, w: f32) -> f32 { return ' + body + '; }'), p);
 });
 
-test('透かす部品（溝・灰色のボタン・お知らせ）の濃さは、Windows 版と同じ', () => {
+test('透かす部品（溝・灰色のボタン）の濃さは、Windows 版と同じ', () => {
   const src = (f) => fs.readFileSync(path.join(__dirname, '../..', f), 'utf8');
   const v2 = src('v2/js/ui/glass.js'), win = (f) => src('win/src/glass/' + f);
   const mine = (name) => Number(new RegExp('const ' + name + ' = ([\\d.]+);').exec(v2)[1]);
@@ -322,7 +322,41 @@ test('透かす部品（溝・灰色のボタン・お知らせ）の濃さは�
   const theirs = (text, head) => { const m = new RegExp(head + '[^}]*?tint: ([\\d.]+), blur: ([\\d.]+)').exec(text); return [Number(m[1]), Number(m[2])]; };
   assert.deepEqual(theirs(win('plate.rs'), 'const TRACK: Look = '), [mine('REST_TINT'), 0]);
   assert.deepEqual(theirs(win('plate.rs'), '_ => Plate::new\\(Look \\{'), [mine('BUTTON_TINT'), 0]);
-  assert.deepEqual(theirs(win('pane.rs'), 'pub const TOAST: Haze = '), [mine('TOAST_TINT'), 0]);
+});
+
+test('ぼかす板（板・一覧）と、お知らせ・更新中の札は、Windows 版と同じ数字で、同じ暗さに見える', async () => {
+  const src = (f) => fs.readFileSync(path.join(__dirname, '../..', f), 'utf8');
+  const v2 = src('v2/js/ui/glass.js'), rs = src('win/src/glass/pane.rs');
+  const nums = (text, keys) => Object.fromEntries(keys.map((k) => [k, Number(new RegExp('\\b' + k + ': ([\\d.]+)').exec(text)[1])]));
+  const keys = ['tint', 'blur', 'bright', 'pull', 'curve'];
+  for (const [mine, theirs] of [['pane', 'PANE'], ['menu', 'MENU'], ['toast', 'TOAST'], ['badge', 'BADGE']]) {
+    const a = nums(new RegExp('\\n  ' + mine + ': \\{([^}]*)\\}').exec(v2)[1], keys);
+    assert.deepEqual(a, nums(new RegExp('pub const ' + theirs + ': Haze = Haze \\{([^}]*)\\}').exec(rs)[1], keys), mine);
+  }
+  /* 後ろを明るくしてから暗くする Windows 版と、暗くするだけの画面側で、残る明るさが同じ */
+  assert.match(v2, /const veil = 1 - \(1 - tint\) \* bright;/);
+});
+
+test('押した青紫のタブの上に一覧を開いても、青紫が一覧の後ろに残らない。ふつうに開くときは写し直しを増やさない', async () => {
+  const layer = fs.readFileSync(path.join(__dirname, '../js/glass/glass-layer.js'), 'utf8');
+  /* 押した色でいるあいだだけ写し直す。暗幕のある板まで広げると、「＋」で開くたびに十数回写して重い */
+  assert.match(layer, /if \(atRest && !full\) for \(const el of document\.querySelectorAll\('\[data-glass-deep\]'\)\)/);
+  assert.match(layer, /\{ retake\(120\); break \}/);
+  const ui = fs.readFileSync(path.join(__dirname, '../js/ui/glass.js'), 'utf8');
+  assert.match(ui, /toggleAttribute\('data-glass-deep', tint !== rest\); handle\.set\(\{ tint \}\)/);
+  /* 濃さを送る所は、印を付ける send だけ */
+  assert.equal(ui.split('handle.set({ tint })').length - 1, 1);
+});
+
+test('スマホの板の暗幕は、開く途中でも開ききった色でガラスに写し、その色を中のカードへは引き継がない', () => {
+  const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+  const css = read('css/app.css');
+  /* 箱があると高さが0になり、ガラスの後ろの絵から、板と暗幕が丸ごと抜ける */
+  assert.match(css, /\n#sheet\{display:contents\}/);
+  assert.match(css, /\.sheet:not\(\.spot\)\{--glass-rest:rgba\(0,0,0,\.7\)/);
+  assert.match(css, /\.sheet\.is-active:not\(\.spot\)\{background:var\(--glass-rest\)\}/);
+  assert.match(css, /\.sheet:not\(\.spot\) > \*\{--glass-rest:initial\}/);
+  assert.match(read('js/glass/dom-snapshot.js'), /full\?\.includes\(element\) && style\.getPropertyValue\('--glass-rest'\)/);
 });
 
 test('つまみ：ガラスのつまみが付いているときは、元の持ち上げる動きをしない', async () => {
@@ -459,8 +493,8 @@ test('下から出るカード：開くときも閉じるときも暗幕の色�
   const css = fs.readFileSync(path.join(__dirname, '../css/app.css'), 'utf8');
   const wrap = /@media \(max-width:819\.98px\)\{\s*(\.sheet:not\(\.spot\)\{[\s\S]*?)\n\}/.exec(css)[1];
   /* 開くときも同じ。カードは初めから透かさず、暗幕の色だけを濃くする */
-  assert.match(wrap, /\.sheet:not\(\.spot\)\{opacity:1;background:rgba\(0,0,0,0\);transition:background-color/);
-  assert.match(wrap, /\.sheet\.is-active:not\(\.spot\)\{background:rgba\(0,0,0,\.7\)\}/);
+  assert.match(wrap, /\.sheet:not\(\.spot\)\{--glass-rest:rgba\(0,0,0,\.7\);opacity:1;background:rgba\(0,0,0,0\);transition:background-color/);
+  assert.match(wrap, /\.sheet\.is-active:not\(\.spot\)\{background:var\(--glass-rest\)\}/);
   const out = /\.sheet\.out:not\(\.spot\)\{([^}]*)\}/.exec(wrap)[1];
   assert.match(out, /opacity:1/);
   assert.match(out, /transition:background-color/);

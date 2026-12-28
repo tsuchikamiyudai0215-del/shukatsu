@@ -3,7 +3,7 @@
 // 5か所だけ足した（「就活ボード：」の印）：
 // 1. isClean で自前の非汚染ガラス canvas（data-glass-clean）と同一オリジン／CORS確認済みの非SVG画像は getImageData を省き、プローブ用 1×1 canvas も使い回す。drawSvg のブラウザ対応確認も初回1回だけにする。
 // 2. drawChildren・drawText・paintBox のホットパスを軽量化（skip/非表示の早期除外、!found 時の矩形先判定、単一子ノードの layerOf/sort 省略、フォントメトリクスキャッシュと1行テキスト高速経路、角丸の遅延取得）。
-// 3. drawDom の options.full（要素の並び）に入っている要素は、薄く出てくる途中でも opacity 1 として描く。
+// 3. drawDom の options.full（要素の並び）に入っている要素は、薄く出てくる途中でも opacity 1、背景は開ききったときの色（--glass-rest）で描く。
 // 4. paintMasked で親 canvas からの2回読み戻しをやめ、使い回す1枚の補助 canvas へ描いてマスクしてから重ねる。
 // 5. 広がりながら出る板のガラス（data-glass-grows）は、途中の大きさではなく、広がりきった大きさで描く。
 
@@ -997,10 +997,12 @@ export function drawDom(ctx                          , root         , options   
     ctx.globalAlpha = opacity
     // `background-clip: text` paints the background inside the letters only: no box.
     const hasBox = style.backgroundClip !== 'text'
-    if (hasBox && isVisibleColor(style.backgroundColor)) {
+    // 就活ボード：背景の色だけを濃くしながら開く暗幕（スマホのシート）は、開ききったときの色で描く
+    const fill = (full?.includes(element) && style.getPropertyValue('--glass-rest').trim()) || style.backgroundColor
+    if (hasBox && isVisibleColor(fill)) {
       ctx.beginPath()
       ctx.roundRect(box.x, box.y, box.w, box.h, radiusOfBox())
-      ctx.fillStyle = style.backgroundColor
+      ctx.fillStyle = fill
       ctx.fill()
     }
     if (hasBox && style.backgroundImage !== 'none') {

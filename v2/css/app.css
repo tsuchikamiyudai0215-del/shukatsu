@@ -335,6 +335,8 @@ input,textarea{-webkit-user-select:text;user-select:text}
 .logo.mono span{color:#EDEDED;font-weight:600}
 
 /* ---------- sheet / card ---------- */
+/* 入れ物の箱は作らない。中の .sheet は画面に貼り付くので箱の高さは0になり、ガラスが後ろを写すときに、中の板と暗幕ごと飛ばされる */
+#sheet{display:contents}
 .sheet{
   /* 後ろの一覧は filter で暗くせず、この暗幕だけで暗くする（filter は一覧全体を描き直すので重い） */
   position:fixed;inset:0;height:100dvh;background:rgba(0,0,0,.7);
@@ -374,9 +376,12 @@ input,textarea{-webkit-user-select:text;user-select:text}
 .sheet.out{opacity:0;transition:opacity .16s var(--ease) .14s}
 /* 下から出るカードは、開くときも閉じるときも、暗幕の色だけを濃く・薄くし、カードは薄くせずに下から出して下へ送りきる。
    カードは暗幕の中にあるので、暗幕ごと薄くすると、まだ画面の途中にいるカードまで半透けになり、後ろの一覧と重なって残像に見える */
+/* --glass-rest は、開ききったときの色。ガラスは開く途中でも、この色で後ろを写す（js/glass/dom-snapshot.js） */
 @media (max-width:819.98px){
-  .sheet:not(.spot){opacity:1;background:rgba(0,0,0,0);transition:background-color .28s var(--ease)}
-  .sheet.is-active:not(.spot){background:rgba(0,0,0,.7)}
+  .sheet:not(.spot){--glass-rest:rgba(0,0,0,.7);opacity:1;background:rgba(0,0,0,0);transition:background-color .28s var(--ease)}
+  .sheet.is-active:not(.spot){background:var(--glass-rest)}
+  /* 暗幕だけの色。中のカードへ引き継ぐと、カードの上のボタンが、暗幕をもう1枚重ねた色を写して暗くなる */
+  .sheet:not(.spot) > *{--glass-rest:initial}
   .sheet.out:not(.spot){opacity:1;background:rgba(0,0,0,0);transition:background-color .16s var(--ease) .14s}
 }
 /* カードの下には余白と安全域があるので、自分の高さより少し多く送る。ちょうどだと上の端が画面に残ったまま消える */
@@ -1040,7 +1045,6 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
   body{display:flex;align-items:flex-start;gap:28px;width:100%;max-width:none;margin:0;
     padding:28px calc(32px + env(safe-area-inset-right)) 110px calc(36px + env(safe-area-inset-left));}
   #app{flex:1 1 auto;min-width:0;max-width:none}
-  #sheet{display:contents}
   .strip{--strip-in:0px}
   .stripitem{width:auto;flex:0 0 340px;max-width:360px}
   .lanes,.lanes.single,.hero,.chips{max-width:none}
@@ -1190,13 +1194,16 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 .tabs .tabseg[data-glass-lens] button{border-bottom:none;border-radius:999px;padding:7px 14px;margin:0;
   position:relative;isolation:isolate;font-weight:600}
 
-/* シート（L2 のガラス）の地は、ほぼ黒（実測 rgb(0〜3)）。いちばんよく押すボタンの下の帯は真っ黒にして、
+/* シート（L2 のガラス）の地は、後ろの明るさがうっすら残る黒（実測の平均 rgb(6)）。いちばんよく押すボタンの下の帯は真っ黒にして、
    後ろを流れる中身だけを隠す。少しでも地より明るいと、帯の形が四角く浮いて見える */
 .glass-on [data-glass-look="pane"]{--l2-veil:rgba(0,0,0,.88)}
-/* 板の地は、ガラスが描けるまでの間と、会社を選ぶ前の右の空の板も、描けたあと（ほぼ黒）と同じ色にする。
-   灰色（--panel）のままだと、詳細を開いた瞬間と閉じた瞬間に、板だけが灰色から黒へパッと入れ替わる */
-.glass-on [data-glass-look="pane"]:not([data-glass-ready]),
-.glass-on #side:not(:has(> .card)){background:#030303 padding-box}
+/* 板の地は、ガラスが描けるまでの間と、会社を選ぶ前の右の空の板も、描けたあとと同じ色（実測の平均）にする。
+   灰色（--panel）のままだと、詳細を開いた瞬間と閉じた瞬間に、板だけが灰色から黒へパッと入れ替わる。
+   確認の小窓はすぐ後ろにシートの中身があるので少し明るく、右の板は後ろに何も無いので暗い */
+.glass-on [data-glass-look="pane"]:not([data-glass-ready]){background:#060606 padding-box}
+.glass-on .dlg[data-glass-look="pane"]:not([data-glass-ready]){background:#0C0C0C padding-box}
+.glass-on #side:not(:has(> .card)),
+.glass-on #side > .card:not([data-glass-ready]){background:#030303 padding-box}
 /* 切り替えは、ガラスが描けるまでの間も、ガラス（js/glass/glass-switch.js）と同じ大きさ・色にしておく。
    違う形だと、開いて少したった所で、小さい丸いつまみが横長に急に変わって見える */
 .glass-on .sw{width:70.8px;background:#34353B}

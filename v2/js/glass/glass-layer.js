@@ -3,7 +3,7 @@
 // 就活ボードへの移植：Liquid Glass UI の glass-layer.tsx を React 抜きで動くようにしたもの。
 // useEffect の本体はそのまま使い、React の殻（props・ref・<canvas>）だけを glassLayer() に置き換えた。
 // 型は Node の stripTypeScriptTypes で外しただけ。見た目の数字は1つも変えていない。このアプリで使わない機能（しずくの列・脈打ち・動く中身の写し直し）は入れていない。
-// 11か所だけ足した（「就活ボード：」の印）：
+// 12か所だけ足した（「就活ボード：」の印）：
 // 1. host の CSS の corner-shape が squircle なら、エンジンに squircle を渡す
 //    （engine.js の uSquircle）。描けたあとの角を、描ける前の CSS の角と同じ連続曲線にするため。
 // 2. 自分の内側のスクロールや except に含まれる上層のスクロール・画面外のガラスでは、背景の撮り直しを起こさない（onScroll / ignoresScroll）。
@@ -16,6 +16,7 @@
 // 9. atRest：動きながら出てくる板・一覧で、今の位置ではなく止まったときの位置で後ろの絵を写す
 // 10. full：薄く出てくる途中の要素（自分の後ろの暗幕など）を、開ききったときの濃さで写す
 // 11. ふくらまない板では、canvas の広がる中心を host の中心（transform-origin）に合わせる。広がりながら出る板で、canvas だけを CSS で広げるため
+// 12. 暗幕のない atRest の板（一覧・リール）は、すぐ下のタブが押した色（data-glass-deep）でいるあいだだけ、元の色に戻るまで後ろの絵を写し直す
 //
 // 元の説明：
 // GlassLayer — turns any positioned element (a button, a link, a pill) into liquid glass.
@@ -655,18 +656,17 @@ export function glassLayer(host, props = {}) {
                       pinnedIn: viewportSlack ? reach : region,
                       skip: (el) => el === host || el.hasAttribute('data-glass-skip') || (!!except && el.matches(except)),
                       full,
-                      onStale: () => {
-                        // 就活ボード：複数の SVG・ロゴが数 ms 差で読み終わったときに全面 drawDom を何回もやり直さないよう 1 回にまとめる
-                        if (page.staleTimer) return
-                        page.staleTimer = window.setTimeout(() => {
-                          page.staleTimer = 0
-                          page.stale = true
-                          view.dirty = true
-                          engine.wake()
-                        }, 32)
-                      },
+                      onStale: () => retake(32),
                       found,
                     })
+                    // 就活ボード：タブを押してすぐ一覧を開くと、押した青紫が写り、タブの色が戻ったあとも一覧の後ろに残る。
+                    // 戻りきるまで少しずつ写し直す。1回で差し替えると、青紫が1コマでパッと消えて見える。
+                    // 暗幕のある板（full）は、暗くて青紫が見えない。下のバーの「＋」で開くたびに写し直すと重いので外す
+                    if (atRest && !full) for (const el of document.querySelectorAll('[data-glass-deep]')) {
+                      if (el === host || (except && el.closest(except))) continue
+                      const r = el.getBoundingClientRect()
+                      if (r.right > reach.left && r.left < reach.right && r.bottom > reach.top && r.top < reach.bottom) { retake(120); break }
+                    }
                     page.pinned = found.pinned
                     page.rigid = !found.loose
                     page.painted = []
@@ -766,6 +766,16 @@ export function glassLayer(host, props = {}) {
       if (next === view.visible) return false
       view.visible = next
       return true
+    }
+    /** 就活ボード：後ろの絵を ms あとに写し直す。複数の SVG・ロゴが数 ms 差で読み終わっても、全面の drawDom は1回にまとめる */
+    const retake = (ms) => {
+      if (page.staleTimer) return
+      page.staleTimer = window.setTimeout(() => {
+        page.staleTimer = 0
+        page.stale = true
+        view.dirty = true
+        engine.wake()
+      }, ms)
     }
     const dirty = () => {
       if (!view.visible) return
