@@ -15,7 +15,7 @@ use frame::{Aim, Live};
 use open::Win;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
-use winit::dpi::{PhysicalPosition, PhysicalSize};
+use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 
 /// 描けるようになった GPU と、それを選んだときに窓のあった画面の GPU
@@ -51,8 +51,9 @@ pub struct App {
     gpu: Option<(wgpu::Instance, wgpu::Adapter, Option<gpu::Kind>)>,
     /// 裏で進めている GPU の準備（起動のときと、窓がほかの GPU の画面へ移ったとき）
     boot_gpu: Option<Receiver<Ready>>,
-    /// しまう前の窓の場所と大きさと、いっぱいに広げていたか
-    seat: Option<(PhysicalPosition<i32>, PhysicalSize<u32>, bool)>,
+    /// しまう前の窓の場所と大きさと、いっぱいに広げていたか。
+    /// 大きさは、画面の倍率を抜いて覚える。窓はまず主な画面にできてから元の画面へ移り、そこで倍率が掛かるので、点の数のまま渡すと開き直すたびに倍になる
+    seat: Option<(PhysicalPosition<i32>, LogicalSize<f64>, bool)>,
     /// 最小化されているか、しまってある。描かないが、通信の返事と時間の来た処理は受け取る
     hidden: bool,
     /// ほかの窓へ移った時刻
@@ -91,7 +92,7 @@ impl App {
             // 描き終わるのを待ってから手放す。途中だと、GPU の場所がすぐには返らない
             let _ = w.gfx.device.poll(wgpu::PollType::wait_indefinitely());
             let full = w.window.is_maximized();
-            if !w.window.is_minimized().unwrap_or(false) && let Ok(at) = w.window.outer_position() { self.seat = Some((at, w.window.inner_size(), full)); }
+            if !w.window.is_minimized().unwrap_or(false) && let Ok(at) = w.window.outer_position() { self.seat = Some((at, w.window.inner_size().to_logical(w.window.scale_factor()), full)); }
         }
         (self.last, self.idle, self.ime, self.mute, self.redraw_sent) = (None, true, false, false, false);
         self.away = None;
