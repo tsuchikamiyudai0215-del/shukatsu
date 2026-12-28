@@ -235,6 +235,31 @@ mod tests {
         assert_eq!(hazy(&mut p), 0);
     }
     #[test]
+    fn 溝のへこみは影で描き白い線にしない() {
+        let mut scene = crate::gfx::Scene::default();
+        let mut drawn = |outer: &str, tag: &str, attrs: &str| { let mut p = page(outer, tag, attrs); film(&mut p, 60, |_| 0.0); p.paint(&mut scene); scene.shapes.clone() };
+        // 「引いて削除」の溝：上の辺の白い光は無く、縁のすぐ内に黒い影が1枚ある
+        let slide = drawn("", "div", r#""class":"slide red""#);
+        assert!(slide.iter().all(|s| s.shape[2] == 0.0));
+        assert_eq!(slide.iter().filter(|s| s.c0 == [0.0, 0.0, 0.0, 0.35] && s.c1[3] == 0.0 && s.more[1] < 0.1).count(), 1);
+        assert!(slide.iter().any(|s| s.shape[3] == crate::glass::HAIR));
+        // 選んだチップの、上の辺の白い光は残す
+        assert!(drawn(r#""class":"chiprow""#, "button", r#""class":"on""#).iter().any(|s| s.shape[2] == 1.0));
+    }
+    #[test]
+    fn 色の付いた縁に白い線を重ねない() {
+        let mut p = page(r#""class":"card""#, "button", r#""class":"f gsel-btn""#);
+        let mut scene = crate::gfx::Scene::default();
+        let mut hair = |p: &mut Page| { p.scene_dirty = true; p.paint(&mut scene); scene.shapes.iter().map(|s| s.shape[3]).fold(0.0, f32::max) };
+        film(&mut p, 60, |_| 0.0);
+        assert_eq!(hair(&mut p), crate::glass::HAIR);
+        change(&mut p, "button", r#""class":"f gsel-btn menu-open""#);
+        film(&mut p, 5, |_| 0.0);
+        let mid = hair(&mut p);
+        film(&mut p, 60, |_| 0.0);
+        assert!(mid > 0.0 && mid < crate::glass::HAIR && hair(&mut p) == 0.0, "{mid}");
+    }
+    #[test]
     fn 検索のしずくは少しずつ芽吹く() {
         let mut p = page(r#""class":"qfield""#, "button", r#""class":"qbud","aria-pressed":"false""#);
         let wide = |p: &Page| p.rect_of(4).unwrap()[2];

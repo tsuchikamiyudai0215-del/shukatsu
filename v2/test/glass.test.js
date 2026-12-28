@@ -314,6 +314,17 @@ test('縁の細い線：縁が画面の点のどこを通っても、足した�
   for (const p of ['glass/glass.wgsl', 'shape.wgsl']) assert.ok(fs.readFileSync(path.join(__dirname, '../../win/src', p), 'utf8').includes('fn hair(d: f32, w: f32) -> f32 { return ' + body + '; }'), p);
 });
 
+test('縁の細い線：Windows 版の線の光の量は、app.css の --hair と同じ', () => {
+  const src = (f) => fs.readFileSync(path.join(__dirname, '../..', f), 'utf8');
+  const [, down, thin, white] = /--hair:inset 0 ([\d.]+)px 0 -([\d.]+)px rgba\(255,255,255,([\d.]+)\)/.exec(src('v2/css/app.css')).map(Number.parseFloat);
+  const rs = src('win/src/glass/mod.rs'), num = (text, name) => Number(new RegExp('const ' + name + ': f32 = ([\\d.]+);').exec(text)[1]);
+  assert.ok(Math.abs(num(rs, 'HAIR') * num(rs, 'HAIR_DEPTH') - (down - thin) * white) < 0.005);
+  /* 止まったカードや行（shape.wgsl）と、ガラスの板（glass/）で、薄れる深さを変えない。変えると、動き始めた瞬間に線の太さが変わる */
+  assert.equal(num(src('win/src/shape.wgsl'), 'HAIR_DEPTH'), num(rs, 'HAIR_DEPTH'));
+  /* 一番濃い所は、画面側のガラスと同じ */
+  assert.equal(num(rs, 'HAIR'), Number(/const HAIR = \{[^}]*borderAlpha: ([\d.]+)/.exec(src('v2/js/ui/glass.js'))[1]));
+});
+
 test('透かす部品（溝・灰色のボタン）の濃さは、Windows 版と同じ', () => {
   const src = (f) => fs.readFileSync(path.join(__dirname, '../..', f), 'utf8');
   const v2 = src('v2/js/ui/glass.js'), win = (f) => src('win/src/glass/' + f);

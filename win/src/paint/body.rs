@@ -128,11 +128,18 @@ fn rims(pen: &mut Pen, layers: &mut Vec<Shape>, st: &Style, look: ViewLook, at: 
     let (mut top, mut hair) = (0.0, 0.0);
     for sh in look.shadow.iter().filter(|x| x.inset && x.color[3] > 0.0) {
         // 広がりがマイナスの内側の影は、app.css の --hair（上下の辺だけの細い線）
-        if sh.spread < 0.0 { hair = glass::HAIR; } else if sh.spread > 0.0 { rings.push(((sh.spread * s).max(0.5), sh.color)); } else if sh.x != 0.0 { pen.shape(Shape { rect: [rect[0], rect[1], sh.x.abs() * s, rect[3]], c0: fade(sh.color, a), c1: fade(sh.color, a), ..base }); } else { top = sh.color[3]; }
+        if sh.spread < 0.0 { hair = glass::HAIR; } else if sh.spread > 0.0 { rings.push(((sh.spread * s).max(0.5), sh.color)); } else if sh.x != 0.0 { pen.shape(Shape { rect: [rect[0], rect[1], sh.x.abs() * s, rect[3]], c0: fade(sh.color, a), c1: fade(sh.color, a), ..base }); } else if sh.color[0] > 0.5 { top = sh.color[3]; } else {
+            // 暗い影は、溝のへこみ（「引いて削除」）。上の辺の光は白でしか描けないので、一緒にすると白く太い線になる。上から薄れる影を重ねる
+            layers.push(Shape { c0: fade(sh.color, a), c1: fade(sh.color, 0.0), more: [0.0, (sh.y + sh.blur) * s / base.rect[3], 0.0, 0.0], ..base });
+        }
     }
     let b = st.border;
     let even = b[0] > 0.0 && b.iter().all(|v| *v == b[0]);
-    if even && look.edge[3] > 0.0 && !st.dotted { rings.push(((b[0] * s * zoom).max(1.0), look.edge)); }
+    if even && look.edge[3] > 0.0 && !st.dotted {
+        rings.push(((b[0] * s * zoom).max(1.0), look.edge));
+        // 開いている欄の青など、色の付いた縁の上には白い線を重ねない。色が付くにつれて消す
+        hair *= 1.0 - look.edge[3];
+    }
     if top > 0.0 || hair > 0.0 || !rings.is_empty() {
         if layers.is_empty() { layers.push(base); }
         let l = layers.last_mut().unwrap();

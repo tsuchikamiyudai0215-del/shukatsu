@@ -15,7 +15,7 @@ struct Inst {
   @location(8) more: vec4f,    // 色のぼかしの始まりと終わり, 予備, 横向きか
 };
 /// 線が内側へ薄れる深さ（px）。glass/mod.rs の HAIR_DEPTH と同じ
-const HAIR_DEPTH: f32 = 0.3;
+const HAIR_DEPTH: f32 = 0.13;
 struct V {
   @builtin(position) pos: vec4f,
   @location(0) p: vec2f,
