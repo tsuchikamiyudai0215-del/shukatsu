@@ -10,6 +10,8 @@ wgpu = { version = "30", default-features = false, features = ["std", "dx12", "w
 glyphon = "0.12"
 winit = "0.30"
 pollster = "1"
+# Windows に付いている書体を、読みながら少しだけ直して使うため。文字の部品（glyphon）が使っているのと同じ版
+memmap2 = "0.9"
 bytemuck = { version = "1", features = ["derive"] }
 unicode-segmentation = "1"
 arboard = { version = "3", default-features = false }

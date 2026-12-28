@@ -11,7 +11,7 @@ macro_rules! put { ($to:expr, $v:expr) => { if let Some(x) = $v { $to = x; } } }
 pub(super) fn set(s: &mut Style, parent: &Style, name: &str, v: &str, cx: &Cx) {
     let v = v.trim();
     if v == "inherit" {
-        match name { "color" => s.color = parent.color, "background" => s.bg = parent.bg.clone(), "border-radius" => s.radius = parent.radius, "font-family" => s.mono = parent.mono, _ => {} }
+        match name { "color" => s.color = parent.color, "background" => s.bg = parent.bg.clone(), "border-radius" => s.radius = parent.radius, _ => {} }
         return;
     }
     let _ = boxes(s, name, v, cx) || edges(s, name, v, cx) || rows(s, name, v, cx) || paint(s, name, v, cx) || letters(s, parent, name, v, cx) || moves(s, name, v, cx);
@@ -136,7 +136,6 @@ fn paint(s: &mut Style, name: &str, v: &str, cx: &Cx) -> bool {
 /// 文字。知らない名前なら false
 fn letters(s: &mut Style, parent: &Style, name: &str, v: &str, cx: &Cx) -> bool {
     match name {
-        "font-family" => s.mono = v.starts_with("ui-monospace"),
         "font-size" => put!(s.size, num(v, cx).map(|n| n.px + n.pct * parent.size)),
         "font-weight" => s.weight = match v { "bold" => 700, "normal" => 400, v => v.parse().unwrap_or(s.weight) },
         "font" => { let w = words(v); if let Some(n) = w.first().and_then(|x| x.parse().ok()) { s.weight = n; } if let Some((a, b)) = w.get(1).and_then(|x| x.split_once('/')) { put!(s.size, px(a, cx)); s.lh = b.parse().ok(); } }

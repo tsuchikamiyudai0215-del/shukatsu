@@ -24,7 +24,7 @@ impl Page {
         if empty {
             let hint = self.tree.get(id).and_then(|n| n.attr("placeholder")).unwrap_or("").to_owned();
             if !hint.is_empty() {
-                let f = crate::layout::font(st, &self.texts, &hint, s);
+                let f = crate::layout::font(st, &self.texts, s);
                 let k = self.texts.get(&hint, f, crate::text::Fit::Free);
                 let w = self.texts.labels[k].w;
                 put(k, w, x, fade(look.color, 0.46));

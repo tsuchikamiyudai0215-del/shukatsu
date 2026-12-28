@@ -107,10 +107,10 @@ impl Layout {
             let text = squash(tree.get(*id).and_then(|n| n.text.as_deref()).unwrap_or_default(), c.style.white).trim().to_owned();
             if text.is_empty() { return Retext::Rebuild; }
             let old_text = match &c.what { What::Text(t) => t.as_str(), _ => "" };
-            let old_f = font(&c.style, texts, old_text, s);
+            let old_f = font(&c.style, texts, s);
             let old_free = texts.get(old_text, old_f, Fit::Free);
             let old_wh = (texts.labels[old_free].w, texts.labels[old_free].h);
-            let new_f = font(&c.style, texts, &text, s);
+            let new_f = font(&c.style, texts, s);
             let new_free = texts.get(&text, new_f, Fit::Free);
             let new_wh = (texts.labels[new_free].w, texts.labels[new_free].h);
             let w = (c.r[2] * s * 64.0).round() / 64.0;
@@ -176,7 +176,7 @@ impl Layout {
             if let What::Text(text) = &c.what {
                 let w = (r[2] * s * 64.0).round() / 64.0;
                 if c.label_w == w { continue; }
-                let f = font(&c.style, texts, text, s);
+                let f = font(&c.style, texts, s);
                 let free = texts.get(text, f, Fit::Free);
                 // 改行のある真ん中ぞろえは、行ごとにそろえる必要がある
                 let fits = texts.labels[free].w <= w + 0.6 && !(side(&c.style) > 0 && text.contains('\n'));

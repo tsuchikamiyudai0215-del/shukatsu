@@ -7,7 +7,7 @@ use std::rc::Rc;
 /// 大きさや並びに効く値が同じか。同じなら、並べ直さずに見た目だけ差し替える
 fn same_box(a: &Style, b: &Style) -> bool {
     a.display == b.display && a.pos == b.pos && a.inset == b.inset && a.w == b.w && a.h == b.h && a.min_w == b.min_w && a.min_h == b.min_h && a.max_w == b.max_w && a.max_h == b.max_h
-        && a.margin == b.margin && a.pad == b.pad && a.border == b.border && a.over == b.over && a.size == b.size && a.weight == b.weight && a.lh == b.lh && a.track == b.track && a.mono == b.mono
+        && a.margin == b.margin && a.pad == b.pad && a.border == b.border && a.over == b.over && a.size == b.size && a.weight == b.weight && a.lh == b.lh && a.track == b.track
         && a.white == b.white && a.text_align == b.text_align && a.dots == b.dots && a.content == b.content && a.gap == b.gap && a.grow == b.grow && a.z == b.z
 }
 

@@ -1,13 +1,12 @@
 //! 文字の大きさを測り、空白をまとめる係。
 use super::{Cell, What};
 use crate::css::{Align, Style, White};
-use crate::text::{Face, Fit, Font, Texts};
+use crate::text::{Fit, Font, Texts};
 use taffy::AvailableSpace;
 
-pub fn font(st: &Style, texts: &Texts, text: &str, s: f32) -> Font {
-    let face = if st.mono { Face::Mono } else { Face::Ui };
-    let line = st.lh.map_or_else(|| texts.line(st.size, face, text), |l| l * st.size);
-    Font { size: st.size * s, weight: st.weight, face, track: st.track / st.size, line: line * s }
+pub fn font(st: &Style, texts: &Texts, s: f32) -> Font {
+    let line = st.lh.map_or_else(|| texts.line(st.size), |l| l * st.size);
+    Font { size: st.size * s, weight: st.weight, track: st.track / st.size, line: line * s }
 }
 /// HTML の空白のまとめ方。続いた空白と改行を1つにする
 pub(super) fn squash(s: &str, white: White) -> String {
@@ -28,8 +27,9 @@ pub(super) fn side(s: &Style) -> u8 { match s.text_align { Align::Center => 1, A
 /// 文字の箱の大きさ（CSS の px）と、上から1行目の足もとまでの長さ
 pub(super) fn measure(c: &Cell, texts: &mut Texts, s: f32, known: Option<f32>, avail: AvailableSpace) -> (f32, f32, f32) {
     let text = match &c.what { What::Text(t) => t.as_str(), What::Field => "", _ => return (0.0, 0.0, 0.0) };
-    let f = font(&c.style, texts, text, s);
-    let base = |f: Font| f.line / s * 0.5 + c.style.size * 0.41;
+    let f = font(&c.style, texts, s);
+    let foot = texts.foot();
+    let base = |f: Font| f.line / s * 0.5 + c.style.size * foot;
     if c.what == What::Field { return (150.0, f.line / s, base(f)); }
     let free = texts.get(text, f, Fit::Free);
     let (w, h) = (texts.labels[free].w / s, texts.labels[free].h / s);

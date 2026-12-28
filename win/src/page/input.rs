@@ -35,7 +35,7 @@ impl Page {
         let c = &self.l.cells[i];
         let text = if id == self.field_of { self.field.shown() } else { self.tree.get(id)?.value.clone().unwrap_or_default() };
         let text = self.shown_text(id, &text);
-        let f = crate::layout::font(&c.style, &self.texts, &text, self.s * g.k[0]);
+        let f = crate::layout::font(&c.style, &self.texts, self.s * g.k[0]);
         let pad = (c.style.pad[3].px + c.style.border[3], c.style.pad[1].px + c.style.border[1]);
         let label = self.texts.get(&text, f, Fit::Free);
         let (left, room, w) = (g.r[0] + pad.0 * g.k[0], g.r[2] - (pad.0 + pad.1) * g.k[0], self.texts.labels[label].w / self.s);

@@ -82,7 +82,7 @@ pub struct Style {
     /// 塗りを縁の内側で止めるか（background-clip: padding-box）
     pub bg_in: bool,
     pub color: Rgba, pub bg: Vec<Paint>, pub shadow: Vec<Shadow>, pub text_shadow: Option<(f32, Rgba)>, pub blur: f32,
-    pub mono: bool, pub size: f32, pub weight: u16, pub lh: Option<f32>, pub track: f32, pub text_align: Align, pub white: White, pub dots: bool, pub any_break: bool,
+    pub size: f32, pub weight: u16, pub lh: Option<f32>, pub track: f32, pub text_align: Align, pub white: White, pub dots: bool, pub any_break: bool,
     pub cursor: Cursor, pub hits: bool, pub shown: bool, pub content: Option<String>,
     /// 端の薄れ：左, 上, 右, 下 の（完全に消える位置, 濃くなる位置）
     pub fade: [(Len, Len); 4],
@@ -108,7 +108,7 @@ impl Default for Style {
             dir_col: false, wrap: false, grow: 0.0, shrink: 1.0, basis: Len::AUTO, items: Align::Normal, own: Align::Normal, justify: Align::Normal, justify_items: Align::Normal, gap: [0.0; 2], order: 0, cols: None,
             apart: false, z: None, isolate: false, opacity: 1.0, xf: Xf::default(), zoom: 1.0, origin: [Len { pct: 0.5, ..Len::ZERO }; 2],
             bg_in: false, color: [1.0; 4], bg: Vec::new(), shadow: Vec::new(), text_shadow: None, blur: 0.0,
-            mono: false, size: 16.0, weight: 400, lh: None, track: 0.0, text_align: Align::Start, white: White::Normal, dots: false, any_break: false,
+            size: 16.0, weight: 400, lh: None, track: 0.0, text_align: Align::Start, white: White::Normal, dots: false, any_break: false,
             cursor: Cursor::Default, hits: true, shown: true, content: None, fade: [(Len::ZERO, Len::ZERO); 4], port: None, outline: (0.0, 0.0, clear), snap: false, dash: [0.0; 2], sheen: None, sheen_at: 0.0,
             moves: Default::default(), plays: Default::default(), vars: Default::default(),
         }
@@ -118,7 +118,7 @@ impl Style {
     /// 子が受け継ぐ値だけを写す
     pub(super) fn inherit(p: &Style) -> Style {
         Style {
-            color: p.color, mono: p.mono, size: p.size, weight: p.weight, lh: p.lh, track: p.track, text_align: p.text_align, white: p.white, any_break: p.any_break,
+            color: p.color, size: p.size, weight: p.weight, lh: p.lh, track: p.track, text_align: p.text_align, white: p.white, any_break: p.any_break,
             cursor: p.cursor, hits: p.hits, shown: p.shown, text_shadow: p.text_shadow, vars: p.vars.clone(), ..Default::default()
         }
     }
@@ -126,7 +126,7 @@ impl Style {
 
 /// 子へ受け継ぐ値（と子に影響する親の display・radius）が同じか
 pub fn same_inherit(a: &Style, b: &Style) -> bool {
-    a.display == b.display && a.radius == b.radius && a.color == b.color && a.mono == b.mono && a.size == b.size
+    a.display == b.display && a.radius == b.radius && a.color == b.color && a.size == b.size
         && a.weight == b.weight && a.lh == b.lh && a.track == b.track && a.text_align == b.text_align
         && a.white == b.white && a.any_break == b.any_break && a.cursor == b.cursor && a.hits == b.hits
         && a.shown == b.shown && a.text_shadow == b.text_shadow
