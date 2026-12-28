@@ -7,7 +7,7 @@ import { hasConfig } from '../api.js';
 import { hydrate, importLegacyManual } from '../logo.js';
 import { toast } from '../ui/notice.js';
 import { isSheetOpen } from '../ui/sheet.js';
-import { isEditing } from '../ui/editing.js';
+import { isEditing, afterPress } from '../ui/editing.js';
 import { renderList, tickHero } from '../views/list.js';
 import { runId } from './run.js';
 import { passport } from './mods.js';
@@ -46,7 +46,8 @@ function stopEnter() {
 }
 
 /* 先頭の締切を過ぎて、並べ直すとき */
-const onExpire = () => { if (!isEditing()) renderAll(); };
+const expire = () => { if (!isEditing()) renderAll(); };
+const onExpire = () => afterPress(expire);
 
 function showPass(switched) {
   if (showPassPane(switched, passport.now ? passport.now.passportUntil() : 0)) return;

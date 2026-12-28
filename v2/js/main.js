@@ -14,6 +14,7 @@ import { initPrefs, externalOn } from './prefs.js';
 import { resetLogos, onLogoChange, lockExternalImages } from './logo.js';
 import { toast, clearNoticeTimers } from './ui/notice.js';
 import { initSheet, closeSheet, dropSheet } from './ui/sheet.js';
+import { afterPress, watchPress } from './ui/editing.js';
 import { attachPressGlow } from './ui/glow.js';
 import { resetListCache } from './views/list.js';
 import { beginRun, endRun, cleanUp, onStop, listen } from './app/run.js';
@@ -112,10 +113,13 @@ export function start() {
   document.documentElement.classList.toggle('ios', ios);
 
   /* 最初の描画は boot が行う。それより後の変化だけをここで描き直す */
-  store.onChange(() => { if (hasConfig() && document.getElementById('view')) renderAll(); });
+  const redraw = () => { if (hasConfig() && document.getElementById('view')) renderAll(); };
+  store.onChange(() => afterPress(redraw));
   store.onError(onStoreError);
-  onLogoChange(() => renderAll());
+  const relogo = () => renderAll();
+  onLogoChange(() => afterPress(relogo));
   startCloud();
+  onStop(watchPress());
   onStop(initSheet(onSheetClosed));
   /* 一覧の行は平らな材質なので、押した所から光を広げて、押せたことを見せる */
   onStop(attachPressGlow(document.getElementById('app')));

@@ -3531,6 +3531,40 @@ test('段階の行をつかんでいる間に届いた変更は、離したら�
   R.stop();
 });
 
+test('ボタンを押している間に変更が届いても、離したときに押したことになる。届いた分は離してから出す', async () => {
+  const R = await boot({ width: 1200 });
+  const fire = (el, type) => el.dispatchEvent(new R.w.MouseEvent(type, { bubbles: true }));
+  const name = () => R.$(`#view .row[data-id="${R.ids.a}"] .name`).textContent;
+  R.click(`.row[data-id="${R.ids.a}"]`);
+  const was = name();
+  R.$('#side #coId').focus();
+  const btn = R.$('#side .actbtn');
+  fire(btn, 'pointerdown');
+  R.$('#side #coId').blur();                                    // ボタンを押すと、入力欄からフォーカスが外れる
+  await fromOther(R, R.ids.a, ['rename', { name: '押している間に変えた' }], ['setDue', { dueAt: at(9), hasTime: true }]);
+  await sleep(200);
+  assert.ok(btn.isConnected, '押しているボタンが入れ替わった');
+  assert.equal(name(), was);
+  fire(btn, 'pointerup');
+  await sleep(20);                                              // 指では、click が少し遅れて届く
+  assert.ok(btn.isConnected);
+  btn.click();
+  await until(() => company(R, R.ids.a).status === 'waiting');
+  await until(() => name() === '押している間に変えた');
+
+  /* 押しただけで click が来ないとき（スクロールを始めた・ほかの窓へ移った）も、届いた分は出す */
+  for (const end of [() => fire(R.d.body, 'pointercancel'), () => R.w.dispatchEvent(new R.w.Event('blur'))]) {
+    const next = name() + '2';
+    fire(R.d.body, 'pointerdown');
+    await fromOther(R, R.ids.a, ['rename', { name: next }]);
+    await sleep(20);
+    assert.notEqual(name(), next);
+    end();
+    await until(() => name() === next);
+  }
+  R.stop();
+});
+
 test('会社名の候補：選んですぐ追加してもドメインが入る。開き直したあとや別の名前には、前の候補のドメインを入れない', async () => {
   const web = async (url) => {
     if (url.includes('wbgetentities')) {
