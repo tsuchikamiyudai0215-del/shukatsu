@@ -1558,6 +1558,9 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 .fclear.on{opacity:1;pointer-events:auto;transform:none;transition:transform .6s var(--spring),opacity .14s var(--ease)}
 .fclear:active{transform:scale(.88);transition:transform .1s var(--press)}
 .fclear svg{position:relative}
+/* 検索の欄は、打ち始めると右の区分のしずくが引っ込んで、幅が広がっていく。欄のすぐ後ろに並べて、右の端にいつもくっつける。
+   余白と幅の合計は、欄との間（10px）も入れて 0 なので、ほかの部品は動かない */
+#q + .fclear{position:relative;flex:0 0 auto;margin:0 8px 0 -44px}
 /* 首：しずくの真ん中から欄の右の端まで。芽吹くと細くなってちぎれる */
 .fneck{position:absolute;left:50%;top:50%;width:calc(50% + 8px);height:12px;margin-top:-6px;border-radius:6px;
   background:inherit;transform-origin:100% 50%;animation:fneckBack .26s var(--ease) both}

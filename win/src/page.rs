@@ -294,6 +294,28 @@ mod tests {
     }
     /// 一直線に切ると、送っている途中のカードの角が四角く見える
     #[test]
+    fn 検索の消すボタンは区分のしずくが引っ込む間も欄の右端にくっつく() {
+        let tree = |field: &str| {
+            let bud = |i: u32, k: u32| node(i, "button", r#""class":"qbud""#, &k.to_string());
+            let (q, x, buds) = (node(6, "input", r#""id":"q","class":"has-drop""#, ""), node(7, "button", r#""class":"fclear on""#, ""), node(8, "div", r#""class":"qbuds""#, "9,10"));
+            let boxes = [node(1, "html", "", "2"), node(2, "body", "", "3"), node(3, "div", r#""class":"sheet spot is-active""#, "4"), node(4, "div", r#""class":"spotbox""#, "5"), node(5, "div", field, "6,7,8")];
+            format!(r#"{{"n":[{},{q},{x},{buds},{},{},{{"i":11,"x":"インターン"}},{{"i":12,"x":"本選考"}}],"g":[],"f":0,"root":1}}"#, boxes.join(","), bud(9, 11), bud(10, 12))
+        };
+        let gap = |p: &Page| { let (q, x) = (p.rect_of(6).unwrap(), p.rect_of(7).unwrap()); q[0] + q[2] - x[0] - x[2] };
+        let mut p = Page::new((390.0, 800.0), 1.0);
+        p.commit(&tree(r#""class":"qfield fdrop-host budding""#));
+        p.ready();
+        film(&mut p, 120, |_| 0.0);
+        let narrow = p.rect_of(6).unwrap()[2];
+        assert!((gap(&p) - 8.0).abs() < 0.6, "{}", gap(&p));
+        p.commit(&tree(r#""class":"qfield fdrop-host""#));
+        p.ready();
+        let gaps = film(&mut p, 60, gap);
+        assert!(p.rect_of(6).unwrap()[2] > narrow + 100.0, "しずくが引っ込んで、欄が広がるはず");
+        assert!(gaps.iter().all(|g| (g - 8.0).abs() < 0.6), "{gaps:?}");
+    }
+
+    #[test]
     fn 途中まで送ったカードは見える範囲の四隅を丸く切る() {
         let mut p = Page::new((390.0, 800.0), 1.0);
         let (sheet, card, box_, ig) = (r#""class":"sheet is-active""#, r#""class":"card dataView""#, r#""class":"add-in""#, r#""class":"ig""#);

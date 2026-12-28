@@ -75,8 +75,9 @@ function refresh(input) {
   if (!eligible(input)) return;
   const b = dropFor(input);
   const on = input.value !== '' && document.activeElement === input;
-  /* 位置を測るのは、しずくが出るときだけ。1文字ごとに測ると、そのたびに配置の計算をやり直させる */
-  if (on && !b.classList.contains('on')) placeDrop(input, b);
+  /* 位置を測るのは、しずくが出るときだけ。1文字ごとに測ると、そのたびに配置の計算をやり直させる。
+     検索の欄は、しずくが出るのと同時に幅が変わっていくので、測らずに CSS で右の端にくっつける（app.css の #q + .fclear） */
+  if (on && input.id !== 'q' && !b.classList.contains('on')) placeDrop(input, b);
   b.classList.toggle('on', on);
   input.classList.toggle('has-drop', on);
 }

@@ -3215,6 +3215,10 @@ test('検索（Search）：空のまま手が止まると区分のしずくが�
   q.value = 'ビー';
   q.dispatchEvent(new R.w.Event('input', { bubbles: true }));
   assert.equal(R.$('.spotbox .qfield.budding'), null);
+  /* 消すボタンは測って置かない。区分のしずくが引っ込んで欄が広がったあとも、途中の位置に残って文字に重なるため */
+  const clr = R.$('#q + .fclear.on');
+  assert.ok(clr);
+  assert.equal(clr.style.left, '');
   assert.match(R.$('#qres').textContent, /見つかりません/);   // ビー銀行はインターン
   /* 押したしずくは打っている間も残り、もう一度押すと絞り込みを外す */
   assert.equal(buds[1].tabIndex, 0);
