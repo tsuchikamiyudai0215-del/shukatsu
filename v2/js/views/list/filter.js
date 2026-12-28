@@ -10,6 +10,8 @@ import { ensureChipVisible } from './chips.js';
 
 /* 終了・見送りの欄を閉じる動きの長さ（app.css の accRowsOut と同じ） */
 const ACC_OUT_MS = 160;
+/* ずれた欄がすべる動きの長さ（app.css の accSlide と同じ） */
+const ACC_SLIDE_MS = 360;
 
 /* 絞り込みの入場の動きを流し直す印。同じクラスを付け直しても動きは最初からにならないので、
    中身が同じ2つの動き（filt-in と filt-in-b）を交互に付ける。付け直しのために見た目の計算を強制しなくて済む */
@@ -17,8 +19,33 @@ let filtTimer = 0;
 let filtFlip = false;
 export function stopFilter() { clearTimeout(filtTimer); filtTimer = 0; }
 
-/* 終了・見送りレーンの開閉だけを差し替える。一度組み立てた .rows 要素は枠が生きる間だけ控えて使い回す */
-export function syncCollapsibleLane(k) {
+/* 行を入れ外し（change）すると、下の欄の置き場所が行の分だけずれる。1コマで飛んで見えないように、前に見えていた所からすべらせる。
+   いちばん下まで送ってあるときに閉じると、ページごと下がって上の欄もずれるので、ずれた欄はどれも動かす */
+let slideTimer = 0;
+let slideFlip = false;
+function slideLanes(view, change) {
+  if (reduced()) { change(); return; }
+  const lanes = [...view.querySelectorAll('.lane:not(.is-filt-hidden)')];
+  const top = (el) => el.getBoundingClientRect().top;
+  const from = lanes.map(top);
+  const stop = () => { for (const el of lanes) { el.classList.remove('acc-slide', 'acc-slide-b'); el.style.removeProperty('--acc-dy'); } };
+  clearTimeout(slideTimer);
+  stop();
+  change();
+  /* 読むのを全部済ませてから書く。交互にすると、そのたびに置き場所の計算が走る */
+  const by = lanes.map((el, i) => from[i] - top(el));
+  slideFlip = !slideFlip;
+  for (let i = 0; i < lanes.length; i++) {
+    if (Math.abs(by[i]) < 1) continue;
+    lanes[i].style.setProperty('--acc-dy', by[i].toFixed(1) + 'px');
+    lanes[i].classList.add(slideFlip ? 'acc-slide' : 'acc-slide-b');
+  }
+  slideTimer = setTimeout(stop, ACC_SLIDE_MS);
+}
+
+/* 終了・見送りレーンの開閉だけを差し替える。一度組み立てた .rows 要素は枠が生きる間だけ控えて使い回す。
+   slide に false を渡すと、ほかの欄をすべらせない（絞り込みを切り替えたとき。欄ごと入れ替わるので、入場の動きに任せる） */
+export function syncCollapsibleLane(k, slide = true) {
   const view = document.getElementById('view');
   const col = view && view._collapsible;
   if ((k !== 'end' && k !== 'skip') || !col) return false;
@@ -49,12 +76,12 @@ export function syncCollapsibleLane(k) {
     wrap.classList.remove('acc-out');
     wrap.classList.add('acc-in');
     wrap.addEventListener('animationend', () => wrap.classList.remove('acc-in'), { once: true });
-    lane.appendChild(wrap);
+    if (slide) slideLanes(view, () => lane.appendChild(wrap)); else lane.appendChild(wrap);
   } else if (!open && existing) {
     if (col.built) col.built[k] = existing;
     else collectLogos(existing);
     /* 開くときと同じく、上へ引っ込みながら薄くなってから外す。1コマで消すと、下の欄だけが急に飛んで見える */
-    const gone = () => existing.remove();
+    const gone = () => { if (slide && existing.isConnected) slideLanes(view, () => existing.remove()); else existing.remove(); };
     if (reduced() || !existing.animate) gone();
     else {
       existing.classList.remove('acc-in');

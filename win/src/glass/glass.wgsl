@@ -256,7 +256,8 @@ fn hair(d: f32, w: f32) -> f32 { return w * (exp(min(d + 0.5, 0.0) / w) - exp(mi
         glass = mix(glass, clear * 0.1, (1.0 - L.blur.w) * smoothstep(0.0, 0.35, edge));
       }
     } else {
-      let lod = mix(L.blur.x, L.blur.y, pow(edge, 1.3)) + log2(max(L.at.z / 2.27, 1e-3));
+      // ぼかさないガラスは、縮めた絵を用意していない（scene.rs の steps）。表示倍率が大きいときに読むと、前のコマの残りが四角く出る
+      let lod = select(mix(L.blur.x, L.blur.y, pow(edge, 1.3)) + log2(max(L.at.z / 2.27, 1e-3)), 0.0, L.blur.x + L.blur.y == 0.0);
       glass = bent(magnified, bend, L.bend.z * 0.35, lod);
     }
   }

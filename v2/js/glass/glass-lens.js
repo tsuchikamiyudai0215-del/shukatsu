@@ -1,7 +1,7 @@
 /* eslint-disable */
 // MIT License — Copyright (c) 2026 Bilal Abdullah Gürşen — https://github.com/bilalgursen/liquid-glass 全文は同じフォルダの LICENSE にある。
 // 就活ボードへの移植：Liquid Glass UI の glass-lens.tsx を React 抜きで動くようにしたもの。
-// 10か所だけ変えた（2つ目からは「就活ボード：」の印）：
+// 13か所だけ変えた（2つ目からは「就活ボード：」の印）：
 // root の data-glass-touch があれば、それを touch-action にする（横に送るチップの列で、指の横の動きをスクロールに渡すため）。
 // root の CSS の --glass-track があれば、それを溝の色にする（溝がガラスで背景が透明だと、動くつまみが黒い塊になるため）。
 // 測った位置と大きさを、root に付いた拡大（外枠のガラスが押される・乗るとふくらむ）で割り戻す。そのままだと行き先がずれて、つまみが外枠から飛び出す。
@@ -12,6 +12,9 @@
 // 着いた瞬間の光（light の brief）を出さず、着く少し手前から元の板の色へ戻し始める。止まったあとに色が変わって見えるのを防ぐため。
 // 止まっている板が半透明のとき（--glass-lens-color）は、1コマで入れ替えず、つまみを薄くしながら下の板へ移す（MELT）。
 // 選んだ文字の色を、押すたびに読み直す。付けた直後の色（ガラスになる前の黒）を覚えたままだと、着いた文字がしばらく黒く、急に白へ変わる。
+// 半透明の板からは、動き始めも1コマで入れ替えない。板の写し（ghost）を下に敷いたまま、つまみを RISE でだんだん濃くする。
+// root を拡大しなくなったので（glass-layer.js の steady）、溝のふくらみは host.glassZoom で受け取って、つまみの絵に掛ける。
+// つまみの上に描く文字は、薄さと、自分だけの色（件数の青など）を持っていれば、そのまま使う。
 // useEffect の本体はそのまま使い、React の殻だけを glassLens() に置き換えた。型を外しただけで、数字は「就活ボード：」の印がある所しか変えていない。
 //
 // 元の説明：
@@ -70,6 +73,9 @@ const ARRIVE = 0.25
 /** 就活ボード：半透明の板へ移す前に待つ時間と、移すのにかける時間（ms）。押した光が引く前に透かすと、板の中が青く変わって見える */
 const MELT_WAIT = 350
 const MELT = 600
+/** 就活ボード：動き始めに半透明の板からガラスへ移す時間と、着いたつまみを（透けていない）平らな板へ移す時間（ms） */
+const RISE = 140
+const LAND = 220
 
 /** The corner radius of `el` in px (`rounded-lg`, `50%`) on a w × h box. */
 function cornerOf(el         , w        , h        ) {
@@ -143,10 +149,16 @@ function paintOptions(
   }
   let lastFont = ''
   let lastSpacing = ''
-  const walk = (el         ) => {
-    if (el instanceof HTMLCanvasElement || el.hasAttribute('data-glass-highlight')) return
+  // 就活ボード：own は項目の文字の色、alpha は項目の中での薄さ。件数のように薄い文字・自分の色を持つ文字は、つまみの上でも同じに描く。
+  // 選んだ色でそろえると、動き出しと止まったときに1コマで色が変わって見える
+  const walk = (el         , own = '', alpha = 1) => {
+    if (el instanceof HTMLCanvasElement || el.hasAttribute('data-glass-highlight') || el.hasAttribute('data-glass-ghost')) return
     const st = getComputedStyle(el)
     if (st.display === 'none' || st.visibility === 'hidden') return
+    if (el !== root) alpha *= parseFloat(st.opacity)
+    if (el.matches('[role="radio"], [role="tab"]')) own = st.color
+    const chosen = own && st.color !== own ? st.color : selectedColor
+    const beneath = own && st.color !== own ? st.color : throughOf(st.color)
     const r = el.getBoundingClientRect()
     const x = (r.left - o.left) / k
     const y = (r.top - o.top) / k
@@ -154,8 +166,8 @@ function paintOptions(
     const rh = r.height / k
     if (el instanceof SVGSVGElement) {
       if (rw < 1 || rh < 1) return
-      drawSvg(back, el, throughOf(st.color), x, y, rw, rh, redraw)
-      drawSvg(front, el, selectedColor, x, y, rw, rh, redraw)
+      drawSvg(back, el, beneath, x, y, rw, rh, redraw)
+      drawSvg(front, el, chosen, x, y, rw, rh, redraw)
       return
     }
     if (st.display !== 'contents' && rw > 1 && rh > 1) {
@@ -176,7 +188,7 @@ function paintOptions(
       }
     }
     for (const n of el.childNodes) {
-      if (n instanceof Element) walk(n)
+      if (n instanceof Element) walk(n, own, alpha)
       else if (n.nodeType === Node.TEXT_NODE && n.textContent?.trim()) {
         range.selectNodeContents(n)
         const m = range.getBoundingClientRect()
@@ -198,10 +210,12 @@ function paintOptions(
         const mt = back.measureText(text)
         const tx = (m.left - o.left) / k
         const ty = (m.top - o.top) / k + (m.height / k - mt.fontBoundingBoxAscent - mt.fontBoundingBoxDescent) / 2 + mt.fontBoundingBoxAscent
-        back.fillStyle = throughOf(st.color)
+        back.globalAlpha = front.globalAlpha = alpha
+        back.fillStyle = beneath
         back.fillText(text, tx, ty)
-        front.fillStyle = selectedColor
+        front.fillStyle = chosen
         front.fillText(text, tx, ty)
+        back.globalAlpha = front.globalAlpha = 1
       }
     }
   }
@@ -262,12 +276,50 @@ export function glassLens(root0) {
       melt?.cancel()
       melt = null
     }
+    /** 就活ボード：動き始めに、つまみをだんだん濃くする動き（rise）と、そのあいだ下に敷いておく平らな板の写し（ghost） */
+    let rise = null
+    let ghost = null
+    const unlay = () => {
+      rise?.cancel()
+      ghost?.remove()
+      rise = ghost = null
+    }
+    /** 写しを、いまのつまみの真下へ動かす。溝と同じ割合でふくらませる */
+    const follow = () => {
+      if (!ghost) return
+      const [zx, zy] = zoom()
+      const W = root.offsetWidth / 2
+      const H = root.offsetHeight / 2
+      const w = mw.x * zx
+      const h = mh.x * zy
+      ghost.style.width = w + 'px'
+      ghost.style.height = h + 'px'
+      ghost.style.transform = `translate(${W + (mx.x - W) * zx - w / 2 - root.clientLeft}px,${H + (my.x - H) * zy - h / 2 - root.clientTop}px)`
+    }
+    /** 平らな板を敷いて、つまみを from の濃さから出し始める */
+    const lay = (from) => {
+      unlay()
+      const hl = root.querySelector('[data-glass-highlight]')
+      // 透けていない板はつまみと同じ色なので、初めから濃く出す。だんだん濃くすると、選ばれていない色に戻った下の文字が透けて、逆に色が変わる
+      if (!hl || !veil || !canvas.animate) return
+      ghost = document.createElement('span')
+      ghost.dataset.glassGhost = ''
+      ghost.setAttribute('aria-hidden', 'true')
+      const st = getComputedStyle(hl)
+      ghost.style.background = st.backgroundColor
+      ghost.style.borderRadius = st.borderTopLeftRadius
+      canvas.after(ghost)
+      follow()
+      rise = canvas.animate([{ opacity: from }, { opacity: 1 }], { duration: RISE, easing: 'ease-out' })
+      rise.onfinish = unlay
+    }
     const settle = () => {
-      if (!veil || !canvas.animate) return stop()
+      if (!canvas.animate) return stop()
+      unlay()
       /* つまみは板の真上に重なっているので、先に板を出しておいて、上のつまみだけを薄くする */
       delete root.dataset.glassMoving
       delete root.dataset.glassTraveling
-      melt = canvas.animate([{ opacity: 1 }, { opacity: 0 }], { delay: MELT_WAIT, duration: MELT, easing: 'ease-in-out', fill: 'both' })
+      melt = canvas.animate([{ opacity: 1 }, { opacity: 0 }], { delay: veil ? MELT_WAIT : 0, duration: veil ? MELT : LAND, easing: 'ease-in-out', fill: 'both' })
       /* 薄いままにしておき、次に動き出すとき（unmelt）に戻す。ここで戻すと、canvas を消すまでの1コマだけ濃いつまみが出る */
       melt.onfinish = () => {
         stop()
@@ -276,6 +328,13 @@ export function glassLens(root0) {
     }
     // 就活ボード：root に付いた拡大（外枠のガラスが押される・乗ると host ごとふくらむ）。画面の大きさを root 自身の大きさに戻すのに使う
     const zoomOf = (a     ) => a.width / Math.max(root.offsetWidth, 1) || 1
+    /** 就活ボード：溝のガラスのふくらみ（横・縦）。溝は root を拡大せずに描くので、つまみにも同じ割合を掛ける */
+    const zoom = () => root.glassZoom?.() ?? [1, 1]
+    root.glassZoomed = () => {
+      if (!active) return
+      view.dirty = true
+      engine.wake()
+    }
     const luminance = (c                   ) => {
       const [r, g, b] = c.map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
       return 0.2126 * r + 0.7152 * g + 0.0722 * b
@@ -356,6 +415,7 @@ export function glassLens(root0) {
       if (!active && el) selectedColor = getComputedStyle(el).color
     }
     const stop = () => {
+      unlay()
       active = false
       lastPaintKey = ''
       press.x = press.v = 0
@@ -371,11 +431,19 @@ export function glassLens(root0) {
       setTimeout(readColor, 400)
     }
     const start = () => {
+      // 板へ移している途中なら、いまの濃さから続ける
+      const from = melt ? parseFloat(getComputedStyle(canvas).opacity) : 0
+      const melting = active && melt
       unmelt()
-      if (active || !target) return
+      if (!target) return
+      if (active) {
+        if (melting) lay(from)
+        return
+      }
       lastPaintKey = ''
       place(target)
       active = true
+      lay(0)
     }
 
     // 就活ボード：DOM 挿入直後のマイクロタスクで同期 getBoundingClientRect を起こさず、同一フレームの step 先頭で測る
@@ -422,7 +490,16 @@ export function glassLens(root0) {
           stop()
           return false
         }
+        follow()
         const moving = a || b || c || d || e || f || g
+        // 就活ボード：透けていない板へは、目に見える動きが終わったところで薄くしながら渡す。光が消えるのを待ってから渡すと、
+        // 止まって見えてから文字と縁が急にはっきりする（光は薄くなっていくつまみと一緒に消える）
+        const near = !veil && !open && press.x < 0.02 && Math.hypot(mx.x - goal.x, my.x - goal.y) < 0.3 && Math.abs(mw.x - goal.w) < 0.3 && Math.abs(mx.v) < 6
+        if (near && !dragging) {
+          place(target)
+          settle()
+          return true
+        }
         // The lens has landed, and stays for as long as its light does: handed back to the flat
         // highlight sooner, the rest of the light would go out in one frame.
         if (!moving && !pressed && !apart && !engine.lit(view)) settle()
@@ -468,14 +545,21 @@ export function glassLens(root0) {
         const radius = pill ? 999 : Math.min(mr.x * swell * s, hx, hy)
         // 就活ボード：canvas は padding-box に置かれ、つまみの位置は border-box から測るので、枠の太さぶん戻す
         const k = zoomOf(box)
+        // 就活ボード：溝のふくらみの分。溝の真ん中を中心に、位置と大きさへ掛ける
+        const [zx, zy] = zoom()
+        const zcx = root.offsetWidth / 2 + (cxIn - root.offsetWidth / 2) * zx
+        const zcy = root.offsetHeight / 2 + (my.x - root.offsetHeight / 2) * zy
+        hx *= zx
+        hy *= zy
+        unit *= zy
         return {
           left: -padX - root.clientLeft,
           top: -padTop - root.clientTop,
           width: root.offsetWidth + 2 * padX,
           height: root.offsetHeight + padTop + padBottom,
           unit,
-          cx: padX + cxIn,
-          cy: padTop + my.x,
+          cx: padX + zcx,
+          cy: padTop + zcy,
           hx,
           hy,
           radius,
@@ -531,8 +615,8 @@ export function glassLens(root0) {
               })
             },
           },
-          screenX: box.left + cxIn * k,
-          screenY: box.top + my.x * k,
+          screenX: box.left + zcx * k,
+          screenY: box.top + zcy * k,
         }
       },
       // The flat highlight hides only once the lens has drawn its first frame.
@@ -583,6 +667,8 @@ export function glassLens(root0) {
       const h = b.height / k
       let r = cornerOf(hl, w, h)
       if (st.overflowX !== 'visible' || st.overflowY !== 'visible') r = Math.max(r, cornerOf(el, w, h))
+      // 就活ボード：平らな板がふくらむ中心を、溝の真ん中にそろえる（css/app.css の data-glass-highlight）
+      if (root.glassZoom) root.style.setProperty('--glass-lens-at', `${(root.offsetWidth / 2 - (b.left - a.left) / k).toFixed(1)}px ${(root.offsetHeight / 2 - (b.top - a.top) / k).toFixed(1)}px`)
       return { x: (b.left - a.left) / k + w / 2, y: (b.top - a.top) / k + h / 2, w, h, r: r >= Math.min(w, h) / 2 - 0.5 ? null : r }
     }
     const sync = (slide         ) => {
@@ -777,6 +863,9 @@ export function glassLens(root0) {
       clearTimeout(graceTimer)
       fade?.cancel()
       unmelt()
+      unlay()
+      delete root.glassZoomed
+      root.style.removeProperty('--glass-lens-at')
       root.style.touchAction = touchAction
       syncRef.current = null
       delete root.dataset.glassMoving

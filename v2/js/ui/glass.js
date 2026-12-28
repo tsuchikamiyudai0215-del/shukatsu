@@ -91,6 +91,9 @@ const TOAST_SLACK = { x: 96, y: 240 };
 const TOP_EXCEPT = '#toast, #stale, #busy';
 const MENU_EXCEPT = '.dlgwrap, ' + TOP_EXCEPT;
 const SHEET_EXCEPT = '.gmenu, .gneck, ' + MENU_EXCEPT;
+/* 下から出る板と検索の板は、開いた瞬間に後ろを写す。スマホの下のバーはそのとき薄くなって消える途中なので、写すと板の中に残って見える。
+   広い画面（1000px から）のバーは消えないので、後ろに透けるまま写す（app.css の .tabbar.sheet-hidden） */
+const paneExcept = () => SHEET_EXCEPT + (window.matchMedia('(min-width:1000px)').matches ? '' : ', #tabbar.sheet-hidden');
 const BAR_EXCEPT = '.sheet, ' + SHEET_EXCEPT;
 const exceptAbove = (el) => (el.closest('.dlgwrap') ? TOP_EXCEPT : el.closest('.gmenu') ? MENU_EXCEPT : SHEET_EXCEPT);
 
@@ -289,8 +292,8 @@ const RULES = [
   { sel: '.tabs .tabseg', kind: 'lens', options: '[data-act="tab"]' },
   { sel: '.tabs .tabseg', kind: 'layer', look: 'bar', wire: deepenOnPress(REST_TINT), props: () => L1.bar(REST_TINT, { except: SHEET_EXCEPT }) },
   /* L2：下から上がってくる・指で引かれるシートはビューポート内を1回だけ撮って使い回す。縦に動かない右パネルと検索箱は slack 0 */
-  { sel: '.sheet > .card', kind: 'layer', look: 'pane', props: () => L2(sheetSlack(), SHEET_EXCEPT, true) },
-  { sel: '#side > .card, .sheet .spotbox', kind: 'layer', look: 'pane', props: () => L2(0, SHEET_EXCEPT) },
+  { sel: '.sheet > .card', kind: 'layer', look: 'pane', props: () => L2(sheetSlack(), paneExcept(), true) },
+  { sel: '#side > .card, .sheet .spotbox', kind: 'layer', look: 'pane', props: () => L2(0, paneExcept()) },
   /* L2：確かめるためのポップアップ（Dialog、5段目）。真ん中で少しふくらんで止まるだけなので、上下の余裕は要らない */
   { sel: '.dlg', kind: 'layer', look: 'pane', props: () => L2(0, TOP_EXCEPT) },
   /* 4段目：開いた一覧（Popover・Dropdown Menu・Select の一覧・日時のリール） */

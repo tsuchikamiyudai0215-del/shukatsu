@@ -383,8 +383,9 @@ input,textarea{-webkit-user-select:text;user-select:text}
   .sheet:not(.spot) > *{--glass-rest:initial}
   .sheet.out:not(.spot){opacity:1;background:rgba(0,0,0,0);transition:background-color .16s var(--ease) .14s}
 }
-/* カードの下には余白と安全域があるので、自分の高さより少し多く送る。ちょうどだと上の端が画面に残ったまま消える */
-.sheet.out .card{transform:translate3d(0,107%,0) scale(.97);transition:transform .3s var(--out)}
+/* カードの下には余白と安全域があるので、自分の高さより少し多く送る。ちょうどだと上の端が画面に残ったまま消える。
+   送るあいだに縮めない。中の文字ごと小さくなって、つぶれて見える */
+.sheet.out .card{transform:translate3d(0,107%,0);transition:transform .3s var(--out)}
 .sheet .card.drag{transition:none}
 .sheet .card.spring{transition:transform .58s var(--spring)}
 .sheet .card.fly{transition:transform .26s var(--out);will-change:transform;backface-visibility:hidden}
@@ -399,7 +400,7 @@ input,textarea{-webkit-user-select:text;user-select:text}
 .sideclose:hover{background:rgba(255,255,255,.22);color:var(--text)}
 
 /* ---------- detail ---------- */
-.card-head{flex:0 0 auto;padding-right:46px;animation:rise .4s var(--spring) both}
+.card-head{flex:0 0 auto;padding-right:46px;animation:rise .4s var(--spring) backwards}
 /* 見出しは右に閉じるボタンのぶん 46px 空けている。つまみはその内側で真ん中になるので、半分だけ右へ戻してシートの真ん中に置く */
 .card-head > .grab{position:relative;left:23px}
 /* スマホの詳細は、カードが下から出てくる動きだけにする。見出しと中身まで同時に動かすと、出てくる動きが引っかかる。
@@ -407,8 +408,8 @@ input,textarea{-webkit-user-select:text;user-select:text}
 .sheet .card .card-head,.sheet .card .tab-pane{animation:none}
 /* タブを切り替えたら、swap と swap-b を交互に付ける（views/detail/paint.js）。名前の違う動きに替わるので、付け直しのたびに最初から流れる。
    流し直しのために見た目の計算を強制しなくて済む。中身はどちらも tabPaneIn と同じ */
-.tab-pane.swap,.sheet .card .tab-pane.swap{animation:tabPaneInA .42s var(--spring) both}
-.tab-pane.swap-b,.sheet .card .tab-pane.swap-b{animation:tabPaneInB .42s var(--spring) both}
+.tab-pane.swap,.sheet .card .tab-pane.swap{animation:tabPaneInA .42s var(--spring) backwards}
+.tab-pane.swap-b,.sheet .card .tab-pane.swap-b{animation:tabPaneInB .42s var(--spring) backwards}
 /* × は見出しの上の方にあるので、タブの列は × のための右の余白まで使う（引き継ぎを右端に置く幅を取る） */
 .tabs{display:flex;gap:2px;margin-top:20px;margin-right:-46px;border-bottom:1px solid var(--line-soft);position:relative}
 .tabs button{background:none;border:none;border-bottom:2px solid transparent;color:var(--muted);
@@ -422,7 +423,7 @@ input,textarea{-webkit-user-select:text;user-select:text}
 .tabs .carry.done{color:var(--dim);opacity:1;cursor:default}
 .tab-pane{flex:1 1 auto;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;
   touch-action:pan-y;-webkit-overflow-scrolling:touch;contain:layout paint style;
-  padding-bottom:32px;padding-right:4px;animation:tabPaneIn .42s var(--spring) both}
+  padding-bottom:32px;padding-right:4px;animation:tabPaneIn .42s var(--spring) backwards}
 @keyframes tabPaneIn{
   from{opacity:0;transform:translate3d(16px,0,0)}
   to{opacity:1;transform:translate3d(0,0,0)}
@@ -517,7 +518,8 @@ input[type="date"],input[type="time"]{
   white-space:nowrap;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;
   transition:color .22s var(--ease),transform .42s var(--spring)}
 .tabbar button:active{transform:scale(.93);transition:transform .1s var(--press)}
-.tabbar button:not(.ico){width:var(--pw)}
+/* 選んでいる楕円はこのボタンの大きさになる。バーの高さいっぱいに広げて、縁との隙間を左右と上下で同じにする */
+.tabbar button:not(.ico){width:var(--pw);align-self:stretch}
 .tabbar button.on{color:#000}
 .tabbar .sep{width:1px;height:20px;background:var(--line);margin:0 4px;flex-shrink:0}
 .tabbar .ico{padding:8.5px 14px;color:var(--text);line-height:0;white-space:nowrap;flex-shrink:0}
@@ -758,10 +760,16 @@ input[type="date"],input[type="time"]{
   background:var(--surface);box-shadow:var(--hair);font-family:var(--body);font-size:12.5px;font-weight:var(--w-semibold)}
 .accord-btn .acc-ch{flex:0 0 auto;transition:transform .45s var(--spring)}
 .accord-btn[aria-expanded="true"] .acc-ch{transform:rotate(90deg)}
-.lane > .rows.acc-in{animation:accRows .42s var(--spring) both}
+.lane > .rows.acc-in{animation:accRows .42s var(--spring) backwards}
 @keyframes accRows{from{opacity:0;transform:translate3d(0,-8px,0)}}
 .lane > .rows.acc-out{animation:accRowsOut .16s var(--ease) both;pointer-events:none}
 @keyframes accRowsOut{to{opacity:0;transform:translate3d(0,-8px,0)}}
+/* 開け閉めで行の分だけずれた欄を、前に見えていた所（--acc-dy）からすべらせる（views/list/filter.js の slideLanes）。
+   続けて押したときも初めから流れるように、名前の違う同じ動きを交互に使う */
+.lane.acc-slide{animation:accSlide .36s cubic-bezier(.2,.8,.2,1) backwards}
+.lane.acc-slide-b{animation:accSlideB .36s cubic-bezier(.2,.8,.2,1) backwards}
+@keyframes accSlide{from{transform:translate3d(0,var(--acc-dy),0)}}
+@keyframes accSlideB{from{transform:translate3d(0,var(--acc-dy),0)}}
 .accord-btn:focus-visible{border-radius:var(--r-chip)}
 .accord-btn:active{transform:scale(.98);opacity:.8;transition:transform .1s var(--press)}
 
@@ -1017,7 +1025,7 @@ body.kb-open .card{height:auto;max-height:calc(100dvh - var(--kb,0px) - 40px)}
 body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 /* 詳細などを開いても、後ろの一覧は縮めない（暗幕で暗くするだけ）。影の付いたタイルが並ぶ一覧全体を毎フレーム縮めると、
    スマホでは出てくる動きがカクつき、一覧の左右の端が内側へ動くので、詳細が横から出てくるようにも見えるため */
-.tabbar.sheet-hidden{opacity:0;transform:translateX(-50%) translate3d(0,26px,0) scale(.9);
+.tabbar.sheet-hidden{opacity:0;transform:translateX(-50%) translate3d(0,26px,0);
   pointer-events:none;transition:opacity .3s var(--ease),transform .4s var(--spring)}
 
 @media (min-width:820px){
@@ -1143,7 +1151,11 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
    色は GlassTabs の暗い画面の値（neutral-700）。ボタンの中の後ろに敷く（ボタンが重なりの基準を持つので -1 で文字の下に入る） */
 [data-glass-lens] [data-glass-highlight]{position:absolute;inset:0;border-radius:inherit;z-index:-1;
   background:#404040;pointer-events:none}
+/* 溝を押す・乗せるとふくらむので、上の板も溝の真ん中を中心に同じ割合でふくらませる。文字の大きさは変えない */
+[data-glass-lens] [data-glass-highlight]{scale:var(--glass-zoom,1);transform-origin:var(--glass-lens-at,50% 50%)}
 [data-glass-moving] [data-glass-highlight]{opacity:0}
+/* 動き始めだけ、つまみの下に敷いておく平らな板（glass-lens.js の lay）。文字より下に置く */
+[data-glass-ghost]{position:absolute;left:0;top:0;z-index:0;pointer-events:none}
 [data-glass-moving] [role="tab"],[data-glass-moving] [role="radio"]{transition:none}
 [data-glass-lens] .pill{display:none}
 [data-glass-lens] [role="tab"].on,[data-glass-lens] [role="radio"].on{color:#fff}
@@ -1158,7 +1170,8 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 
 /* 下のタブバー：Button Group のガラス1枚。飾りの面と持ち上げたときの縁は要らない */
 .tabbar[data-glass-ready]::before,.tabbar[data-glass-ready]::after{display:none}
-.tabbar[data-glass-ready]{transition:none}
+/* 板を開くと薄くなって下がり、閉じると戻る。ここで transition を消すと、どちらも1コマで切り替わって見える */
+.tabbar[data-glass-ready]{transition:opacity .3s var(--ease),transform .4s var(--spring)}
 .tabbar[data-glass-lens] button:not(.ico){isolation:isolate}
 .tabbar[data-glass-ready] .sep{background:rgba(255,255,255,.18)}
 /* 後ろを一律に暗くしたバーなので、選んでいない文字も白でそろえ、選んでいる楕円は透けたまま少し明るくするだけにする。
@@ -1232,7 +1245,7 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
     1.055,1.04,1.027,1.015,1.006,1,0.995,0.992,0.991,0.991,0.992,0.993,0.994,0.996,1)}
 }
 /* 検索の板は Dialog：0.92 から弾んで出る。濃さは先に 0.2 秒で */
-.glass-on .spotbox{animation:glassGrow .6s var(--glass-bounce) both,glassFade .2s var(--ease) both}
+.glass-on .spotbox{animation:glassGrow .6s var(--glass-bounce) backwards,glassFade .2s var(--ease) backwards}
 @keyframes glassGrow{from{transform:scale(.92)}to{transform:scale(1)}}
 @keyframes glassFade{from{opacity:0}to{opacity:1}}
 /* お知らせは Toast：0.8 から弾んで出て、消えるときは少しふくらんでぼけながら 0.15 秒で消える。
@@ -1245,8 +1258,8 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 
 /* 板・一覧・お知らせが広がりながら出るとき、中の文字は大きさを変えない。ガラスの付いた板には薄れと移動だけを残し、
    広がる動きは後ろのガラス（板の先頭の canvas）にだけ付ける。Windows 版は同じことを描く側でしている（win/src/page/place.rs） */
-.glass-on .spotbox[data-glass-host]{animation:glassFade .2s var(--ease) both}
-.glass-on :is(.spotbox,.dlg) > canvas[data-glass-grows]{animation:glassGrow .6s var(--glass-bounce) both}
+.glass-on .spotbox[data-glass-host]{animation:glassFade .2s var(--ease) backwards}
+.glass-on :is(.spotbox,.dlg) > canvas[data-glass-grows]{animation:glassGrow .6s var(--glass-bounce) backwards}
 /* 端まである下線とつまみ棒は、ガラスがそこまで広がってから出す。先に出すと、板の外にはみ出して見える */
 .glass-on .spotbox[data-glass-host] .qfield{animation:glassLine .16s var(--ease) .1s backwards}
 @keyframes glassLine{from{border-color:transparent}}
@@ -1277,6 +1290,8 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 /* ガラスのつまみが付いた選択肢は、押している間に縮めない。つまみは選び直した瞬間の大きさを測って着地するので、
    縮んだまま測ると一回り小さく降りて、板に替わるときに段差が出る。押した手ごたえは、つまみのガラスが返す */
 .glass-on [data-glass-lens] [role="tab"]:active,.glass-on [data-glass-lens] [role="radio"]:active{transform:none}
+/* 下のバーの虫めがねと＋も同じ。バーのガラスがふくらんで光るので、印の大きさは変えない */
+.glass-on .tabbar .ico:active{transform:none}
 
 /* シートの中：まとまりと入力欄を半透明にして、ガラスの面を1枚に見せる */
 .glass-on [data-glass-look="pane"] .ig{background:rgba(255,255,255,.075)}
@@ -1333,17 +1348,17 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 /* ---------- ⑤ 確認（Dialog）---------- */
 .dlgwrap{position:fixed;inset:0;z-index:var(--z-dialog);display:flex;align-items:center;justify-content:center;
   padding:24px 20px calc(24px + env(safe-area-inset-bottom))}
-.dlgveil{position:absolute;inset:0;background:rgba(0,0,0,.55);animation:glassFade .2s var(--ease) both}
+.dlgveil{position:absolute;inset:0;background:rgba(0,0,0,.55);animation:glassFade .2s var(--ease) backwards}
 .dlg{position:relative;width:100%;max-width:360px;padding:24px var(--pad-card) var(--pad-card);border-radius:var(--r-widget);
   border:1px solid transparent;background:var(--panel) padding-box;box-shadow:var(--hair),var(--glass-drop-lg);
-  animation:dlgIn .45s var(--spring) both}
+  animation:dlgIn .45s var(--spring) backwards}
 /* 少し大きく出て、落ち着く（ライブラリの Dialog：「サイズを少し越えてから止まる」） */
-.glass-on .dlg{animation:glassGrow .6s var(--glass-bounce) both,glassFade .2s var(--ease) both}
+.glass-on .dlg{animation:glassGrow .6s var(--glass-bounce) backwards,glassFade .2s var(--ease) backwards}
 @keyframes dlgIn{from{opacity:0;transform:scale(.92)}to{opacity:1;transform:none}}
 .dlgwrap.out{pointer-events:none}
 .dlgwrap.out .dlg{animation:dlgOut .18s var(--ease) both}
 /* ガラスのときは、文字を縮めずにガラスだけを広げる・縮める（上の「板・一覧・お知らせが広がりながら出るとき」と同じ） */
-.glass-on .dlg[data-glass-host]{animation:glassFade .2s var(--ease) both}
+.glass-on .dlg[data-glass-host]{animation:glassFade .2s var(--ease) backwards}
 .dlgwrap.out .dlg[data-glass-host]{animation:dlgVeilOut .18s var(--ease) both}
 .dlgwrap.out .dlg > canvas[data-glass-grows]{animation:dlgShrink .18s var(--ease) both}
 @keyframes dlgShrink{to{transform:scale(.96)}}
@@ -1394,7 +1409,7 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 .slide-ok{opacity:0;stroke-dasharray:24;stroke-dashoffset:24}
 .slide.done .slide-ch{opacity:0}
 .slide.done .slide-ok{opacity:1;stroke-dashoffset:0}
-.slide.done .slide-knob{color:var(--blue);animation:knobDone .5s var(--glass-bounce, var(--spring)) both}
+.slide.done .slide-knob{color:var(--blue);animation:knobDone .5s var(--glass-bounce, var(--spring)) backwards}
 .slide.red.done .slide-knob{color:var(--hot)}
 @keyframes knobDone{0%{scale:1}40%{scale:1.12}100%{scale:1}}
 .slide-knob:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
@@ -1416,8 +1431,8 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
  * 角の丸みは動かさず、縦横は同じ倍率にする（角の形が最初から最後まで変わらず、ガラスも同じ角のまま描ける）。
  * 中の選択肢は、首がちぎれたあとに1つずつ降りてくる
  */
-.gmenu.opening{animation:menuIn .5s var(--spring) both}
-.glass-on .gmenu.opening{animation:menuIn .62s var(--glass-bounce) both}
+.gmenu.opening{animation:menuIn .5s var(--spring) backwards}
+.glass-on .gmenu.opening{animation:menuIn .62s var(--glass-bounce) backwards}
 /* 閉じる動きは別の名前にする。同じ名前の reverse に替えるだけだと、ブラウザは動きを流し直さず、終わった形へ一瞬で飛ぶ */
 .gmenu.closing{animation:menuOut .22s var(--ease) both;pointer-events:none}
 @keyframes menuIn{
@@ -1430,7 +1445,7 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 /* ガラスのときは、文字を縮めずにガラスだけを広げる・縮める */
 .gmenu.opening[data-glass-host]{animation-name:menuSlide}
 .gmenu.closing[data-glass-host]{animation-name:menuSlideOut}
-.gmenu.opening > canvas[data-glass-grows]{animation:menuGrow .62s var(--glass-bounce) both}
+.gmenu.opening > canvas[data-glass-grows]{animation:menuGrow .62s var(--glass-bounce) backwards}
 .gmenu.closing > canvas[data-glass-grows]{animation:menuShrink .22s var(--ease) both}
 @keyframes menuSlide{
   from{opacity:0;transform:translate3d(0,var(--menu-from),0)}
@@ -1441,8 +1456,8 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
   to{opacity:0;transform:translate3d(0,var(--menu-from),0)}}
 @keyframes menuGrow{from{transform:scale(.9)}to{transform:scale(1)}}
 @keyframes menuShrink{to{transform:scale(.9)}}
-.gmenu.opening .gopt,.gmenu.opening .rq{animation:optIn .32s var(--ease) both;animation-delay:calc(140ms + var(--i, 0) * 26ms)}
-.gmenu.opening .reel{animation:optIn .32s var(--ease) .12s both}
+.gmenu.opening .gopt,.gmenu.opening .rq{animation:optIn .32s var(--ease) backwards;animation-delay:calc(140ms + var(--i, 0) * 26ms)}
+.gmenu.opening .reel{animation:optIn .32s var(--ease) .12s backwards}
 @keyframes optIn{from{opacity:0;transform:translate3d(0,-5px,0)}}
 /* 首：ボタンと一覧の間で伸びて、細くなってちぎれる。閉じるときは逆に流れて、一覧をボタンへ吸い戻す */
 .gneck{position:fixed;z-index:var(--z-menu);pointer-events:none;border-radius:var(--r-chip);opacity:0;
@@ -1567,7 +1582,7 @@ details.acc > summary:hover{color:var(--text)}
 details.acc > summary:active{transform:scale(.985);transition:transform .1s var(--press)}
 /* 伸び縮みしている間だけ、はみ出しを切る（fieldfx.js が高さを動かす） */
 details.acc.acc-moving{overflow:hidden;overflow:clip}
-details.acc.acc-moving:not(.acc-closing):not(.acc-back) > :not(summary){animation:optIn .36s var(--ease) both}
+details.acc.acc-moving:not(.acc-closing):not(.acc-back) > :not(summary){animation:optIn .36s var(--ease) backwards}
 .spdco > summary,.netlog > summary{padding:9px 14px}
 .netlog > summary{justify-content:center}
 .netlog > summary::after{margin-left:6px}

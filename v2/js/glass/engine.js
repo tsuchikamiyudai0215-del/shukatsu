@@ -1297,9 +1297,12 @@ function createEngine()                     {
   /** A press belongs to the innermost glass under it: a button on a card lights up, the card does not. */
   const innermost = (v           ) => {
     const host = hostOf(v)
+    // 就活ボード：中のボタンかどうかは、押し始めた要素で見分ける。描いたときの位置で比べると、滑って出てきた板のボタンは
+    // 途中の位置のままで、×を押すと板まで明るくなる。いま指のある要素で比べても、押したまま外へずらすと板が明るくなる
+    const on = beam.from instanceof Node ? beam.from : null
     for (const [other, s] of lights) {
       const inner = hostOf(other)
-      if (other !== v && !s.free && other.visible && host && inner && inner !== host && host.contains(inner) && under(other, s)) return false
+      if (other !== v && !s.free && other.visible && host && inner && inner !== host && host.contains(inner) && inner.contains(on) && !inner.matches(':disabled, [data-disabled], [aria-disabled="true"]')) return false
     }
     return true
   }
@@ -1470,7 +1473,11 @@ function createEngine()                     {
     // The frame that brings the host to rest is still drawn: a view that draws the pull itself (see `pulled`) must see it end.
     if (moved !== s.moved || scaled !== s.scaled) moving = true
     if (moved !== s.moved) host.style.translate = s.moved = moved
-    if (scaled !== s.scaled) host.style.scale = s.scaled = scaled
+    // 就活ボード：steady の板は host を拡大しない。上の文字まで大きくなるので、伸び縮みは板が自分の絵で描く
+    if (scaled !== s.scaled) {
+      s.scaled = scaled
+      if (!v.steady) host.style.scale = scaled
+    }
     const at = v.pulled ?? (v.pulled = { x: 0, y: 0, sx: 1, sy: 1 })
     at.x = on ? s.x.x : 0
     at.y = on ? s.y.x : 0
@@ -2212,7 +2219,7 @@ function createEngine()                     {
       if (!LIGHT.on || e.button !== 0) return
       beam.x = e.clientX
       beam.y = e.clientY
-      beam.over = e.target
+      beam.over = beam.from = e.target
       beam.id = e.pointerId
       lightMoved()
     },

@@ -1,10 +1,9 @@
-//! すべるつまみ（タブ・チップ）。
+//! すべるつまみ（タブ・チップ）の動き。見え方は lens/look.rs
 //! MIT License — Copyright (c) 2026 Bilal Abdullah Gürşen。全文は同じフォルダの LICENSE にある。
 //! Liquid Glass UI の書き写し。数字は元のまま。変えると手ざわりが変わるので、勘で直さない。
 use super::light::Light;
 use super::spring::{DRAG, PRESS, SLIDE, Spring};
-use super::{Pointer, lerp, smooth};
-use crate::gfx::Glass;
+mod look;
 
 /// 選んでいない項目を、これより長く押したら（秒）、つまみを待たずに押した所へガラスを出す。
 /// ふつうのクリックは 0.1 秒前後なので、短くすると、押し方しだいで滑ったり飛んだりして見える
@@ -17,6 +16,8 @@ const ARRIVE: f32 = 0.25;
 /// 透けた楕円へ移す前に待つ秒数と、移すのにかける秒数。押した光が引く前に透かすと、楕円の中が青く変わって見える
 const MELT_WAIT: f32 = 0.35;
 const MELT: f32 = 0.6;
+/// 動き始めに、透けた楕円からガラスへ移すのにかける秒数。1コマで入れ替えると、板の色が急に変わって見える
+const RISE: f32 = 0.14;
 
 /// 選んだ項目の上にある平らな板が、動くあいだだけ透明なガラスになってすべる（元の GlassTabs）。
 /// 位置は、項目を並べた箱の左上からの px
@@ -34,6 +35,11 @@ pub struct Lens {
     /// 止まっているときの板が透けているか。そのときは、着いたつまみを薄くしながら下の楕円へ移す
     pub veil: bool,
     melt: Option<f32>,
+    /// 動き始めてからの秒数と、動き始めたときのつまみの濃さ（楕円へ移している途中で選び直すと、途中の濃さから続ける）
+    rise: f32,
+    seen: f32,
+    /// すべり始めた項目。離れるまでは、その文字もくっきり重ねておく
+    from: usize,
     active: bool,
     pressed: bool,
     moved: bool,
@@ -52,7 +58,7 @@ pub struct Lens {
 }
 impl Lens {
     pub fn new(track: [f32; 3]) -> Self {
-        Self { opts: Vec::new(), sel: 0, row: [0.0; 2], frame: None, track, color: [64.0 / 255.0; 3], veil: false, melt: None, active: false, pressed: false, moved: false, drag: None, down_x: 0.0, apart: false, leaving: false,
+        Self { opts: Vec::new(), sel: 0, row: [0.0; 2], frame: None, track, color: [64.0 / 255.0; 3], veil: false, melt: None, rise: RISE, seen: 1.0, from: 0, active: false, pressed: false, moved: false, drag: None, down_x: 0.0, apart: false, leaving: false,
             hold: None, fade: 1.0, x: Spring::default(), w: Spring::default(), press: Spring::default(), bud: Spring::at(1.0), light: Light::default() }
     }
     fn target(&self) -> [f32; 2] { self.opts.get(self.sel).copied().unwrap_or_default() }
@@ -65,6 +71,12 @@ impl Lens {
     }
     fn place(&mut self, [x, w]: [f32; 2]) { self.x = Spring::at(x); self.w = Spring::at(w); }
     fn start(&mut self) {
+        if !self.active || self.melt.is_some() {
+            // 透けていない板はつまみと同じ色なので、初めから濃く出す。だんだん濃くすると、選ばれていない色に戻った下の文字が透けて、
+            // 白い文字が1コマで灰色に見える
+            let seen = if self.active { self.solid() } else if self.veil { 0.0 } else { 1.0 };
+            (self.seen, self.rise, self.from) = (seen, if seen < 1.0 { 0.0 } else { RISE }, self.sel);
+        }
         self.melt = None;
         if self.active { return; }
         self.place(self.target());
@@ -128,6 +140,8 @@ impl Lens {
         self.press = Spring::at(1.0);
         self.apart = true;
         self.active = true;
+        // 押した所から育つので、下に敷く板は無い
+        self.rise = RISE;
         self.drag = Some(x);
         // 押し続けているあいだは、出てきたつまみ自体も灯す
         (self.light.x, self.light.y, self.light.held) = (x - self.x.x, 0.0, true);
@@ -140,6 +154,7 @@ impl Lens {
             if t <= dt { self.hold = None; self.appear(); } else { self.hold = Some(t - dt); }
         }
         if !self.active { return waiting; }
+        self.rise = (self.rise + dt).min(RISE);
         if let Some(t) = &mut self.melt {
             *t += dt;
             if *t >= MELT_WAIT + MELT { self.stop(); }
@@ -167,79 +182,12 @@ impl Lens {
         }
         busy || waiting
     }
-
-    /// 平らな板の、真ん中 x・幅・濃さ。ガラスが代わりに出ているあいだは描かない
-    pub fn flat(&self) -> Option<(f32, f32, f32)> {
-        let [x, w] = self.target();
-        if !self.active || self.melt.is_some() { Some((x, w, 1.0)) } else { (self.apart && self.fade > 0.0).then_some((x, w, self.fade)) }
-    }
-    /// 上に重ねる、くっきりした文字の濃さ（1 なら平らな板と同じ）。つまみがすりガラスになるほど濃くする。
-    /// 着く前に出すと、曲がって見える下の文字と二重になるので、項目の真ん中に近づいてから出す
-    pub fn frost(&self) -> f32 {
-        let [x, w] = self.target();
-        (1.0 - self.press.x.clamp(0.0, 1.0)) * (1.0 - smooth(0.04, 0.25, (self.x.x - x).abs() / w.max(1.0)))
-    }
-    pub fn moving(&self) -> bool { self.active }
-    /// 着いたつまみを楕円へ移している途中か
-    pub fn melting(&self) -> bool { self.melt.is_some() }
-    /// つまみの濃さ。楕円の真上で薄くしていくので、1コマで入れ替えたときの色の段差が出ない
-    pub fn solid(&self) -> f32 { 1.0 - smooth(MELT_WAIT, MELT_WAIT + MELT, self.melt.unwrap_or(0.0)) }
-
-    /// 箱の左上 ox, oy と、板のふくらみ（真ん中 pivot を中心に zoom 倍）から、つまみのガラスを組み立てる
-    pub fn glass(&self, (ox, oy): (f32, f32), pivot: (f32, f32), zoom: f32, s: f32, ptr: Pointer) -> Option<Glass> {
-        if !self.active { return None; }
-        let size = self.bud.x.clamp(0.0, 1.15);
-        if size < 0.02 { return None; }
-        const OPTICS: f32 = 80.0 * 1.35 / 120.0;
-        let p = self.press.x.clamp(-0.12, 1.15);
-        let pc = self.press.x.clamp(0.0, 1.0);
-        let [cy, tall] = self.row;
-        let mut unit = tall / 80.0 * size;
-        let mut hx = self.w.x * 0.5 * (1.0 + 0.12 * p) * size;
-        let raw = tall * 0.5 * (1.0 + 0.35 * p) * size;
-        let mut hy = raw;
-        let mut cx = self.x.x;
-        // 箱の縁より外へふくらませない。縮めた分だけ、光と曲がりも小さくする
-        if let Some(([w, h], inset)) = self.frame {
-            hy = hy.min(h * 0.5 - inset - (cy - h * 0.5).abs()).max(1.0);
-            hx = hx.min(w * 0.5 - inset).max(hy);
-            cx = cx.clamp(inset + hx, w - inset - hx);
-            unit *= (hy / raw).min(1.0);
-        }
-        let squeeze = (hy / raw).min(1.0);
-        unit *= zoom;
-        let u = |px: f32| px * zoom / unit;
-        let frost = 1.0 - pc;
-        let clear = (pc / 0.4).clamp(0.0, 1.0) * pc;
-        let reach = (tall * 0.55).clamp(24.0, 96.0);
-        let mx = (pivot.0 + (ox + cx - pivot.0) * zoom) * s;
-        let my = (pivot.1 + (oy + cy - pivot.1) * zoom) * s;
-        let l = self.light.value(hx.max(hy));
-        Some(Glass {
-            at: [mx, my, unit * s, 1.0 / unit],
-            size: [u(hx), u(hy), u(hx.min(hy) - 0.5), 0.0],
-            bend: [lerp(6.0, 37.0, pc) * OPTICS * lerp(0.06, 1.0, pc) * squeeze, 0.12 * pc, 0.12 * pc, 1.6],
-            blur: [lerp(0.35, 4.0, frost), lerp(2.2, 4.0, frost), 0.0, 1.0],
-            tint: [self.color[0], self.color[1], self.color[2], frost],
-            surface: [self.track[0], self.track[1], self.track[2], 1.0],
-            depth: [lerp(80.0 * 0.42, 62.0 * OPTICS, pc), 0.35, 1.0, 1.0],
-            rim: [0.55 * pc, 1.0, 0.02, 0.1 * pc],
-            top: [0.3 * pc, 0.02 * pc, 0.08 * pc, 0.0],
-            shadow: [0.12 * lerp(0.55, 1.0, pc) * pc, 34.0 * OPTICS * lerp(0.6, 1.0, pc), 22.0 * OPTICS * lerp(0.5, 1.0, pc), 0.0],
-            line: [0.0; 4],
-            aim: ptr.aim(mx, my, frost),
-            mirror: [clear, 0.7 * clear, 0.58 * u(hx.min(hy).min(reach)), u(reach)],
-            extra: [u(reach), 0.0, 0.0, 0.0],
-            glow: [0.0, 0.0, 1.0, 0.0],
-            press: [u(l[0]), u(l[1]), u(l[2]), l[3]],
-            ..Default::default()
-        })
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::Pointer;
     fn lens() -> Lens {
         let mut l = Lens::new([0.0; 3]);
         l.opts = vec![[50.0, 88.0], [140.0, 88.0]];
@@ -308,9 +256,49 @@ mod tests {
         // 移している途中で選び直したら、つまみに戻ってすべる
         l.select(0);
         while !l.melting() { l.step(1.0 / 120.0); }
-        run(&mut l, 0.5);
+        run(&mut l, 0.6);
+        let before = l.solid();
         l.select(1);
-        assert!(l.moving() && !l.melting() && l.solid() == 1.0);
+        assert!(l.moving() && !l.melting() && before < 0.9 && (l.solid() - before).abs() < 0.01, "途中の濃さから続ける");
+        run(&mut l, 0.2);
+        assert!(l.solid() == 1.0);
+    }
+    #[test]
+    fn 動き始めも平らな板から1コマで入れ替えない() {
+        let mut l = lens();
+        l.veil = true;
+        l.select(1);
+        // 1コマ目は、元の所に平らな板と、くっきりした元の文字が残っている
+        l.step(1.0 / 120.0);
+        let (x, _, a) = l.flat().unwrap();
+        assert!((x - 50.0).abs() < 2.0 && a == 1.0 && l.solid() < 0.1);
+        assert!(l.passing(0) > 0.8 && l.passing(1) == 0.0);
+        let mut last = (l.solid(), l.passing(0));
+        for _ in 0..30 {
+            l.step(1.0 / 120.0);
+            let now = (l.solid(), l.passing(0));
+            assert!(now.0 >= last.0 && now.0 - last.0 < 0.15 && last.1 - now.1 < 0.35, "{last:?} → {now:?}");
+            // 敷いた板は、つまみの真下を付いていく
+            assert!(!l.rising() || l.flat().is_some_and(|f| f.0 == l.x.x));
+            last = now;
+        }
+        assert!(l.flat().is_none() && l.solid() == 1.0 && l.passing(0) == 0.0);
+    }
+    #[test]
+    fn 透けていない板のつまみは初めから濃く出す() {
+        let mut l = lens();
+        l.select(1);
+        l.step(1.0 / 120.0);
+        assert!(!l.rising() && l.flat().is_none() && l.solid() == 1.0);
+        // 文字は、ぼけているあいだだけくっきり重ね、透明になるにつれて引く
+        let mut last = l.passing(0);
+        assert!(last > 0.8);
+        for _ in 0..20 {
+            l.step(1.0 / 120.0);
+            assert!(last - l.passing(0) < 0.2);
+            last = l.passing(0);
+        }
+        assert!(last < 0.3);
     }
     #[test]
     fn 引いて離すと近い方を返す() {

@@ -7,7 +7,7 @@
 //!   light.rs   押した光
 //!   plate.rs   ふくらむ板（バー・区分・ボタン）
 //!   pane.rs    動かない板（曇った板・カード・楕円）と、スイッチのつまみ
-//!   lens.rs    すべるつまみ（タブ・チップ）
+//!   lens.rs    すべるつまみ（タブ・チップ）。動きは lens.rs、見え方（濃さとガラスの値）は lens/look.rs
 mod lens;
 mod light;
 mod pane;

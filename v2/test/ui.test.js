@@ -2303,6 +2303,35 @@ test('終了・見送りを開け閉めしても、上に並ぶ欄のタイル�
   R.stop();
 });
 
+test('終了を開け閉めすると、下の見送りの見出しは飛ばずに、前に見えていた所からすべる。絞り込みの切り替えでは動かさない', async () => {
+  const R = await boot();
+  const end = R.$('.lane[data-lane="end"]');
+  /* 試しのデータには見送りが無いので、同じ形の欄を下に置く */
+  const skip = end.cloneNode(false);
+  skip.dataset.lane = 'skip';
+  end.after(skip);
+  /* 行が入っているあいだは、見送りが 87px 下にある */
+  skip.getBoundingClientRect = () => ({ top: end.querySelector('.rows') ? 740 : 653 });
+  const slides = (el) => ['acc-slide', 'acc-slide-b'].filter((k) => el.classList.contains(k));
+  R.click('[data-act="toggle-lane"][data-v="end"]');
+  assert.equal(skip.style.getPropertyValue('--acc-dy'), '-87.0px');
+  const first = slides(skip);
+  assert.equal(first.length, 1);
+  assert.equal(slides(end).length, 0, '動いていない欄には付けない');
+  R.click('[data-act="toggle-lane"][data-v="end"]');
+  assert.equal(skip.style.getPropertyValue('--acc-dy'), '87.0px');
+  assert.notDeepEqual(slides(skip), first, '続けて押しても、初めから流れる');
+  await new Promise((r) => setTimeout(r, 450));
+  assert.equal(slides(skip).length, 0);
+  assert.equal(skip.style.getPropertyValue('--acc-dy'), '');
+  R.click('.chiprow [data-v="end"]');
+  assert.equal(slides(skip).length, 0);
+  R.stop();
+  const src = fs.readFileSync(path.join(__dirname, '..', 'js', 'views', 'list', 'filter.js'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'css', 'app.css'), 'utf8');
+  assert.equal(+/ACC_SLIDE_MS = (\d+)/.exec(src)[1], +/accSlide \.(\d+)s/.exec(css)[1] * 10);
+});
+
 test('起動の幕は、ガラスの用意を待ってから外す。用意が終わらなくても0.5秒で外し、止めたあとは動かさない', async () => {
   const R = await boot();
   /* jsdom ではガラスが描けないと分かった時点で、すぐ外す */

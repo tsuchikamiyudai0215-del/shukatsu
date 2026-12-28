@@ -25,7 +25,7 @@ function filter(el) {
   saveUi();
   /* 終了・見送りの欄は絞り込みで開け閉めが変わるので、変わったレーンだけを差し替える */
   const shut = (f) => (f === 'end' && !ui.endOpen) || (f === 'skip' && !ui.skipOpen);
-  const done = [prev, ui.filt].filter(shut).map((f) => syncCollapsibleLane(f));
+  const done = [prev, ui.filt].filter(shut).map((f) => syncCollapsibleLane(f, false));
   if (!done.every(Boolean)) renderAll();
   applyFilter();
 }

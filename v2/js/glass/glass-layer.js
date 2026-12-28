@@ -256,12 +256,17 @@ export function glassLayer(host, props = {}) {
         growY.v += NOD_KICK.y
       } else nod = NOD
     }
-    /** What this canvas carries to undo a pull's stretch of the host: its `scale`, and the point it is taken about. */
-    let unstretched = ''
-    let unstretchedAt = ''
+    // 就活ボード：広がりながら出る板の canvas に最後に書いた、広がる中心
+    let pivotAt = ''
     // 就活ボード：host の広がる中心（host の左上から）と、それを読んだときの大きさ
     let pivot = null
     const maxScale = () => 1 + (2 * MAX_GROW_PX) / Math.max(w, 1)
+    /** 就活ボード：つまみの乗る溝が、いまどれだけふくらんでいるか（横・縦）。すべるつまみ（glass-lens.js）も、これを読んで一緒にふくらむ */
+    const zoomNow = () => [Math.max(0.5, scale.x) * (view.pulled?.sx ?? 1), Math.max(0.5, scale.x) * (view.pulled?.sy ?? 1)]
+    let zoomed = '1 1'
+    if (even) host.glassZoom = zoomNow
+    /** 就活ボード：溝を押して離したあと、後ろの絵をこまめに写し直す終わりの時刻（ms） */
+    let freshUntil = 0
     const view            = {
       canvas,
       ctx,
@@ -273,6 +278,8 @@ export function glassLayer(host, props = {}) {
       // A button is pulled after the pointer that holds it (PULL); glass that holds still (a card) is not.
       pull: pull && swell,
       grow: 1,
+      // 就活ボード：ふくらむのはガラスだけ。host を拡大すると、上の文字まで大きくなってずれる
+      steady: true,
       step: (dt, still) => {
         if (still) {
           press.x = growX.x = growY.x = press.v = growX.v = growY.v = 0
@@ -282,7 +289,6 @@ export function glassLayer(host, props = {}) {
           nod = 0
           nodDue = false
           scale.x = 1
-          view.grow = 1
           if (colorT !== 1) view.dirty = true
           colorT = 1
           return false
@@ -301,8 +307,6 @@ export function glassLayer(host, props = {}) {
         const e = hasDroplet ? stepSpring(drop, apart ? 1 : 0, apart ? SPRINGS.dropletOut : SPRINGS.dropletIn, dt) : false
         closing = clamp(closing + (apart ? -1 : 1) * dt * 12)
         if (nodDue && (apart || drop.x < NOD_AT)) playNod()
-        // The engine writes the host's scale: this, times the stretch of a pull.
-        view.grow = scale.x
         const fading = 1 - colorT > 0.004
         colorT = fading ? colorT + (1 - colorT) * Math.min(1, dt * 14) : 1
         return a || b || c || d || e || nodding || nodDue || fading
@@ -390,11 +394,11 @@ export function glassLayer(host, props = {}) {
           }
           return null
         }
-        // The host itself is scaled; the glass inside the canvas is divided by that scale.
+        // 就活ボード：host は拡大しないので、押した・乗せた分は、ここでガラスの大きさにする
         const p = clamp(press.x, -0.12, 1.15)
-        const s = Math.max(0.5, scale.x)
-        const k = even ? 1 : lerp(1, Math.min(PRESS_SCALE, maxScale()), p) / s
-        const grow = even ? 0 : (h * HOVER_GROW) / s
+        const most1 = Math.min(PRESS_SCALE, maxScale())
+        const k = even ? Math.max(0.5, scale.x) : lerp(1, most1, p)
+        const grow = even ? 0 : h * HOVER_GROW
         const t = hasDroplet ? clamp(drop.x, 0, 1.06) : 0
         const pull = h * (1 + DROPLET_GAP) * t
         const hy = (h / 2) * k + grow * growY.x
@@ -404,10 +408,13 @@ export function glassLayer(host, props = {}) {
         const dropX = (w / 2 - h / 2) * k + grow * lerp(growX.x - growY.x, growX.x * 0.5, smooth(0, 0.15, t))
         // The canvas keeps 8px beside the glass and 10px above it, and more whenever the glass
         // swells past that (a push while it is already swollen): its end is never cut off.
-        const reach = Math.max((w / 2) * k + grow * growX.x, t > 0.001 ? dropX + hy : 0)
-        // A pull stretches the host. That stretch is undone on this canvas and drawn by the glass
-        // itself: it stays a pill with round ends, as long and as thin as the pull makes it, and
-        // bends what really lies behind it (not a picture of it, pulled out of shape with the host).
+        // 就活ボード：いちばんふくらんだ形の分を、初めから空けておく。動くあいだに canvas の大きさが変わると、毎コマ作り直しになって重い
+        const mostK = swell ? lerp(1, most1, 1.15) : k
+        const mostGrow = swell ? grow * 1.15 : grow * growX.x
+        const reach = Math.max((w / 2) * mostK + mostGrow, t > 0.001 ? dropX + hy : 0)
+        const reachY = Math.max((h / 2) * mostK + mostGrow, hy)
+        // A pull stretches the glass alone (the host is not scaled): it stays a pill with round ends,
+        // as long and as thin as the pull makes it, and bends what really lies behind it.
         const px = view.pulled?.sx ?? 1
         const py = view.pulled?.sy ?? 1
         // Room for the longest a pull can make it, taken once: a canvas that changed size on
@@ -421,7 +428,7 @@ export function glassLayer(host, props = {}) {
         const below = ((swell ? 22 : 22 * 0.5) * Math.max(0, tuned?.shadowOffset ?? 1) * 1.6 + softly) / DESIGN_HEIGHT
         const beside = cast && (tuned?.shadowSoftness ?? 1) > 1 ? Math.ceil((h * softly) / DESIGN_HEIGHT) + 8 : 0
         const padX = Math.max(8, Math.ceil(reach * (1 + most) - w / 2 + 2), beside)
-        const above = Math.max(10, Math.ceil(hy * (1 + most) - h / 2 + 2), Math.ceil(beside / 3))
+        const above = Math.max(10, Math.ceil(reachY * (1 + most) - h / 2 + 2), Math.ceil(beside / 3))
         // Below the glass the canvas keeps room for its drop shadow. Glass that casts none (a card:
         // its shadow is CSS) needs no more there than above it, and a canvas that much smaller is
         // that much less to paint, upload, shade and copy on every frame.
@@ -432,15 +439,21 @@ export function glassLayer(host, props = {}) {
           const [x, y] = getComputedStyle(host).transformOrigin.split(' ').map(parseFloat)
           pivot = { w, h, x: x >= 0 ? x : w / 2, y: y >= 0 ? y : h / 2 }
         }
-        const origin = pivot ? `${padX + pivot.x}px ${padTop + pivot.y}px` : `${padX + w / 2}px ${padTop + h / 2}px`
-        const undo = px === 1 && py === 1 ? '' : `${(1 / px).toFixed(6)} ${(1 / py).toFixed(6)}`
-        if (undo !== unstretched || ((undo || pivot) && origin !== unstretchedAt)) {
-          canvas.style.transformOrigin = unstretchedAt = origin
-          canvas.style.scale = unstretched = undo
+        const origin = pivot ? `${padX + pivot.x}px ${padTop + pivot.y}px` : ''
+        if (origin !== pivotAt) canvas.style.transformOrigin = pivotAt = origin
+        // 就活ボード：上に乗るつまみ（平らな板）も、溝と同じ割合でふくらませる（css/app.css の data-glass-highlight）
+        if (even) {
+          const zoom = zoomNow().map((v) => (Math.abs(v - 1) < 5e-4 ? '1' : v.toFixed(4))).join(' ')
+          if (zoom !== zoomed) {
+            zoomed = zoom
+            if (zoom === '1 1') host.style.removeProperty('--glass-zoom')
+            else host.style.setProperty('--glass-zoom', zoom)
+            host.glassZoomed?.()
+          }
         }
         const rect = host.getBoundingClientRect()
         const pc = clamp(press.x)
-        const unit = h / DESIGN_HEIGHT
+        const unit = (h / DESIGN_HEIGHT) * Math.max(0.5, scale.x)
         const bevel = lerp(DESIGN_HEIGHT * 0.42, 62, pc)
         // Square corners swell with the glass.
         const radius = corner === null ? 999 : corner * (hy / (h / 2))
@@ -609,7 +622,9 @@ export function glassLayer(host, props = {}) {
                   const closingOut = !!page.size && !!host.closest('.sheet.out, .gmenu.closing, .dlgwrap.out')
                   // 就活ボード：1px も動いていない（rides）ガラスが、押した膨らみ（moving）だけで
                   // 120ms ごとに drawDom を繰り返すのを防ぐ。背景変化は glass-measure / onScroll / テーマ変化で反映する
-                  const again = !closingOut && !!page.ctx && (page.stale || recoloured || (!holds && ((moved && !rides) || (aged && (!rides || page.passed) && !carried))))
+                  // タブを押すと後ろの一覧が入れ替わるので、離してしばらくは写し直す。あとでまとめて写すと、透けて見える絵が1コマで替わる
+                  const swapping = even && now < freshUntil && now - page.at > 40 && !carried
+                  const again = !closingOut && !!page.ctx && (page.stale || recoloured || swapping || (!holds && ((moved && !rides) || (aged && (!rides || page.passed) && !carried))))
                   clearTimeout(page.timer)
                   page.timer = 0
                   if (page.ctx && again) {
@@ -728,8 +743,8 @@ export function glassLayer(host, props = {}) {
             : undefined,
           screenX: rect.left + rect.width / 2,
           screenY: rect.top + rect.height / 2,
-          // The host's scale on screen (its own and its ancestors'), without a pull's stretch, which the canvas undoes.
-          scale: rect.width / Math.max(w * px, 1e-3),
+          // The host's scale on screen (its ancestors').
+          scale: rect.width / Math.max(w, 1e-3),
         }
       },
       drawn: () => {
@@ -739,7 +754,8 @@ export function glassLayer(host, props = {}) {
       },
       lost: () => {
         delete host.dataset.glassReady
-        view.grow = 1
+        zoomed = '1 1'
+        host.style.removeProperty('--glass-zoom')
       },
       // 就活ボード：このガラスが写さない上層（except）のスクロールを engine.js 側（drawAround）でも無視できるようにする
       ignoresScroll: except ? (box) => box.matches(except) || !!box.closest(except) : undefined,
@@ -805,6 +821,7 @@ export function glassLayer(host, props = {}) {
       engine.wake()
     }
     const onUp = () => {
+      if (pressed && even) freshUntil = performance.now() + 500
       pressed = false
       engine.wake()
     }
@@ -943,7 +960,8 @@ export function glassLayer(host, props = {}) {
       host.removeEventListener('pointerleave', onLeave)
       delete host.dataset.glassReady
       delete host.dataset.glassTone
-      canvas.style.scale = ''
+      host.style.removeProperty('--glass-zoom')
+      delete host.glassZoom
       pokeRef.current = null
       restyleRef.current = null
       nodRef.current = null

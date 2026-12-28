@@ -508,7 +508,10 @@ test('つまみ：止まったあとに色が変わって見えない', () => {
   assert.doesNotMatch(src, /engine\.light\(/);
   assert.ok(Number(/const ARRIVE = ([\d.]+)/.exec(src)[1]) >= 0.2);
   /* 半透明の板へは、1コマで入れ替えずに薄くしながら移す */
-  assert.match(src, /if \(!veil \|\| !canvas\.animate\) return stop\(\)/);
+  assert.match(src, /delay: veil \? MELT_WAIT : 0, duration: veil \? MELT : LAND/);
+  /* 透けていない板へも、光が消えるのを待たずに、目に見える動きが終わったところで薄くしながら渡す */
+  assert.match(src, /const near = !veil && !open && press\.x < 0\.02/);
+  assert.ok(Number(/const LAND = (\d+)/.exec(src)[1]) >= 150);
   /* 文字の色は押すたびに読む。付けた直後の黒を覚えたままだと、着いた文字が黒から白へ急に変わる */
   const down = src.slice(src.indexOf('const onDown ='), src.indexOf('const onKey ='));
   assert.ok(down.includes('readColor()') && down.indexOf('readColor()') < down.indexOf('start()'));
@@ -523,6 +526,44 @@ test('つまみの乗る溝：中身と同じ割合でふくらませ、つま�
   const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
   assert.match(read('js/ui/glass.js'), /bar: \(tint, extra\) => \(\{[^}]*even: true/);
   assert.match(read('js/glass/glass-layer.js'), /const grow = even \? 0 :/);
+  /* 溝は host を拡大せずに描くので、平らな板（CSS）と動くつまみ（glass-lens.js）も、同じ割合を受け取ってふくらむ */
+  assert.match(read('js/glass/glass-layer.js'), /if \(even\) host\.glassZoom = zoomNow/);
+  assert.match(read('css/app.css'), /\[data-glass-lens\] \[data-glass-highlight\]\{scale:var\(--glass-zoom,1\);transform-origin:var\(--glass-lens-at,50% 50%\)\}/);
+  assert.match(read('js/glass/glass-lens.js'), /hx \*= zx\r?\n\s*hy \*= zy/);
+});
+
+test('押したガラスがふくらんでも、上の文字と印の大きさは変えない', () => {
+  const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+  /* ふくらむのはガラスの絵だけ。host に scale を書くと、文字ごと大きくなる */
+  assert.match(read('js/glass/glass-layer.js'), /steady: true/);
+  assert.match(read('js/glass/engine.js'), /if \(!v\.steady\) host\.style\.scale = scaled/);
+  assert.match(read('css/app.css'), /\.glass-on \.tabbar \.ico:active\{transform:none\}/);
+  /* 中のボタンを押したとき、まわりの板は明るくしない。押し始めた要素で見分ける */
+  assert.match(read('js/glass/engine.js'), /const on = beam\.from instanceof Node/);
+});
+
+test('下のバーのつまみ：動き始めも、透けた楕円から1コマで入れ替えない', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../js/glass/glass-lens.js'), 'utf8');
+  assert.ok(Number(/const RISE = (\d+)/.exec(src)[1]) >= 100);
+  assert.match(src, /if \(!hl \|\| !veil \|\| !canvas\.animate\) return/);
+  /* 敷いた写しは、つまみの絵の中（曲げて見せる文字の下）には入れない */
+  assert.match(src, /el\.hasAttribute\('data-glass-ghost'\)\) return/);
+});
+
+test('下のバー：板を開くと薄くなって下がり、閉じると戻る。ガラスが付いても1コマで切り替えない', () => {
+  const css = fs.readFileSync(path.join(__dirname, '../css/app.css'), 'utf8');
+  assert.match(css, /\.tabbar\[data-glass-ready\]\{transition:opacity \.3s [^}]*transform \.4s/);
+  assert.doesNotMatch(/\.tabbar\.sheet-hidden\{([^}]*)\}/.exec(css)[1], /scale/);
+  /* 開いた瞬間に写す後ろの絵に、消える途中のバーを入れない。入れると、板の中にバーが残って見える */
+  const src = fs.readFileSync(path.join(__dirname, '../js/ui/glass.js'), 'utf8');
+  assert.match(src, /const paneExcept = \(\) => SHEET_EXCEPT \+[^\n]*#tabbar\.sheet-hidden/);
+  assert.match(src, /L2\(sheetSlack\(\), paneExcept\(\), true\)/);
+});
+
+test('出る動きは、終わったあとも値をつかみ続けない（both ではなく backwards）。消える動きと、開いたままの首だけは残す', () => {
+  const css = fs.readFileSync(path.join(__dirname, '../css/app.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const names = [...css.matchAll(/animation:([^;}]*)/g)].flatMap((m) => m[1].split(/,(?![^(]*\))/)).filter((a) => /\bboth\b/.test(a)).map((a) => a.trim().split(' ')[0]);
+  assert.deepEqual([...new Set(names)].sort(), ['accRowsOut', 'dlgOut', 'dlgShrink', 'dlgVeilOut', 'fneckBack', 'fneckSnap', 'menuOut', 'menuShrink', 'neckBack', 'neckSnap', 'veilStuck']);
 });
 
 test('下から出るカード：開くときも閉じるときも暗幕の色だけを変え、カードは薄くしない。片付けは動きが終わってから', () => {

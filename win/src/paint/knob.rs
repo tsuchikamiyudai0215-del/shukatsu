@@ -60,7 +60,11 @@ impl Page {
         let rest = if self.plates.get(&t.host).is_some_and(|p| p.clear()) { WHITE } else { MUTED };
         let mut copy: Vec<(Placed, [f32; 4], u32)> = Vec::new();
         // 横に送られて見えない項目は並びに入っていない。番号で数えるとずれるので、要素そのもので照らし合わせる
-        let chosen = self.choices(t.host).get(l.sel).copied().unwrap_or(0);
+        let all = self.choices(t.host);
+        let chosen = all.get(l.sel).copied().unwrap_or(0);
+        // 行き先でない項目のうち、つまみの中にくっきり重ねる物とその濃さ
+        let over: Vec<(u32, f32)> = all.iter().enumerate().map(|(i, id)| (*id, l.passing(i))).filter(|v| v.1 > 0.0).collect();
+        let veil = l.veil;
         for it in &t.items {
             for k in it.1..it.2 {
                 copy.push((pen.out.texts[k], pen.out.boxes[k], it.0));
@@ -68,6 +72,8 @@ impl Page {
                 if it.0 == chosen { let c = &mut pen.out.texts[k].color; if !tinted(*c) { *c = [rest[0], rest[1], rest[2], c[3]]; }
                     // 薄くなっていくつまみから下の文字が透けると、上の文字と重なって太く見える
                     if l.melting() { c[3] = 0.0; } }
+                // 楕円から移しているあいだは、元の項目も同じ。重ねている分だけ下を薄くする
+                if veil && let Some((_, a)) = over.iter().find(|v| v.0 == it.0) { pen.out.texts[k].color[3] *= 1.0 - a; }
             }
         }
         pen.cut();
@@ -87,5 +93,12 @@ impl Page {
         let (w, h) = (gl.size[0] * gl.at[2], gl.size[1] * gl.at[2]);
         let clip = [gl.at[0] - w, gl.at[1] - h, gl.at[0] + w, gl.at[1] + h];
         for (p, b, _) in copy.iter().filter(|c| c.2 == chosen) { pen.text(Placed { color: fade(p.color, frost), clip: clip_of(p.clip, clip), ..*p }, b[2] - b[0], b[3] - b[1]); }
+        for (id, a) in over {
+            // 選ばれていない色へもう変わり始めているので、つまみの中と同じ白で描く
+            for (p, b, _) in copy.iter().filter(|c| c.2 == id) {
+                let c = if tinted(p.color) { p.color } else { [1.0, 1.0, 1.0, p.color[3]] };
+                pen.text(Placed { color: fade(c, a), clip: clip_of(p.clip, clip), ..*p }, b[2] - b[0], b[3] - b[1]);
+            }
+        }
     }
 }
