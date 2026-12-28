@@ -13,5 +13,8 @@
 /* 2行に折り返すお知らせで、頭の点だけが1行目に取り残されないようにする */
 .glass-on #toast[data-tone][data-glass-ready]:not(.undo) .nbody{display:flex;align-items:baseline}
 
+/* 途中まで送ったカードの角。app.css は mask で切り抜いているが、ここでは範囲の丸さとして受け取り、カードを描くときに切る（page/place.rs の round） */
+.card > .add-in{clip-path:inset(0 12px round 18px)}
+
 /* 下のバーは全体を透かすので、選んでいない文字も白にする。灰色だと後ろの会社名にまぎれて読めない */
 .tabbar button{color:#fff}

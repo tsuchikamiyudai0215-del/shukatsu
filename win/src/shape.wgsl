@@ -12,7 +12,7 @@ struct Inst {
   @location(5) edge: vec4f,    // 縁の輪の色
   @location(6) shadow: vec4f,  // ぼかし, 下へのずれ, 濃さ, 縁の太さ
   @location(7) glow: vec4f,    // 押した所 x, y, 半径, 濃さ
-  @location(8) more: vec4f,    // 色のぼかしの始まりと終わり, 予備, 横向きか
+  @location(8) more: vec4f,    // 色のぼかしの始まりと終わり, 切り取る範囲の四隅の丸み, 横向きか
 };
 /// 線が内側へ薄れる深さ（px）。glass/mod.rs の HAIR_DEPTH と同じ
 const HAIR_DEPTH: f32 = 0.13;
@@ -76,6 +76,11 @@ fn over(top: vec4f, under: vec4f) -> vec4f { return top + under * (1.0 - top.a);
 
 @fragment fn fs(v: V) -> @location(0) vec4f {
   if (v.p.x < v.clip.x || v.p.y < v.clip.y || v.p.x > v.clip.z || v.p.y > v.clip.w) { discard; }
+  if (v.more.z <= 0.0) { return look(v); }
+  let port = (v.clip.zw - v.clip.xy) * 0.5;
+  return look(v) * clamp(0.5 - sd(v.p - v.clip.xy - port, port, min(v.more.z, min(port.x, port.y)), 2.0), 0.0, 1.0);
+}
+fn look(v: V) -> vec4f {
   let half = v.rect.zw * 0.5;
   let p = v.p - v.rect.xy - half;
   let r = min(v.shape.x, min(half.x, half.y));

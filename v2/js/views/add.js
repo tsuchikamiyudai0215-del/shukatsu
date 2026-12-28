@@ -38,7 +38,7 @@ export function openAdd() {
   const mypage = section('key', 'var(--n-8)', 'マイページ（任意）', html`<div class="ig-body"><div class="ilab">マイページURL</div><input class="f" id="nU" style="margin:0"><div class="ilab" style="margin-top:14px">ログインID</div><input class="f" id="nI" style="margin:0"><div class="ilab" style="margin-top:14px">ロゴ用ドメイン</div><input class="f" id="nD" placeholder="例：mitsubishicorp.com" style="margin:0"></div>`);
   const sel = section('flag', 'var(--go)', '選考', html`<div class="ig-body"><div class="ilab">段階</div>${selectBox({ id: 'nS', opts: html`${stageChoices().map((p) => html`<option${p === first ? html` selected` : ''}>${p}</option>`)}`, label: first, name: '段階' })}<div class="ilab" style="margin-top:14px">締切（任意）</div>${dtField('nDue', '', '23:59', false, { quick: 'due', optional: true })}</div>`);
   /* 中身は .add-in に入れて、スクロールはこの箱でする（板をスクロールさせると、ガラスが中身と一緒に動いて枠がずれる。app.css） */
-  showSheet(html`<div class="sheet"><div class="card" id="addCard"><div class="grab"></div><div class="add-in"><div style="font-size:22px;font-weight:700">選考を追加</div>${company}${mypage}${sel}<button class="big" style="background:var(--blue);color:#fff" data-act="add-company">追加する</button></div></div></div>`);
+  showSheet(html`<div class="sheet"><div class="card" id="addCard"><div class="grab"></div><div class="dhead" role="heading" aria-level="1">選考を追加</div><div class="add-in">${company}${mypage}${sel}<button class="big" style="background:var(--blue);color:#fff" data-act="add-company">追加する</button></div></div></div>`);
   clearTimeout(focusTimer);
   focusTimer = setTimeout(() => { focusTimer = 0; const el = document.getElementById('nC'); if (el) el.focus(); }, 80);
 }

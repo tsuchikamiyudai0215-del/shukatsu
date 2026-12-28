@@ -38,6 +38,8 @@ impl Shared {
 }
 pub struct Desk { shared: Arc<Shared>, window: isize, thread: Option<std::thread::JoinHandle<()>>, notes: Vec<ToastNotification> }
 
+/// アプリの印。iPhone は角を自分で丸く切り抜くが、Windows は四角いまま出すので、先に丸く切ったものを使う（exe の中の app.ico も同じ形）
+pub const MARK: &[u8] = include_bytes!("../mark.png");
 const CLASS: &str = "shukatsu-win-desk";
 /// アイコンからの知らせ・もう1つ開こうとしたときの知らせ・片付け
 const ICON: u32 = WM_APP + 1;
@@ -101,4 +103,18 @@ fn read(key: &str, name: &str) -> Option<String> {
     // SAFETY: 受け取る場所の大きさを渡し、書かれた長さだけを読む
     let r = unsafe { RegGetValueW(HKEY_CURRENT_USER, wide(key).as_ptr(), wide(name).as_ptr(), RRF_RT_REG_SZ, null_mut(), b.as_mut_ptr().cast(), &mut n) };
     (r == ERROR_SUCCESS).then(|| String::from_utf16_lossy(&b[..(n as usize / 2).saturating_sub(1)]))
+}
+
+#[cfg(test)]
+mod tests {
+    /// 四隅が透けていないと、タスクバーで黒い四角に見える
+    #[test]
+    fn 印の四隅は丸く切ってある() {
+        for b in [super::MARK, include_bytes!("../app.ico")] {
+            let i = image::load_from_memory(b).unwrap().into_rgba8();
+            let (w, h) = i.dimensions();
+            let a = |x: u32, y: u32| i.get_pixel(x, y)[3];
+            assert!([a(0, 0), a(w - 1, 0), a(0, h - 1), a(w - 1, h - 1)] == [0; 4] && [a(w / 2, 0), a(0, h / 2)] == [255; 2], "{w}");
+        }
+    }
 }

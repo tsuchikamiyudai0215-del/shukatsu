@@ -30,7 +30,7 @@ fn icon() -> HICON {
     // SAFETY: 渡すのは手元の PNG。Windows が写し取る
     unsafe {
         let n = icon_side(true);
-        let Ok(i) = image::load_from_memory(include_bytes!("../../../v2/icons/icon-192.png")) else { return null_mut() };
+        let Ok(i) = image::load_from_memory(super::MARK) else { return null_mut() };
         let mut png = Vec::new();
         if i.resize_exact(n, n, image::imageops::FilterType::Lanczos3).into_rgba8().write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).is_err() { return null_mut(); }
         CreateIconFromResourceEx(png.as_ptr(), png.len() as u32, 1, 0x30000, n as i32, n as i32, LR_DEFAULTCOLOR)

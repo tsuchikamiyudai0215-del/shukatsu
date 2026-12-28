@@ -357,6 +357,36 @@ test('透かす部品（溝・灰色のボタン）の濃さは、Windows 版と
   assert.deepEqual(theirs(win('plate.rs'), '_ => Plate::new\\(Look \\{'), [mine('BUTTON_TINT'), 0]);
 });
 
+test('溝を押したときの色・濃さと、灰色に戻すまでの時間は、Windows 版と同じ', () => {
+  const src = (f) => fs.readFileSync(path.join(__dirname, '../..', f), 'utf8');
+  const v2 = src('v2/js/ui/glass.js'), rs = src('win/src/glass/plate.rs');
+  const mine = (name) => Number(new RegExp('const ' + name + ' = ([\\d.]+);').exec(v2)[1]);
+  const theirs = (name) => Number(new RegExp('const ' + name + ': f32 = ([\\d.]+);').exec(rs)[1]);
+  const [, r, g, b, deep] = /const PRESSED: [^=]*= \(\[([\d.]+) \/ 255\.0, ([\d.]+) \/ 255\.0, ([\d.]+) \/ 255\.0\], ([\d.]+)\);/.exec(rs).map(Number);
+  const hex = /--press-tint:#([0-9A-F]{6})/i.exec(src('v2/css/app.css'))[1];
+  assert.deepEqual([r, g, b], hex.match(/../g).map((v) => parseInt(v, 16)));
+  assert.equal(deep, mine('PRESS_TINT'));
+  assert.equal(theirs('KEEP') * 1000, mine('PRESS_HOLD_MS'));
+  assert.equal(theirs('RETURN') * 1000, mine('PRESS_FADE_MS'));
+});
+
+test('途中まで送ったカード：見える範囲の四隅を、2つのアプリで同じ丸さに切る。見出しは送る箱の外に置く', () => {
+  const src = (f) => fs.readFileSync(path.join(__dirname, '../..', f), 'utf8').replace(/\r\n/g, '\n');
+  const css = src('v2/css/app.css');
+  const box = /\n\.card > \.add-in\{([^}]*)\}/.exec(css)[1];
+  const [, side, round] = /\n\.card > \.add-in\{clip-path:inset\(0 (\d+)px round (\d+)px\)\}/.exec(src('win/src/win.css')).map(Number);
+  const d = round * 2 + 'px';
+  assert.ok(box.includes('mask-size:' + Array(4).fill(d + ' ' + d).join(',') + ',calc(100% - ' + (side * 2 + round * 2) + 'px) 100%,100% calc(100% - ' + d + '),' + side + 'px 100%,' + side + 'px 100%;'));
+  assert.ok(box.includes('mask-position:left ' + side + 'px top 0,right ' + side + 'px top 0,left ' + side + 'px bottom 0,right ' + side + 'px bottom 0,'));
+  /* カードより丸いと、止まっているときに最初のカードの角を削る */
+  assert.ok(round < Number(/--r-in-sheet:(\d+)px;/.exec(css)[1]));
+  /* 見出しが箱の中にあると、丸い角で頭の文字が欠ける */
+  assert.match(src('v2/js/views/add.js'), /<div class="dhead"[^>]*>選考を追加<\/div><div class="add-in">/);
+  assert.match(src('v2/js/views/data/paint.js'), /<div class="dhead"[^>]*>[^`]*<\/div><div class="add-in/);
+  /* 右の板は、後ろが画面の地だけなので影を付けない（黒に近い地の上で、うっすら枠に見える） */
+  assert.match(css, /#side:not\(:has\(> \.card\)\)\{[^}]*box-shadow:var\(--hair\);/);
+});
+
 test('ぼかす板（板・一覧）と、お知らせ・更新中の札は、Windows 版と同じ数字で、同じ暗さに見える', async () => {
   const src = (f) => fs.readFileSync(path.join(__dirname, '../..', f), 'utf8');
   const v2 = src('v2/js/ui/glass.js'), rs = src('win/src/glass/pane.rs');

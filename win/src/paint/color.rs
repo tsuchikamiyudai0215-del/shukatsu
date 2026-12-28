@@ -2,7 +2,7 @@
 use crate::css::{Paint, Rgba, Shadow, Style, over};
 use crate::page::Look;
 
-pub(super) const PAGE: Rgba = [5.0 / 255.0, 5.0 / 255.0, 5.0 / 255.0, 1.0];
+pub const PAGE: Rgba = [5.0 / 255.0, 5.0 / 255.0, 5.0 / 255.0, 1.0];
 /// 選んだ項目の下の平らな板
 pub(super) const PICKED: Rgba = [64.0 / 255.0, 64.0 / 255.0, 64.0 / 255.0, 1.0];
 pub(super) const MUTED: Rgba = [163.0 / 255.0, 163.0 / 255.0, 163.0 / 255.0, 1.0];

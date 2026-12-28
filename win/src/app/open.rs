@@ -84,6 +84,7 @@ impl App {
             attrs = attrs.with_fullscreen(Some(Fullscreen::Borderless(m)));
         }
         let window = Arc::new(el.create_window(attrs).expect("窓を開けません"));
+        bar(hwnd(&window));
         let size = window.inner_size();
         let s = window.scale_factor() as f32;
         // GPU の準備を待つあいだに、実サイズでの並べ直しと文字の組み立てを済ませておく
@@ -132,8 +133,22 @@ impl App {
 /// 窓に出る小さい印と、タスクバーに出る大きい印。Windows に縮めさせると粗くなるので、使う大きさで渡す
 fn badge(small: bool) -> Option<winit::window::Icon> {
     let n = desk::icon_side(small);
-    let i = image::load_from_memory(include_bytes!("../../../v2/icons/icon-192.png")).ok()?.resize_exact(n, n, image::imageops::FilterType::Lanczos3).into_rgba8();
+    let i = image::load_from_memory(desk::MARK).ok()?.resize_exact(n, n, image::imageops::FilterType::Lanczos3).into_rgba8();
     winit::window::Icon::from_rgba(i.into_raw(), n, n).ok()
+}
+/// 窓の上の帯を画面の地と同じ黒にして、左の印と題名を出さない。帯と画面のあいだに境目が見えないようにする。
+/// 題名そのものは空にしない。タスクバーと窓の切り替えで、名前が出なくなる
+fn bar(h: isize) {
+    use windows_sys::Win32::Graphics::Dwm::{DWMWA_CAPTION_COLOR, DwmSetWindowAttribute};
+    use windows_sys::Win32::UI::Controls::{SetWindowThemeAttribute, WTA_NONCLIENT, WTA_OPTIONS, WTNCA_NODRAWCAPTION, WTNCA_NODRAWICON, WTNCA_NOSYSMENU};
+    let black = (crate::paint::PAGE[0] * 255.0).round() as u32 * 0x010101;
+    let off = WTNCA_NODRAWCAPTION | WTNCA_NODRAWICON | WTNCA_NOSYSMENU;
+    let o = WTA_OPTIONS { dwFlags: off, dwMask: off };
+    // SAFETY: 渡す値は呼び終わるまで生きていて、大きさも合っている。使えない Windows では、断られるだけで何も変わらない
+    unsafe {
+        DwmSetWindowAttribute(h as _, DWMWA_CAPTION_COLOR as u32, (&raw const black).cast(), size_of::<u32>() as u32);
+        SetWindowThemeAttribute(h as _, WTA_NONCLIENT, (&raw const o).cast(), size_of::<WTA_OPTIONS>() as u32);
+    }
 }
 /// 日本語入力の側の、変換の途中の文字を捨てさせる。欄にはもう入れてあるので、そのままだと、あとで確定したときにもう一度入る
 pub(super) fn drop_composition(w: &Window) {

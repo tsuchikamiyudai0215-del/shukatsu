@@ -22,6 +22,7 @@ use crate::gfx::{Scene, Shape};
 use crate::layout::What;
 use crate::page::{Op, Page};
 use crate::tree::{F_CRISP_SVG, F_TAB_OR_RADIO};
+pub use color::PAGE;
 use color::ViewLook;
 use pen::Pen;
 

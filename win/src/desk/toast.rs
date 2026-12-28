@@ -10,7 +10,7 @@ use windows::core::{HSTRING, IInspectable, Interface};
 /// 通知の差出人の名前と印を Windows に伝える。これが無いと通知が出ない
 pub(super) fn register(p: &Place) {
     let icon = p.dir.join("icon.png");
-    let png: &[u8] = include_bytes!("../../../v2/icons/icon-192.png");
+    let png = super::MARK;
     if std::fs::metadata(&icon).map_or(true, |m| m.len() != png.len() as u64) { let _ = std::fs::write(&icon, png); }
     let key = format!("Software\\Classes\\AppUserModelId\\{}", p.name);
     write(&key, "DisplayName", "就活");

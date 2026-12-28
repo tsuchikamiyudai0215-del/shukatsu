@@ -292,6 +292,30 @@ mod tests {
         p.paint(&mut scene);
         assert!(scene.shapes.iter().any(|s| s.edge[2] == 1.0 && s.edge[3] == 1.0 && s.rect[2] == b[2] && near(s.rect, 0.0)));
     }
+    /// 一直線に切ると、送っている途中のカードの角が四角く見える
+    #[test]
+    fn 途中まで送ったカードは見える範囲の四隅を丸く切る() {
+        let mut p = Page::new((390.0, 800.0), 1.0);
+        let (sheet, card, box_, ig) = (r#""class":"sheet is-active""#, r#""class":"card dataView""#, r#""class":"add-in""#, r#""class":"ig""#);
+        p.commit(&format!(r#"{{"n":[{},{},{},{},{},{},{{"i":5,"x":"同期"}}],"g":[],"f":0,"root":1}}"#, node(1, "html", "", "2"), node(2, "body", "", "3"), node(3, "div", sheet, "7"), node(7, "div", card, "4"), node(4, "div", box_, "6"), node(6, "div", ig, "5")));
+        p.ready();
+        film(&mut p, 90, |_| 0.0);
+        let b = p.rect_of(4).unwrap();
+        let mut scene = crate::gfx::Scene::default();
+        p.scene_dirty = true;
+        p.paint(&mut scene);
+        let cut: Vec<_> = scene.shapes.iter().filter(|s| s.more[2] > 0.0).collect();
+        // 左右は、影とスクロールのためにはみ出させた 12px の内側で切る
+        let want = [b[0] + 12.0, b[1], b[0] + b[2] - 12.0, b[1] + b[3]];
+        assert!(!cut.is_empty() && cut.iter().all(|s| s.more[2] == 18.0 && (0..4).all(|i| (s.clip[i] - want[i]).abs() < 0.6)), "{b:?}");
+    }
+    /// 後ろが画面の地だけの所に影を落とすと、黒に近い地の上で濃さが段になり、うっすら枠に見える
+    #[test]
+    fn 右の板には影を付けない() {
+        let mut scene = crate::gfx::Scene::default();
+        let mut dark = |outer: &str| { let mut p = page(outer, "div", r#""class":"card""#); film(&mut p, 90, |_| 0.0); p.scene_dirty = true; p.paint(&mut scene); scene.shapes.iter().filter(|s| s.shadow[2] > 0.0).count() };
+        assert_eq!((dark(r#""id":"side""#), dark(r#""class":"sheet is-active""#)), (0, 1));
+    }
     #[test]
     fn 検索のしずくは少しずつ芽吹く() {
         let mut p = page(r#""class":"qfield""#, "button", r#""class":"qbud","aria-pressed":"false""#);

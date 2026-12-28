@@ -20,7 +20,8 @@ impl Page {
         // 右の板は、画面の地の上に置いてあるだけの板。後ろに何も来ない
         let side = k == Kind::Pane && self.tree.up(id, |n| n.has_flag(F_SIDE)).is_some();
         let whole = pen.snap(g.r, g.k == [1.0; 2]);
-        if matches!(k, Kind::Pane | Kind::Menu | Kind::Toast) {
+        // 右の板には影を付けない。後ろは画面の地だけなので、黒に近い地の上で影の濃さが段になり、うっすら枠に見える
+        if matches!(k, Kind::Pane | Kind::Menu | Kind::Toast) && !side {
             // 影は、板より少し小さい四角を下へずらしてぼかす
             let r = [whole[0] + 10.0 * s, whole[1] + 10.0 * s, whole[2] - 20.0 * s, whole[3] - 20.0 * s];
             pen.shape(Shape { rect: r, clip: [-1e5, -1e5, 1e5, 1e5], shape: [radius * s, n, 0.0, 0.0], shadow: [if k == Kind::Toast { 28.0 } else { 56.0 } * s, 20.0 * s, 0.8 * g.alpha, 0.0], more: [0.0, 1.0, 0.0, 0.0], ..blank() });

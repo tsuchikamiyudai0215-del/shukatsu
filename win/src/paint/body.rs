@@ -66,6 +66,8 @@ impl Page {
             t.fills.extend(layers.iter().copied());
             if on && !self.lenses.get(&t.host).is_some_and(|l| l.moving()) { layers.clear(); }
         }
+        // 途中まで送ったカードは、見える範囲の端で一直線に切れる。そのままだと角が四角く見えるので、範囲の四隅を丸く切る
+        if let Some((q, r)) = g.round { for l in layers.iter_mut().filter(|l| l.clip == clip) { (l.clip, l.more[2]) = (q.map(|v| v * s), r * s); } }
         for &l in &layers { pen.shape(l); }
         pen.layers = layers;
         if !even || st.dotted { lines(pen, st, look, at, even); }

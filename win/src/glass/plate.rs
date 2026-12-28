@@ -14,31 +14,34 @@ use crate::gfx::Glass;
 pub struct Look { pub color: [f32; 3], pub tint: f32, pub blur: f32, pub line: f32, pub glow: f32, pub crisp: bool, pub band: f32 }
 /// つまみの乗る溝（下のタブバー・上の区分・詳細のタブ）の色と濃さ。縁の線がほぼ無いので、地と同じ黒だと形が見えない
 const TRACK: Look = Look { color: [22.0 / 255.0; 3], tint: 0.73, blur: 0.0, line: HAIR, glow: 0.99, crisp: false, band: 0.0 };
+/// 溝を押しているあいだの色と濃さ。黒に近い紺に沈めて、青紫の光を引き立たせる（v2 の --press-tint・PRESS_TINT と同じ）
+const PRESSED: ([f32; 3], f32) = ([1.0 / 255.0, 1.0 / 255.0, 4.0 / 255.0], 0.94);
 /// 下のタブバー。ぼかさずに、後ろを一律に暗くして文字を読ませる（iPhone のバーと同じ。後ろの明るさは約27%残る）。
 /// 地が灰色なので、光はほぼ紺だけから作る。灰色を混ぜると、青紫が白っぽくなる
-pub fn tabbar() -> Plate { Plate::new(Look { crisp: true, ..TRACK }, None) }
+pub fn tabbar() -> Plate { Plate::new(Look { crisp: true, ..TRACK }, true) }
 /// 上の区分と同じ溝。詳細のタブに使う。ぼかさずに透かし、下をくぐる中身は暗くして文字を読ませる
-pub fn tabs() -> Plate { Plate::new(TRACK, None) }
+pub fn tabs() -> Plate { Plate::new(TRACK, true) }
 /// アカウントの丸いボタン。隣の区分の溝と同じ色と濃さで透かす。ふつうのボタンの灰色だと、並んだときにここだけ透けていない板に見える
-pub fn acct() -> Plate { Plate::new(Look { glow: 0.0, ..TRACK }, None) }
+pub fn acct() -> Plate { Plate::new(Look { glow: 0.0, ..TRACK }, false) }
 /// 部品の種類ごとの板
 pub fn plate_for(k: crate::tree::Kind) -> Plate {
     use crate::tree::Kind;
     match k {
-        Kind::Bar => Plate::new(TRACK, None),
-        Kind::Knob => Plate::new(Look { color: [0.95; 3], tint: 0.86, blur: 6.0, line: 0.0, glow: 0.0, crisp: false, band: 0.58 }, None),
-        _ => Plate::new(Look { color: [58.0 / 255.0; 3], tint: 0.35, blur: 0.0, line: HAIR, glow: 0.0, crisp: false, band: 0.0 }, None),
+        Kind::Bar => Plate::new(TRACK, true),
+        Kind::Knob => Plate::new(Look { color: [0.95; 3], tint: 0.86, blur: 6.0, line: 0.0, glow: 0.0, crisp: false, band: 0.58 }, false),
+        _ => Plate::new(Look { color: [58.0 / 255.0; 3], tint: 0.35, blur: 0.0, line: HAIR, glow: 0.0, crisp: false, band: 0.0 }, false),
     }
 }
 
-/// 離してから、元の濃さに戻るまでの秒数
+/// 離してから、沈めた色を保つ秒数と、そのあと元の灰色に戻すのにかける秒数。光が残っているうちに戻すと、溝が白っぽく見える
+const KEEP: f32 = 0.9;
 const RETURN: f32 = 0.7;
 
 /// ふくらむ板（タブバー・区分の切り替え・丸いボタン）
 pub struct Plate {
     look: Look,
-    /// 押しているあいだだけ濃くする値。無ければ濃さは変えない
-    deep: Option<f32>,
+    /// 押しているあいだ、暗い紺に沈めるか（つまみの乗る溝だけ）
+    deep: bool,
     /// 離してからの秒数。押しているあいだはマイナス
     since: f32,
     press: Spring,
@@ -58,7 +61,7 @@ pub struct Plate {
     pub rect: [f32; 4],
 }
 impl Plate {
-    pub fn new(look: Look, deep: Option<f32>) -> Self {
+    pub fn new(look: Look, deep: bool) -> Self {
         Self { look, deep, since: 99.0, press: Spring::default(), grow_x: Spring::default(), grow_y: Spring::default(), scale: Spring::at(1.0),
             flash: Flash::default(), light: Light::default(), held: false, still: false, even: false, drop: None, rect: [0.0, 0.0, 10.0, 10.0] }
     }
@@ -88,16 +91,16 @@ impl Plate {
         busy |= self.scale.step(to, PRESS, dt);
         busy |= self.flash.step(dt);
         busy |= self.light.step(dt);
-        if self.deep.is_some() && self.since >= 0.0 && self.since < RETURN { self.since += dt; busy = true; }
+        if self.deep && (0.0..KEEP + RETURN).contains(&self.since) { self.since += dt; busy = true; }
         busy
     }
-    /// 離したら、ゆっくり元の濃さに戻す
-    fn tint(&self) -> f32 {
-        let Some(deep) = self.deep else { return self.look.tint };
-        if self.since < 0.0 { return deep; }
-        let t = (self.since / RETURN).clamp(0.0, 1.0);
-        let e = if t < 0.5 { 2.0 * t * t } else { 1.0 - (2.0 - 2.0 * t).powi(2) * 0.5 };
-        lerp(deep, self.look.tint, e)
+    /// いまの板の色と濃さ。離したら、しばらく保ってから、ゆっくり元に戻す
+    fn tint(&self) -> [f32; 4] {
+        let t = ((self.since - KEEP) / RETURN).clamp(0.0, 1.0);
+        let back = if t < 0.5 { 2.0 * t * t } else { 1.0 - (2.0 - 2.0 * t).powi(2) * 0.5 };
+        let k = if self.deep { 1.0 - back } else { 0.0 };
+        let ([r, g, b], (to, deep)) = (self.look.color, PRESSED);
+        [lerp(r, to[0], k), lerp(g, to[1], k), lerp(b, to[2], k), lerp(self.look.tint, deep, k)]
     }
     /// 上に乗っている文字やつまみも、板と一緒にこの割合でふくらむ
     pub fn zoom(&self) -> f32 { self.scale.x.max(0.5) }
@@ -125,7 +128,7 @@ impl Plate {
         let u = |px: f32| px / unit;
         let tint = self.tint();
         let hair = self.look.line > 0.0;
-        let clear = if hair { 0.0 } else { ((1.0 - tint) / 0.4).clamp(0.0, 1.0) };
+        let clear = if hair { 0.0 } else { ((1.0 - tint[3]) / 0.4).clamp(0.0, 1.0) };
         let reach = (h * 0.55).clamp(24.0, 96.0);
         let (cx, cy) = ((x + w * 0.5) * s, (y + h * 0.5) * s);
         let g = self.flash.value();
@@ -142,14 +145,14 @@ impl Plate {
             size: [u(hx), u(hy), u(hx.min(hy) - 0.5), 0.0],
             bend: [lerp(72.0, 60.0, pc), 0.0, 0.26, 1.6],
             blur: [0.35, 2.2, u(self.look.blur), 1.0],
-            tint: [self.look.color[0], self.look.color[1], self.look.color[2], tint],
+            tint,
             surface: [5.0 / 255.0, 5.0 / 255.0, 5.0 / 255.0, 1.0],
             depth: [lerp(120.0 * 0.42, 62.0, pc), 0.35, 1.0, 1.0],
             rim: [if hair { 0.0 } else { 0.95 }, 1.0, 0.04, 0.1],
             top: [0.3, 0.02, 0.08, 0.0],
             shadow: [0.12 * lerp(0.55, 1.0, pc), 34.0 * lerp(0.6, 1.0, pc), 22.0 * lerp(0.5, 1.0, pc), if hair { 1.0 } else { 0.0 }],
             line: [u(HAIR_DEPTH), self.look.line, 0.0, 0.0],
-            aim: ptr.aim(cx, cy, tint),
+            aim: ptr.aim(cx, cy, tint[3]),
             mirror: [clear, clear, (self.look.band * u(hx.min(hy).min(reach))).max(1.0), u(reach)],
             extra: [u(reach), 0.0, 0.0, self.look.glow],
             glow: [u(g[0]), u(g[1]), u(g[2]), g[3]],
@@ -183,6 +186,35 @@ mod tests {
             assert!(g.tint[3] > 0.6 && g.tint[0] > 0.08, "線がほぼ無いので、板の灰色で形を見せる");
         }
         assert_eq!(chosen([0.0, 0.0, 88.0, 37.0], 1.0).blur[2], 0.0);
+    }
+    #[test]
+    fn 溝は押すと暗い紺に沈み離してしばらくしてから灰色に戻る() {
+        let tint = |p: &Plate| p.glass(1.0, Pointer { x: 0.0, y: 0.0, mix: 0.0 }).tint;
+        for mut p in [tabbar(), tabs(), plate_for(crate::tree::Kind::Bar)] {
+            p.rect = [0.0, 0.0, 320.0, 47.0];
+            let rest = tint(&p);
+            let run = |p: &mut Plate, t: f32| for _ in 0..(t * 120.0).round() as u32 { p.step(false, 1.0 / 120.0); };
+            p.down(100.0, 20.0, true);
+            run(&mut p, 0.1);
+            assert!(tint(&p)[0] < 0.01 && tint(&p)[3] == PRESSED.1);
+            p.up();
+            run(&mut p, KEEP - 0.05);
+            assert!(tint(&p)[0] < 0.01, "光が残っているうちは戻さない");
+            // 戻すときは、1コマで色を変えない
+            let mut last = tint(&p);
+            for _ in 0..((RETURN + 0.1) * 120.0) as u32 {
+                p.step(false, 1.0 / 120.0);
+                let now = tint(&p);
+                assert!(now[0] >= last[0] && now[0] - last[0] < 0.003);
+                last = now;
+            }
+            assert_eq!(tint(&p), rest);
+        }
+        // 溝でない板は、押しても色を変えない
+        let mut b = plate_for(crate::tree::Kind::Button);
+        let rest = tint(&b);
+        b.down(5.0, 5.0, true);
+        assert_eq!(tint(&b), rest);
     }
     #[test]
     fn アカウントのボタンは隣の溝と同じ濃さ() {

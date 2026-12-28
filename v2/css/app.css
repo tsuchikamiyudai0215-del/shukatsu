@@ -1013,14 +1013,24 @@ body.kb-open .card{height:auto;max-height:calc(100dvh - var(--kb,0px) - 40px)}
  * 追加の画面は中身の高さに合わせ、キーボードが出たらその上に収めて、会社名の候補を見えるようにする。
  * スクロールは中の箱（.add-in）でする。板そのものをスクロールさせると、ガラス（板の子の canvas）が中身と一緒に上へ動き、
  * 枠の下の端が途中の欄に来て、その下とボタンが枠の外に出る。中の箱は左右と下に少しはみ出させて、
- * スクロールバーを板の端の近くに置き、ボタンの影が箱の端で切れないようにする
+ * スクロールバーを板の端の近くに置き、ボタンの影が箱の端で切れないようにする。
+ * 途中まで送ったカードは箱の上と下の端で一直線に切れるので、見える範囲の四隅を、カードと同じ丸さに切り抜いておく（mask）。
+ * 左右のはみ出し（12px）は切らない。止まっているときに最初のカードの角を削らないよう、丸さはカードよりほんの少しだけ小さい。
+ * 上の端はカードの始まる高さにそろえる。見出しは箱の外に置いて動かさない
  */
 #addCard{height:auto;max-height:88dvh}
 .card > .add-in{flex:1 1 auto;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;
-  margin:0 -12px -8px;padding:0 12px 8px}
-/* アカウントは長いので、詳細と同じく下の端まで中身を流す。見出しと × は動かさない */
-.card.dataView{padding-bottom:0}
-.dataView > .add-in{margin-bottom:0;padding-bottom:calc(24px + env(safe-area-inset-bottom))}
+  margin:14px -12px -8px;padding:0 12px 8px;
+  --cut:radial-gradient(farthest-side,#000 calc(100% - .5px),transparent);--full:linear-gradient(#000,#000);
+  mask-image:var(--cut),var(--cut),var(--cut),var(--cut),var(--full),var(--full),var(--full),var(--full);
+  mask-repeat:no-repeat;
+  mask-size:36px 36px,36px 36px,36px 36px,36px 36px,calc(100% - 60px) 100%,100% calc(100% - 36px),12px 100%,12px 100%;
+  mask-position:left 12px top 0,right 12px top 0,left 12px bottom 0,right 12px bottom 0,center,center,left,right}
+.card > .add-in > :first-child{margin-top:0}
+#addCard > .dhead{padding:0}
+/* アカウントは長いので、下も左右と同じ余白だけ残して中身を流す（板の角と、中のカードの角の中心がそろう） */
+.card.dataView{padding-bottom:var(--pad-sheet)}
+.dataView > .add-in{margin-bottom:0;padding-bottom:0}
 .dhead{flex:0 0 auto;padding:0 44px 4px 0;font-size:22px;font-weight:700;outline:none}
 body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 /* 詳細などを開いても、後ろの一覧は縮めない（暗幕で暗くするだけ）。影の付いたタイルが並ぶ一覧全体を毎フレーム縮めると、
@@ -1074,9 +1084,10 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
   #side > .card[data-glass-ready]{overflow:visible}
   /* 下の余白はスクロールする欄に持たせ、欄をカードの下の端まで伸ばす（途中で水平に切れて見えないように） */
   #side .tab-pane{padding-bottom:calc(32px + 24px);border-radius:0 0 var(--r-in-sheet) var(--r-in-sheet)}
-  /* 会社を選ぶ前（#sideEmpty）は .card が無いので、#side に板を残す */
+  /* 会社を選ぶ前（#sideEmpty）は .card が無いので、#side に板を残す。
+     影は付けない。後ろは画面の地だけなので、黒に近い地の上で影の濃さが段になり、うっすら枠に見える */
   #side:not(:has(> .card)){background:var(--panel) padding-box;border:1px solid transparent;
-    border-radius:var(--r-widget);box-shadow:var(--hair),var(--glass-drop-lg);padding:22px 20px 24px;overflow:hidden}
+    border-radius:var(--r-widget);box-shadow:var(--hair);padding:22px 20px 24px;overflow:hidden}
   #side .grab{display:none}
   /* 最初の画面では選ぶ会社がまだ無いので、右の空の板は出さない */
   body:has(.setup) #side{display:none}

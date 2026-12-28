@@ -18,6 +18,9 @@ pub struct Geo {
     kid_clip: [f32; 4],
     /// いちばん近い「送れる箱」の上と下。貼り付く見出しの基準
     port: [f32; 2],
+    /// 途中まで送った物の角を丸く切る範囲（左, 上, 右, 下）と、その丸さ。送れる箱のすぐ中の物だけが持つ
+    pub round: Option<([f32; 4], f32)>,
+    kid_round: Option<([f32; 4], f32)>,
     /// チップを並べた箱
     pub chips: bool,
     /// 上の端で薄れて消える箱の中：消えきる y・はっきり見える y（窓の位置）・薄くする強さ
@@ -26,7 +29,7 @@ pub struct Geo {
     pub keep: bool,
 }
 impl Geo {
-    pub(super) fn window(w: f32, h: f32) -> Self { let c = [0.0, 0.0, w, h]; Geo { r: c, k: [1.0; 2], alpha: 1.0, clip: c, rot: 0.0, map: [1.0, 1.0, 0.0, 0.0], kid_clip: c, port: [0.0, h], chips: false, top: None, keep: false } }
+    pub(super) fn window(w: f32, h: f32) -> Self { let c = [0.0, 0.0, w, h]; Geo { r: c, k: [1.0; 2], alpha: 1.0, clip: c, rot: 0.0, map: [1.0, 1.0, 0.0, 0.0], kid_clip: c, port: [0.0, h], round: None, kid_round: None, chips: false, top: None, keep: false } }
     pub fn seen(&self) -> bool { self.alpha > 0.004 && self.clip[2] > self.clip[0] && self.clip[3] > self.clip[1] }
 }
 
@@ -90,7 +93,7 @@ impl Page {
             let alpha = if c.pseudo == 1 && c.node == stuck && c.style.z.is_some_and(|z| z < 0) { alpha * veil } else { alpha };
             let r = [x, y, w * kx, h * ky];
             let clip = if c.base == NONE && c.parent != NONE { win.clip } else { b.kid_clip };
-            let mut g = Geo { r, k: [kx, ky], alpha: p.alpha * alpha.clamp(0.0, 1.0), clip, rot: xf.rot + p.rot, map: held.unwrap_or([kx, ky, x, y]), kid_clip: clip, port: p.port, chips: p.chips || c.pseudo == 0 && c.node_flags & F_CHIPTRACK != 0, top: if c.base == NONE { None } else { p.top }, keep: p.keep || look.is_some_and(|l| l.shown && !st.shown) };
+            let mut g = Geo { r, k: [kx, ky], alpha: p.alpha * alpha.clamp(0.0, 1.0), clip, rot: xf.rot + p.rot, map: held.unwrap_or([kx, ky, x, y]), kid_clip: clip, port: p.port, round: if c.base == NONE { None } else { b.kid_round }, kid_round: if c.base == NONE { None } else { b.kid_round }, chips: p.chips || c.pseudo == 0 && c.node_flags & F_CHIPTRACK != 0, top: if c.base == NONE { None } else { p.top }, keep: p.keep || look.is_some_and(|l| l.shown && !st.shown) };
             // まだ小さい板から、中身がはみ出して見えないようにする
             if held.is_some() { g.kid_clip = clip_of(clip, [r[0], r[1], r[0] + r[2], r[1] + r[3]]); }
             if i > 0 && st.over != [Flow::Visible; 2] { self.frame(&mut g, c, roll); }
@@ -107,6 +110,8 @@ impl Page {
         let inner = [x + e[3] * kx, y + e[0] * ky, x + r[2] - e[1] * kx, y + r[3] - e[2] * ky];
         if st.over[0] != Flow::Visible { (g.kid_clip[0], g.kid_clip[2]) = (g.kid_clip[0].max(inner[0]), g.kid_clip[2].min(inner[2])); }
         if st.over[1] != Flow::Visible { (g.kid_clip[1], g.kid_clip[3]) = (g.kid_clip[1].max(inner[1]), g.kid_clip[3].min(inner[3])); g.port = [inner[1] + st.pad[0].of(c.r[2]) * ky, inner[3] - st.pad[2].of(c.r[2]) * ky]; }
+        // 中のもう1つの箱で切られる物は、角から離れているので丸めなくてよい
+        g.kid_round = st.port.map(|[r, side]| (clip_of(g.kid_clip, [x + side * kx, y, x + g.r[2] - side * kx, y + g.r[3]]), r * ky));
         // 上へ送ってある分だけ薄くする。先頭まで戻っているときは、何も隠れていないので薄くしない
         let (none, full) = (st.fade[1].0.of(h) * ky, st.fade[1].1.of(h) * ky);
         let much = (roll[1] / 16.0).clamp(0.0, 1.0);

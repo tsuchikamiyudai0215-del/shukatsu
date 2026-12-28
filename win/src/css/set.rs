@@ -120,6 +120,7 @@ fn paint(s: &mut Style, name: &str, v: &str, cx: &Cx) -> bool {
         "text-shadow" => s.text_shadow = (|| { let w = words(v); Some((px(w.get(1)?, cx)?, color(w.last()?, cx)?)) })(),
         "filter" => s.blur = inner(v, "blur").and_then(|x| px(x, cx)).unwrap_or(0.0),
         "visibility" => s.shown = v != "hidden",
+        "clip-path" => s.port = inner(v, "inset").and_then(|x| { let (at, r) = x.split_once(" round ")?; Some([px(r.trim(), cx)?, px(words(at).get(1)?, cx)?]) }),
         "mask-image" => if let Some(Paint::Linear(a, st)) = gradient(v, cx) {
             // 透明→濃い、の並びを「端からどこまで薄いか」に直す
             let rev = |l: Len| Len { px: -l.px, pct: 1.0 - l.pct, auto: false };

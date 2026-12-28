@@ -86,6 +86,8 @@ pub struct Style {
     pub cursor: Cursor, pub hits: bool, pub shown: bool, pub content: Option<String>,
     /// 端の薄れ：左, 上, 右, 下 の（完全に消える位置, 濃くなる位置）
     pub fade: [(Len, Len); 4],
+    /// 送れる箱の、見える範囲の四隅の丸さと、左右の内側へ寄せる幅（clip-path:inset(0 横 round 丸さ)）
+    pub port: Option<[f32; 2]>,
     pub outline: (f32, f32, Rgba), pub snap: bool,
     /// 線を描き足していく絵の、破線の長さとずれ（stroke-dasharray・stroke-dashoffset）
     pub dash: [f32; 2],
@@ -107,7 +109,7 @@ impl Default for Style {
             apart: false, z: None, isolate: false, opacity: 1.0, xf: Xf::default(), zoom: 1.0, origin: [Len { pct: 0.5, ..Len::ZERO }; 2],
             bg_in: false, color: [1.0; 4], bg: Vec::new(), shadow: Vec::new(), text_shadow: None, blur: 0.0,
             mono: false, size: 16.0, weight: 400, lh: None, track: 0.0, text_align: Align::Start, white: White::Normal, dots: false, any_break: false,
-            cursor: Cursor::Default, hits: true, shown: true, content: None, fade: [(Len::ZERO, Len::ZERO); 4], outline: (0.0, 0.0, clear), snap: false, dash: [0.0; 2], sheen: None, sheen_at: 0.0,
+            cursor: Cursor::Default, hits: true, shown: true, content: None, fade: [(Len::ZERO, Len::ZERO); 4], port: None, outline: (0.0, 0.0, clear), snap: false, dash: [0.0; 2], sheen: None, sheen_at: 0.0,
             moves: Default::default(), plays: Default::default(), vars: Default::default(),
         }
     }
