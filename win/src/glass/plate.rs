@@ -17,7 +17,7 @@ const TRACK: Look = Look { color: [22.0 / 255.0; 3], tint: 0.73, blur: 0.0, line
 /// 下のタブバー。ぼかさずに、後ろを一律に暗くして文字を読ませる（iPhone のバーと同じ。後ろの明るさは約27%残る）。
 /// 地が灰色なので、光はほぼ紺だけから作る。灰色を混ぜると、青紫が白っぽくなる
 pub fn tabbar() -> Plate { Plate::new(Look { crisp: true, ..TRACK }, None) }
-/// 詳細のタブ。中身が下をくぐるので、文字が重なって読めなくならないようによくぼかす
+/// 上の区分と同じ溝。詳細のタブに使う。ぼかさずに透かし、下をくぐる中身は暗くして文字を読ませる
 pub fn tabs() -> Plate { Plate::new(TRACK, None) }
 /// アカウントの丸いボタン。隣の区分の溝と同じ色と濃さで透かす。ふつうのボタンの灰色だと、並んだときにここだけ透けていない板に見える
 pub fn acct() -> Plate { Plate::new(Look { glow: 0.0, ..TRACK }, None) }
