@@ -983,6 +983,8 @@ input[type="date"],input[type="time"]{
 :where(button,a,summary,select,input,textarea,[tabindex],[role="tab"],[role="radio"]):focus-visible{
   outline:2px solid var(--focus-ring);outline-offset:2px}
 :where(button,a,summary,select,input,textarea,[tabindex]):focus:not(:focus-visible){outline:none}
+/* 指やマウスで開いた小窓・一覧・リールが、中の部品を先に選んでおくときは、輪を出さない（印は js/app/events.js） */
+:root[data-by-hand] :focus-visible:not(input,textarea){outline:none}
 /* 溝の中のタブ・チップは、外に出すと溝や横に流れる列に切られるので内側に描く（内側の輪は外より小さく、角の中心がそろう） */
 :where(.seg,.tabbar,.chiptrack,.tabseg,.ig,.btngroup) :focus-visible{outline-offset:-2px}
 /* ガラスのスイッチは input が透明で上に重なっているので、包みの方に輪を出す */
@@ -990,7 +992,7 @@ input[type="date"],input[type="time"]{
 /* 入力欄は、ふだんの青い縁で選んでいるのが分かるので、輪は重ねない */
 .f:not(button):focus-visible,.spotbox input:focus-visible{outline:none}
 /* ガラスでない部品は、輪の外にうっすら光をにじませる（ガラスの部品は box-shadow を消されるので輪だけ） */
-:where(.row,.coRow,.stripitem,.hero,.gh,.acct,.big,.sideclose,.chiprow button):not([data-glass-ready]):focus-visible{
+:where(:root:not([data-by-hand])) :where(.row,.coRow,.stripitem,.hero,.gh,.acct,.big,.sideclose,.chiprow button):not([data-glass-ready]):focus-visible{
   box-shadow:0 0 0 5px var(--focus-glow)}
 
 #side{display:none}
@@ -1464,8 +1466,9 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
   border-radius:var(--r-input);background:none;color:var(--text);font-size:14px;text-align:left;cursor:pointer;
   transition:background .14s var(--ease)}
 .gopt > span{flex:1 1 auto;min-width:0}
-.gopt:hover,.gopt:focus-visible{background:rgba(255,255,255,.1)}
-.gopt:focus-visible{outline:none;box-shadow:inset 0 0 0 2px var(--focus-ring)}
+.gopt:hover,:where(:root:not([data-by-hand])) .gopt:focus-visible{background:rgba(255,255,255,.1)}
+.gopt:focus-visible{outline:none}
+:where(:root:not([data-by-hand])) .gopt:focus-visible{box-shadow:inset 0 0 0 2px var(--focus-ring)}
 .gopt:active{background:rgba(255,255,255,.16)}
 .gopt-ck{flex:0 0 auto;color:var(--blue);opacity:0}
 .gopt[aria-selected="true"]{font-weight:var(--w-semibold)}

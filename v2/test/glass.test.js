@@ -457,6 +457,9 @@ test('見た目の土台：面の色は無彩色の段、重なりは6段の変�
   assert.match(css, /\.cd,[^{]*\{font-variant-numeric:tabular-nums\}/);
   /* キーボードで選んだ所の輪がある */
   assert.match(css, /:focus-visible\{\s*outline:2px solid var\(--focus-ring\)/);
+  /* 指で開いたときは出さない。iPhone では、小窓のつまみ・一覧の項目・リールに、押していないのに白い輪が出る */
+  assert.match(css, /:root\[data-by-hand\] :focus-visible:not\(input,textarea\)\{outline:none\}/);
+  for (const m of css.matchAll(/([^{}]*:focus-visible)\{[^}]*box-shadow:[^}]*--focus/g)) assert.match(m[1], /:root:not\(\[data-by-hand\]\)/, m[1]);
 });
 
 test('つまみ：ふつうに押したくらいでは長押しと見なさず、いつも元の所からすべる', () => {

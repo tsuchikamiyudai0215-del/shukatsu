@@ -112,7 +112,15 @@ function onToggle(e) {
 /* ロゴの画像だけを拾う */
 const onLogo = (fn) => (e) => { if (e.target.tagName === 'IMG' && e.target.closest('.logo')) fn(e.target); };
 
+/*
+ * 最後の操作が指かマウスなら、<html> に印（data-by-hand）を付ける。印があるあいだは、選んだ所の光の輪を出さない（app.css。Windows 版も同じ決まり）。
+ * iPhone はボタンを押しても選択がそこへ移らない。そのあと小窓や一覧が中の部品を選ぶと、ブラウザは「キーで選んだ」と見なして輪を出してしまう
+ */
+const byHand = (on) => () => document.documentElement.toggleAttribute('data-by-hand', on);
+
 export function watchEvents() {
+  listen(document, 'pointerdown', byHand(true), true);
+  listen(document, 'keydown', byHand(false), true);
   listen(document, 'click', onClick);
   listen(document, 'input', onInput);
   listen(document, 'change', onChange);

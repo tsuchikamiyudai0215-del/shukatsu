@@ -2879,6 +2879,18 @@ test('確認（Dialog）：開くと後ろを押せなくし、Tab は板の中�
   R.stop();
 });
 
+test('光の輪の印：最後の操作が指かマウスなら付け、キーなら外す', async () => {
+  const R = await boot();
+  const on = () => R.d.documentElement.hasAttribute('data-by-hand');
+  assert.equal(on(), false);
+  ptrOn(R, R.$('#view'), 'pointerdown', 0);
+  assert.equal(on(), true);
+  keyOn(R, R.d.body, 'Tab');
+  assert.equal(on(), false);
+  assert.deepEqual(R.errors, []);
+  R.stop();
+});
+
 test('つまみを引いて決める（Slide to Confirm）：途中で離すとばねで戻り、右端まで引くか End で決まる', async () => {
   const R = await boot();
   const { ask } = await partMod('js/ui/dialog.js');
