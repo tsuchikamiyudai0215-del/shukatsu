@@ -1,5 +1,5 @@
 /*
- * 切り替えの日に一番上の index.html へ写す、差し替え用のページのテスト。
+ * 一番上の index.html（/v2/ へ移るだけのページ）のテスト。ホーム画面の旧版のアイコンは、ここから新版へ入る。
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -7,10 +7,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { JSDOM } = require('jsdom');
 
-const SRC = fs.readFileSync(path.join(__dirname, '../cutover/root-index.html'), 'utf8');
+const SRC = fs.readFileSync(path.join(__dirname, '../../index.html'), 'utf8');
 const ROOT = 'https://tsuchikamiyudai0215-del.github.io/shukatsu/index.html';
 
-test('一番上に置くと、location.replace で /shukatsu/v2/ へ移る（履歴を増やさない）', () => {
+test('開くと、location.replace で /shukatsu/v2/ へ移る（履歴を増やさない）', () => {
   let replaced = null, assigned = false;
   const dom = new JSDOM(SRC.replace(/<script>[\s\S]*?<\/script>/, ''), { url: ROOT + '?from=icon#x' });
   const w = dom.window;
@@ -34,9 +34,4 @@ test('移る前に白い画面を出さない：html に暗い色を書き、暗
   /* <head> の中ですぐ移るので body はできない。html の色が無いと、/v2/ が届くまで白くなる */
   assert.match(SRC, /html\s*\{\s*background:\s*#04040A;?\s*\}/);
   assert.match(SRC, /<meta name="color-scheme" content="dark">/);
-});
-
-test('一番上の index.html は、この下書きと同じ中身にしてある', () => {
-  const root = fs.readFileSync(path.join(__dirname, '../../index.html'), 'utf8');
-  assert.equal(root.replace(/\r/g, ''), SRC.replace(/\r/g, ''));
 });
