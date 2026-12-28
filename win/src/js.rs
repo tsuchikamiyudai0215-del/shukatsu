@@ -191,6 +191,31 @@ mod tests {
     }
 
     #[test]
+    fn 入力欄の消すボタンは欄から外さずに文字を消す() {
+        let store = Rc::new(RefCell::new(Store::memory()));
+        store.borrow_mut().set("sk2_welcomed".into(), "1".into());
+        let (js, _) = blind(store.clone());
+        js.start(Some(0));
+        wait(&js, 700);
+        js.eval("document.querySelector('.tabbar [data-act=\"search\"]').click()", "検索を開く");
+        wait(&js, 300);
+        js.eval("const q = document.getElementById('q'); q.focus(); q.value = 'サンプル'; q.dispatchEvent(new Event('input', { bubbles: true }))", "打つ");
+        let id = |of: &str| js.ask(&format!("document.querySelector('{of}')._id")).parse::<u32>().unwrap();
+        let state = || js.ask("[document.getElementById('q').value, document.activeElement.id].join('|')");
+        let clear = id("#q + .fclear.on");
+        assert!(js.pointer("pointerdown", clear, Mouse::default()));
+        assert_eq!(state(), "サンプル|q");
+        js.pointer("pointerup", clear, Mouse::default());
+        js.click(clear, Mouse::default());
+        assert_eq!(state(), "|q");
+        // ほかの所を押したときは、いつもどおり欄から外れる
+        js.pointer("pointerdown", id("#qres"), Mouse::default());
+        assert_eq!(state(), "|");
+        assert_eq!(*js.errors.borrow(), Vec::<String>::new());
+        js.close();
+    }
+
+    #[test]
     fn 小窓は閉じる動きのあいだ残り_終わったら消える() {
         let store = Rc::new(RefCell::new(Store::memory()));
         store.borrow_mut().set("sk2_welcomed".into(), "1".into());

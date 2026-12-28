@@ -825,7 +825,8 @@
       const e = ev(type, { bubbles: true, cancelable: true }, mouse(a, sy));
       at.dispatchEvent(e);
       if (type === 'pointerup' || type === 'pointercancel') captured = null;
-      if (type !== 'pointerdown') return e.defaultPrevented;
+      // ブラウザと同じで、pointerdown を止めた部品（入力欄の「×」など）を押しても、入力欄からは外れない
+      if (type !== 'pointerdown' || e.defaultPrevented) return e.defaultPrevented;
       const m = ev('mousedown', { bubbles: true, cancelable: true }, mouse(a, sy));
       at.dispatchEvent(m);
       if (!m.defaultPrevented) {
