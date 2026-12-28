@@ -259,6 +259,39 @@ mod tests {
         film(&mut p, 60, |_| 0.0);
         assert!(mid > 0.0 && mid < crate::glass::HAIR && hair(&mut p) == 0.0, "{mid}");
     }
+    /// 板の中と、広い画面の右の板の中。どちらも欄の縁を消す規則があるので、開いたときの青が負けやすい
+    #[test]
+    fn 開いている欄は縁が青くなる() {
+        for outer in [r#""class":"card""#, r#""id":"side""#] {
+            for kind in ["dtf-btn", "gsel-btn"] {
+                let mut p = page(outer, "button", &format!(r#""class":"f {kind}""#));
+                let edge = |p: &Page| p.l.cells[p.cell(4).unwrap()].style.border_color[0];
+                assert_eq!(edge(&p)[3], 0.0, "{outer} {kind}");
+                change(&mut p, "button", &format!(r#""class":"f {kind} menu-open""#));
+                assert_eq!(edge(&p), [10.0 / 255.0, 132.0 / 255.0, 1.0, 1.0], "{outer} {kind}");
+            }
+        }
+    }
+    /// 縁の内側だけを塗る部品（padding-box）は、塗りも白い線も縁の分だけ内側に描く。外まで塗ると、iPhone 版より縁の分だけ大きく見える
+    #[test]
+    fn 縁の内側だけを塗る部品は縁の分だけ小さく描く() {
+        let mut p = page(r#""class":"card""#, "button", r#""class":"f dtf-btn""#);
+        let mut scene = crate::gfx::Scene::default();
+        film(&mut p, 60, |_| 0.0);
+        let b = p.rect_of(4).unwrap();
+        let near = |r: [f32; 4], e: f32| (0..4).all(|i| (r[i] - (if i < 2 { b[i] + e } else { b[i] - 2.0 * e })).abs() < 0.6);
+        p.scene_dirty = true;
+        p.paint(&mut scene);
+        let line: Vec<_> = scene.shapes.iter().filter(|s| s.shape[3] > 0.0 && near(s.rect, 1.0)).collect();
+        assert_eq!(line.len(), 1, "{b:?}");
+        assert!(line[0].c0[3] > 0.0 && !scene.shapes.iter().any(|s| s.rect[2] == b[2] && near(s.rect, 0.0)));
+        // 開いているときの青い縁は、外の四角のまま
+        change(&mut p, "button", r#""class":"f dtf-btn menu-open""#);
+        film(&mut p, 60, |_| 0.0);
+        p.scene_dirty = true;
+        p.paint(&mut scene);
+        assert!(scene.shapes.iter().any(|s| s.edge[2] == 1.0 && s.edge[3] == 1.0 && s.rect[2] == b[2] && near(s.rect, 0.0)));
+    }
     #[test]
     fn 検索のしずくは少しずつ芽吹く() {
         let mut p = page(r#""class":"qfield""#, "button", r#""class":"qbud","aria-pressed":"false""#);

@@ -10,7 +10,7 @@ use crate::tree::{F_CARD, F_ON, F_ROW, F_SIDE};
 
 /// 画面の点に直した置き場所と、角の丸みと曲がり方、濃さ。base は、これから塗り分ける元の四角
 #[derive(Clone, Copy)]
-struct Spot { rect: [f32; 4], radius: f32, n: f32, a: f32, base: Shape }
+struct Spot { rect: [f32; 4], radius: f32, n: f32, a: f32, base: Shape, /* 縁の内側の四角。塗りと内側の線はここに描く */ core: Shape }
 
 impl Page {
     /// ふつうの箱：地の色・縁・影・押した光
@@ -46,12 +46,17 @@ impl Page {
         }
         let on = c.node_flags & F_ON != 0;
 
-        let at = Spot { rect, radius, n, a, base };
+        let b = st.border;
+        let even = b[0] > 0.0 && b.iter().all(|v| *v == b[0]);
+        // ブラウザは、縁の太さを画面の点の数に切り捨ててから、その内側に塗りと線を置く。同じにしないと、縁の分だけ部品が大きく見える
+        let e = if even { (b[0] * s).floor().max(1.0) * g.k[0] } else { 0.0 };
+        let core = Shape { rect: [rect[0] + e, rect[1] + e, (rect[2] - 2.0 * e).max(0.0), (rect[3] - 2.0 * e).max(0.0)], shape: [(radius - e).max(0.0), n, 0.0, 0.0], ..base };
+        let at = Spot { rect, radius, n, a, base, core };
         shadows(pen, look, at);
         let mut layers = std::mem::take(&mut pen.layers);
         layers.clear();
-        fills(&mut layers, look, at, c.r[3]);
-        let even = rims(pen, &mut layers, st, look, at, g.k[0]);
+        fills(&mut layers, look, Spot { base: if st.bg_in { core } else { base }, ..at }, c.r[3]);
+        rims(pen, &mut layers, st, look, at, g.k[0], even);
         if c.pseudo == 0 && !self.press.is_empty() && self.press.iter().any(|p| p.0 == c.node) {
             if layers.is_empty() { layers.push(base); }
             layers.last_mut().unwrap().glow = self.glow(c.node, rect);
@@ -84,7 +89,7 @@ impl Page {
 }
 /// 影は、板そのものの外側だけに出る
 fn shadows(pen: &mut Pen, look: ViewLook, at: Spot) {
-    let Spot { rect, radius, n, a, base } = at;
+    let Spot { rect, radius, n, a, base, .. } = at;
     let s = pen.s;
     for sh in look.shadow.iter().filter(|x| !x.inset && x.color[3] > 0.0) {
         let e = sh.spread * s;
@@ -100,8 +105,8 @@ fn shadows(pen: &mut Pen, look: ViewLook, at: Spot) {
 }
 /// 塗り。下の層から順に積む。tall は、箱の高さ（CSS の px）
 fn fills(layers: &mut Vec<Shape>, look: ViewLook, at: Spot, tall: f32) {
-    let Spot { rect, a, base, .. } = at;
-    let clip = base.clip;
+    let Spot { a, base, .. } = at;
+    let (rect, clip) = (base.rect, base.clip);
     for p in look.bg.iter().rev() {
         match p {
             Paint::Color(c) => layers.push(Shape { c0: fade(*c, a), c1: fade(*c, a), ..base }),
@@ -119,9 +124,9 @@ fn fills(layers: &mut Vec<Shape>, look: ViewLook, at: Spot, tall: f32) {
         }
     }
 }
-/// 縁の輪・上の辺の光・上下の細い線。同じ四角に重ねて描けるものは1つにまとめる。返すのは、4辺の縁が同じ太さか
-fn rims(pen: &mut Pen, layers: &mut Vec<Shape>, st: &Style, look: ViewLook, at: Spot, zoom: f32) -> bool {
-    let Spot { rect, a, base, .. } = at;
+/// 縁の輪・上の辺の光・上下の細い線。同じ四角に重ねて描けるものは1つにまとめる。even は、4辺の縁が同じ太さか
+fn rims(pen: &mut Pen, layers: &mut Vec<Shape>, st: &Style, look: ViewLook, at: Spot, zoom: f32, even: bool) {
+    let Spot { rect, a, base, core, .. } = at;
     let s = pen.s;
     let mut rings = std::mem::take(&mut pen.rings);
     rings.clear();
@@ -130,25 +135,28 @@ fn rims(pen: &mut Pen, layers: &mut Vec<Shape>, st: &Style, look: ViewLook, at: 
         // 広がりがマイナスの内側の影は、app.css の --hair（上下の辺だけの細い線）
         if sh.spread < 0.0 { hair = glass::HAIR; } else if sh.spread > 0.0 { rings.push(((sh.spread * s).max(0.5), sh.color)); } else if sh.x != 0.0 { pen.shape(Shape { rect: [rect[0], rect[1], sh.x.abs() * s, rect[3]], c0: fade(sh.color, a), c1: fade(sh.color, a), ..base }); } else if sh.color[0] > 0.5 { top = sh.color[3]; } else {
             // 暗い影は、溝のへこみ（「引いて削除」）。上の辺の光は白でしか描けないので、一緒にすると白く太い線になる。上から薄れる影を重ねる
-            layers.push(Shape { c0: fade(sh.color, a), c1: fade(sh.color, 0.0), more: [0.0, (sh.y + sh.blur) * s / base.rect[3], 0.0, 0.0], ..base });
+            layers.push(Shape { c0: fade(sh.color, a), c1: fade(sh.color, 0.0), more: [0.0, (sh.y + sh.blur) * s / core.rect[3].max(0.01), 0.0, 0.0], ..core });
         }
     }
     let b = st.border;
-    let even = b[0] > 0.0 && b.iter().all(|v| *v == b[0]);
     if even && look.edge[3] > 0.0 && !st.dotted {
         rings.push(((b[0] * s * zoom).max(1.0), look.edge));
         // 開いている欄の青など、色の付いた縁の上には白い線を重ねない。色が付くにつれて消す
         hair *= 1.0 - look.edge[3];
     }
-    if top > 0.0 || hair > 0.0 || !rings.is_empty() {
-        if layers.is_empty() { layers.push(base); }
+    // 内側の影（上の辺の光・上下の細い線）は縁の内側、色の付いた縁は外側の四角に描く
+    if top > 0.0 || hair > 0.0 {
+        if layers.last().is_none_or(|l| l.rect != core.rect) { layers.push(core); }
         let l = layers.last_mut().unwrap();
         (l.shape[2], l.shape[3]) = (top * a, hair * a);
-        if let Some((w, c)) = rings.first() { l.shadow[3] = *w; l.edge = fade(*c, a); }
-        for (w, c) in rings.iter().skip(1) { layers.push(Shape { shadow: [0.0, 0.0, 0.0, *w], edge: fade(*c, a), ..base }); }
+    }
+    for (w, c) in &rings {
+        match layers.last_mut() {
+            Some(l) if l.rect == base.rect && l.shadow[3] == 0.0 => { l.shadow[3] = *w; l.edge = fade(*c, a); }
+            _ => layers.push(Shape { shadow: [0.0, 0.0, 0.0, *w], edge: fade(*c, a), ..base }),
+        }
     }
     pen.rings = rings;
-    even
 }
 /// 辺ごとに太さの違う縁や、点線の縁
 fn lines(pen: &mut Pen, st: &Style, look: ViewLook, at: Spot, even: bool) {

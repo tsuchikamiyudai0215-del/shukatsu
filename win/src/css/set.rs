@@ -104,8 +104,9 @@ fn paint(s: &mut Style, name: &str, v: &str, cx: &Cx) -> bool {
     match name {
         "opacity" => put!(s.opacity, px(v, cx)),
         "color" => put!(s.color, color(v, cx)),
-        "background" => s.bg = background(v, cx),
+        "background" => (s.bg, s.bg_in) = (background(v, cx), v.contains("padding-box")),
         "background-clip" if v == "text" => { s.sheen = s.bg.iter().find_map(|b| if let Paint::Linear(_, st) = b { Some(Rc::new(st.iter().map(|x| (x.0.pct, x.1)).collect())) } else { None }); s.bg.clear(); }
+        "background-clip" => s.bg_in = v == "padding-box",
         "background-position" => put!(s.sheen_at, words(v).first().and_then(|w| len(w, cx)).map(|l| l.pct)),
         "stroke-dasharray" => put!(s.dash[0], px(v, cx)),
         "stroke-dashoffset" => put!(s.dash[1], px(v, cx)),

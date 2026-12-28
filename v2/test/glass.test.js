@@ -296,6 +296,16 @@ test('お知らせ：文字を書き換えても、先頭に置いたガラス�
   assert.match(s.textContent, /つながりません/);
 });
 
+/* Windows 版は、重ねた塗りを1色にならして描く（win/src/paint/color.rs の flat）。画面側だけに濃淡を付けると、2つのアプリで見え方がずれる */
+test('平らな部品：一覧の行と、同じ材質の部品は、面の中に濃淡を付けない', () => {
+  const css = fs.readFileSync(path.join(__dirname, '../css/app.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  for (const name of ['--surface', '--surface-hi']) assert.match(new RegExp(name + ':([^;]+);').exec(css)[1], /^rgba\([\d.,]+\)$/, name);
+  const rows = [...css.matchAll(/([^{}]*)\{([^{}]*)\}/g)].filter(([, sel]) => sel.split(',').some((s) => /(^|\s)\.row(\.[\w-]+|:active|:hover)*$/.test(s.trim())));
+  const fills = rows.flatMap(([, sel, body]) => [...body.matchAll(/(?:^|;)\s*background(?:-image)?:([^;]+)/g)].map((m) => [sel.trim(), m[1].trim()]));
+  assert.ok(fills.length >= 6, String(fills.length));
+  for (const [sel, fill] of fills) assert.match(fill, /^(var\(--surface(-hi)?\)|rgba\([\d.,]+\))$/, sel);
+});
+
 /* 点の真ん中の位置だけで明るさを決めると、角を回るところで光ったり消えたりしてギザギザに見える */
 test('縁の細い線：縁が画面の点のどこを通っても、足した明るさは同じ', () => {
   const src = fs.readFileSync(path.join(__dirname, '../js/glass/engine.js'), 'utf8');

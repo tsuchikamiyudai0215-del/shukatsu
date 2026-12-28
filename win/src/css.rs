@@ -203,7 +203,7 @@ mod tests {
         let body = walk(&mut css, &t, &[1, 2]);
         assert_eq!((body.display, body.gap, body.pad[3].px, body.pad[0].px), (Display::Flex, [28.0; 2], 36.0, 28.0));
         let row = walk(&mut css, &t, &[1, 2, 3]);
-        assert_eq!((row.radius.px, row.squircle, row.pad[0].px, row.shadow.len(), row.bg.len()), (46.0, true, 15.0, 3, 2));
+        assert_eq!((row.radius.px, row.squircle, row.pad[0].px, row.shadow.len(), row.bg.len()), (46.0, true, 15.0, 3, 1));
         // 入力欄は、丸と squircle の間の曲がり方
         let field = walk(&mut css, &t, &[1, 2, 5, 6]);
         assert!(field.radius.px == 21.0 && !field.squircle && (field.bend - 2.6).abs() < 0.01, "{:?} {}", field.radius.px, field.bend);

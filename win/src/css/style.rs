@@ -79,6 +79,8 @@ pub struct Style {
     /// 余白が外の余白と重ならない箱（contain: layout・paint）
     pub apart: bool,
     pub z: Option<i32>, pub isolate: bool, pub opacity: f32, pub xf: Xf, pub zoom: f32, pub origin: [Len; 2],
+    /// 塗りを縁の内側で止めるか（background-clip: padding-box）
+    pub bg_in: bool,
     pub color: Rgba, pub bg: Vec<Paint>, pub shadow: Vec<Shadow>, pub text_shadow: Option<(f32, Rgba)>, pub blur: f32,
     pub mono: bool, pub size: f32, pub weight: u16, pub lh: Option<f32>, pub track: f32, pub text_align: Align, pub white: White, pub dots: bool, pub any_break: bool,
     pub cursor: Cursor, pub hits: bool, pub shown: bool, pub content: Option<String>,
@@ -103,7 +105,7 @@ impl Default for Style {
             margin: [Len::ZERO; 4], pad: [Len::ZERO; 4], border: [0.0; 4], border_color: [clear; 4], border_on: [false; 4], dotted: false, radius: Len::ZERO, squircle: false, bend: 2.0, over: [Flow::Visible; 2],
             dir_col: false, wrap: false, grow: 0.0, shrink: 1.0, basis: Len::AUTO, items: Align::Normal, own: Align::Normal, justify: Align::Normal, justify_items: Align::Normal, gap: [0.0; 2], order: 0, cols: None,
             apart: false, z: None, isolate: false, opacity: 1.0, xf: Xf::default(), zoom: 1.0, origin: [Len { pct: 0.5, ..Len::ZERO }; 2],
-            color: [1.0; 4], bg: Vec::new(), shadow: Vec::new(), text_shadow: None, blur: 0.0,
+            bg_in: false, color: [1.0; 4], bg: Vec::new(), shadow: Vec::new(), text_shadow: None, blur: 0.0,
             mono: false, size: 16.0, weight: 400, lh: None, track: 0.0, text_align: Align::Start, white: White::Normal, dots: false, any_break: false,
             cursor: Cursor::Default, hits: true, shown: true, content: None, fade: [(Len::ZERO, Len::ZERO); 4], outline: (0.0, 0.0, clear), snap: false, dash: [0.0; 2], sheen: None, sheen_at: 0.0,
             moves: Default::default(), plays: Default::default(), vars: Default::default(),
