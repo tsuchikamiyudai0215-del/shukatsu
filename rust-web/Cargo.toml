@@ -1,0 +1,34 @@
+[package]
+name = "shukatsu-try"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "一覧の画面を、ブラウザの中で Rust に描かせる試し"
+
+[lib]
+crate-type = ["cdylib"]
+# win/src の写しに、ブラウザ用の差し替えを重ねた物（make.mjs が作る）
+path = "gen/src/lib.rs"
+
+[dependencies]
+wgpu = { version = "30", default-features = false, features = ["std", "webgl", "wgsl"] }
+glyphon = "0.12"
+bytemuck = { version = "1", features = ["derive"] }
+unicode-segmentation = "1"
+taffy = { version = "0.17", default-features = false, features = ["std", "taffy_tree", "flexbox", "grid", "block_layout", "content_size"] }
+resvg = { version = "0.51", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+image = { version = "0.25", default-features = false }
+# 手元の wasm-bindgen（道具）と同じ版でないと、つなぎ目が合わない
+wasm-bindgen = "=0.2.131"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["OffscreenCanvas"] }
+
+[profile.release]
+# iPhone で最初に落とす量を減らすため、速さより小ささを優先する。重い計算は GPU がするので、速さはほとんど変わらない
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "debuginfo"

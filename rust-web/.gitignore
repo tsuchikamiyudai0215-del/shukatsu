@@ -1,0 +1,3 @@
+# win/ と v2/ から写して作る物。make.mjs がそのつど作り直す
+/gen/
+/target/

@@ -577,6 +577,14 @@ sw.js / manifest.json
   使い合いは一方向だけ（main → app → core → 画面と通信）。画面の側（`page`・`layout`・`css`・`paint`・`gfx`・`glass`）は、窓・保存・通信のことを知らない。`v2/test/structure.test.js` が見張る
 - 試し方は `win/src/main.rs` の先頭に書いてある。テストは `win/` で `cargo test` と `node --test test/notify.test.mjs`
 
+### iPhone 版を Rust で描く試し（`rust-web/`）
+
+- 一覧の画面を Rust（WebAssembly）で描いて、iPhone で触り心地を見るための試し。今の iPhone 版（`v2/`）とは別の場所にあり、続けるかは本人が触って決める。
+- 開く場所は `rust-web/site/`（GitHub Pages）。`?hz` を付けると、左上にコマ数と1コマの時間が出る。
+- 作り物の会社だけを出す。保存も通信もしないので、同じ端末にある本物のデータには触らない。文字の入力はできない。
+- `win/src` と `v2/js` は読んで写すだけで、書き換えない。写して直すのは `rust-web/make.mjs`（`node make.mjs <wasm-bindgen の場所>`）。どちらかを変えても、組み立て直すまで試しには出ない。
+- 並べる・動かす・描くのは Rust、文字の形と幅はブラウザに聞く（iPhone の書体は配れないため）。スクロールの勢いは、見えない本物のスクロールの箱から写す。
+
 ### 決めごと（ほかのファイルに書いていないもの）
 
 進め方

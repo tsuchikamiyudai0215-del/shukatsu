@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<!-- 試しの画面。作り物の会社だけを出し、自分の置き場所としか通信しない（connect-src 'self'） -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'">
+<title>就活（Rust の試し）</title>
+<meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="就活 Rust">
+<meta name="theme-color" content="#050505">
+<meta name="color-scheme" content="dark">
+<style>
+html,body{margin:0;height:100%;background:#050505;overflow:hidden;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+canvas{position:fixed;left:0;top:0;pointer-events:none}
+/* 見えないスクロールの箱。勢いとはね返りは、これが iPhone の本物の動きで出す */
+#roll{position:fixed;inset:0;overflow-x:hidden;overflow-y:scroll;scrollbar-width:none;touch-action:pan-y}
+#roll::-webkit-scrollbar{display:none}
+#tall{position:relative;width:100%}
+#roll i,#over i{position:absolute;display:block}
+#over{position:fixed;inset:0;pointer-events:none}
+#over i{pointer-events:auto;touch-action:none}
+#safe{position:fixed;visibility:hidden;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+#say{position:fixed;left:0;right:0;top:40%;text-align:center;color:#8e8e93;font:15px/1.6 system-ui,sans-serif;padding:0 32px;white-space:pre-wrap}
+#hz{position:fixed;left:8px;top:calc(env(safe-area-inset-top) + 4px);color:#30d158;font:11px/1.4 ui-monospace,monospace;pointer-events:none;white-space:pre}
+</style>
+<script type="module" src="main.js"></script>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="roll"><div id="tall"></div></div>
+<div id="over"></div>
+<div id="safe"></div>
+<div id="say"></div>
+<div id="hz"></div>
+</body>
+</html>
