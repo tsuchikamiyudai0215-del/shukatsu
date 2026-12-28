@@ -1514,7 +1514,7 @@ details.acc > summary:hover{color:var(--text)}
 details.acc > summary:active{transform:scale(.985);transition:transform .1s var(--press)}
 /* 伸び縮みしている間だけ、はみ出しを切る（fieldfx.js が高さを動かす） */
 details.acc.acc-moving{overflow:hidden;overflow:clip}
-details.acc.acc-moving:not(.acc-closing) > :not(summary){animation:optIn .36s var(--ease) both}
+details.acc.acc-moving:not(.acc-closing):not(.acc-back) > :not(summary){animation:optIn .36s var(--ease) both}
 .spdco > summary,.netlog > summary{padding:9px 14px}
 .netlog > summary{justify-content:center}
 .netlog > summary::after{margin-left:6px}

@@ -10,21 +10,9 @@ import { syncSelects } from '../../ui/select.js';
 import { syncDts } from '../../ui/reel.js';
 import { dtValue } from '../fields.js';
 import { fdate, ftime } from '../../format.js';
-import { current, root, field, val, runBusy } from './common.js';
+import { current, root, field, val, runBusy, showAllDay } from './common.js';
 import { KIND_OWN } from './parts.js';
 import { renderDetail } from './paint.js';
-
-function toggleAllDay(on) {
-  const r = root();
-  if (!r) return;
-  ['evAt', 'evEnd'].forEach((id) => { const w = r.querySelector('#' + id + 'Wrap'); if (w) w.className = on ? 'dtf no-time' : 'dtf'; });
-  const dw = r.querySelector('#evDailyWrap');
-  if (dw) dw.style.display = on ? 'none' : 'flex';
-  if (on) { const d = r.querySelector('#evDaily'); if (d) d.checked = false; }
-  const a = r.querySelector('#evAtLab'), b = r.querySelector('#evEndLab');
-  if (a) a.textContent = on ? '開始日' : '開始日時';
-  if (b) b.textContent = on ? '終了日（任意）' : '終了日時（任意）';
-}
 
 /* 終日は時刻を使わないので、その日の 0:00 にそろえる */
 const dayStart = (at) => at && at.slice(0, 10) + 'T00:00';
@@ -79,7 +67,7 @@ async function addEvent() {
   const kindBox = r.querySelector('#evKindOwnWrap');
   if (kindBox) kindBox.style.display = 'none';
   /* 描き直しは変わった所しか書き換えないので、日付のボタンや終日の見た目は、ここで空の欄に合わせる */
-  toggleAllDay(false);
+  showAllDay(r, false);
   syncDts(r);
   syncSelects(r);
   renderDetail();
@@ -115,7 +103,7 @@ export const eventActions = {
 
 /* change で動くもの */
 export const eventChanges = {
-  allday: (el) => toggleAllDay(el.checked),
+  allday: (el) => { const r = root(); if (r) showAllDay(r, el.checked); },
   'evkind-pick': (el) => {
     const box = field('evKindOwnWrap');
     if (!box) return;

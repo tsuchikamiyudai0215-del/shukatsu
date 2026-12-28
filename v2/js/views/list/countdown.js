@@ -19,8 +19,9 @@ export function tickHero(rerender) {
   /* #heroCd は常に表示中の枠にだけ付くので getElementById で直接引き、毎秒一覧を探し回らない */
   const el = document.getElementById('heroCd');
   if (el && (!view || view.contains(el))) tickCountdown(el, now, rerender);
-  /* 見出しが「期限切れ」を見せている間は、そちらの組み直しを待つ */
-  if (el && el._state === 'expired') return;
+  /* 見出しが「期限切れ」を見せている間は、そちらの組み直しを待つ。
+     入力中などで組み直せなかったときは、できるまで毎秒頼み直す */
+  if (el && el._state === 'expired') { if (!expireTimer && rerender) rerender(); return; }
   const next = view ? parseInt(view.dataset.next || '0', 10) : 0;
   if (next && next <= now && rerender) rerender();
 }

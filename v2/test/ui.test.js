@@ -3325,3 +3325,358 @@ test('一覧の行は6件ずつの塊に入れる。並びは変わらない', a
   assert.deepEqual(named, Array.from({ length: 8 }, (_, i) => '塊' + i));
   R.stop();
 });
+
+// ============================================================
+// 待っている間・動いている途中に、ほかのことが起きたとき
+// ============================================================
+
+const mod = (f) => import(pathToFileURL(path.join(__dirname, '../js/' + f)).href);
+const company = (R, id) => R.T.api('getData', {}).companies.find((x) => x.id === id);
+
+/* ほかの端末で変えて、それがこの端末に届いたのと同じ */
+async function fromOther(R, id, ...ops) {
+  for (const [op, args] of ops) R.T.api('mutate', { id, op, args, updatedAt: company(R, id).updatedAt });
+  await (await mod('store.js')).refresh();
+}
+
+test('詳細を開いている間に変更が届いたら、触っていない欄は新しい値に替わり、書きかけだけが残る', async () => {
+  const R = await boot({ width: 1200 });
+  const id = R.ids.a, v = (k) => R.$('#side #' + k).value;
+  const due = () => ['D', 'H', 'M'].map((k) => v('coDue' + k)).join(' ');
+  R.click(`.row[data-id="${id}"]`);
+  R.$('#side #coId').value = '書きかけ';
+  await fromOther(R, id, ['setInfo', { url: 'https://new.example', loginId: 'new-id' }], ['rename', { name: '新しい名前' }], ['setDue', { dueAt: at(9, 8, 5), hasTime: true }]);
+  assert.deepEqual([v('coUrl'), v('coId'), v('renName'), due()], ['https://new.example', '書きかけ', '新しい名前', jstDay(9) + ' 08 05']);
+
+  /* そのまま保存しても、ほかの端末で変えた URL は消えない */
+  R.click('#side [data-act="set-info"]');
+  await until(() => company(R, id).loginId === '書きかけ');
+  assert.equal(company(R, id).url, 'https://new.example');
+  /* 保存した欄はもう書きかけではないので、次の変更も入る */
+  await until(() => !R.w.document.querySelector('#busy.on'));
+  await fromOther(R, id, ['setInfo', { url: 'https://new.example', loginId: 'もう一度' }]);
+  await until(() => v('coId') === 'もう一度');
+
+  /* 日時は、選び直していれば残す */
+  R.$('#side #coDueH').value = '21';
+  await fromOther(R, id, ['setDue', { dueAt: at(12, 7, 0), hasTime: true }]);
+  assert.equal(due(), jstDay(9) + ' 21 05');
+  assert.match(R.$('#side #coDueWrap .dtf-tv').textContent, /21:05/);
+  R.stop();
+});
+
+test('予定の「終日」を付けた書きかけは、変更が届いて描き直しても、時刻を隠したままにする', async () => {
+  const R = await boot({ width: 1200 });
+  R.click(`.row[data-id="${R.ids.a}"]`);
+  R.click('#side [data-act="tab"][data-v="events"]');
+  R.click('#side #evAll');
+  await fromOther(R, R.ids.a, ['setDue', { dueAt: at(9), hasTime: true }]);
+  assert.equal(R.$('#side #evAll').checked, true);
+  assert.ok(R.$('#side #evAtWrap').classList.contains('no-time'));
+  assert.ok(R.$('#side #evEndWrap').classList.contains('no-time'));
+  assert.equal(R.$('#side #evAtLab').textContent, '開始日');
+  assert.equal(R.$('#side #evDailyWrap').style.display, 'none');
+  R.stop();
+});
+
+test('進むボタンは、溶け込むのを待つ間にタブを替えても閉じても別の会社へ移っても、押した会社を進める', async () => {
+  /* 進むボタンだけを、動きを出せるブラウザと同じにする（待ってから進むのはそのときだけ） */
+  const press = (R, box) => { const b = R.$(box + ' .actbtn'); b.animate = () => ({}); b.click(); };
+  for (const how of ['tab', 'close', 'redraw']) {
+    const R = await boot();
+    R.click(`.row[data-id="${R.ids.a}"]`);
+    press(R, '#sheet');
+    assert.equal(company(R, R.ids.a).status, 'todo');
+    if (how === 'tab') R.click('#sheet [data-act="tab"][data-v="route"]');
+    if (how === 'close') R.w.history.back();
+    if (how === 'redraw') await fromOther(R, R.ids.a, ['setInfo', { url: 'https://z.example', loginId: '' }]);
+    await until(() => company(R, R.ids.a).status === 'waiting');
+    R.stop();
+  }
+  const R = await boot({ width: 1200 });
+  R.click(`.row[data-id="${R.ids.a}"]`);
+  press(R, '#side');
+  R.click(`.row[data-id="${R.ids.b}"]`);
+  await until(() => company(R, R.ids.a).status === 'waiting');
+  assert.equal(company(R, R.ids.b).status, 'todo');
+  assert.equal(R.$('#side').dataset.id, R.ids.b);
+  R.stop();
+});
+
+test('選考ルート：指の操作が途中で取り消されたら（着信など）、並べ替えも削除もしない。離したときだけ決まる', async () => {
+  const R = await boot({ seed: false });
+  const { bindReorder } = await mod('ui/reorder.js');
+  const list = R.d.createElement('div');
+  for (let i = 0; i < 3; i++) {
+    const row = R.d.createElement('div');
+    row.className = 'rrow';
+    row.dataset.i = String(i);
+    row.appendChild(R.d.createElement('span')).className = 'rgrip';
+    row.getBoundingClientRect = () => ({ top: i * 50, height: 50 });
+    list.appendChild(row);
+  }
+  R.d.body.appendChild(list);
+  const got = [];
+  bindReorder(list, { onMove: (a, b) => got.push('動かす' + a + b), onRemove: (i) => got.push('消す' + i) });
+  const fire = (el, type, x, y) => el.dispatchEvent(Object.assign(new R.w.MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y }), { pointerId: 1 }));
+  const row = list.children[0], grip = row.firstChild;
+  const drag = async (end) => { fire(grip, 'pointerdown', 10, 10); fire(row, 'pointermove', 10, 90); await sleep(10); fire(row, end, 10, 90); };
+  const swipe = async (end) => { fire(row, 'pointerdown', 200, 10); fire(row, 'pointermove', 150, 10); fire(row, 'pointermove', 40, 10); await sleep(10); fire(row, end, 40, 10); };
+  await drag('pointercancel');
+  await swipe('pointercancel');
+  assert.deepEqual(got, []);
+  assert.deepEqual([row.style.transform, row.className, R.d.body.classList.contains('route-dragging')], ['', 'rrow', false]);
+  await drag('pointerup');
+  await swipe('pointerup');
+  assert.deepEqual(got, ['動かす01', '消す0']);
+  R.stop();
+});
+
+/* 板を下へ引く。type は、終わりの知らせ（離した touchend か、取り消された touchcancel） */
+function pullDown(R, type) {
+  const card = R.$('#sheet .card');
+  const fire = (t, y) => card.dispatchEvent(Object.assign(new R.w.Event(t, { bubbles: true, cancelable: true }), { touches: y == null ? [] : [{ clientX: 100, clientY: y }] }));
+  fire('touchstart', 100); fire('touchmove', 120); fire('touchmove', 400); fire(type);
+}
+
+test('シート：引いている途中で取り消されたら閉じない。引き下げてすぐ別の板を開いても、その板は動きを付けて閉じる', async () => {
+  const R = await boot();
+  R.click(`.row[data-id="${R.ids.a}"]`);
+  pullDown(R, 'touchcancel');
+  await sleep(400);
+  assert.ok(R.$('#sheet .card.detail'));
+  assert.equal(R.$('#sheet .card').style.transform, '');
+
+  pullDown(R, 'touchend');
+  await sleep(50);
+  R.click('[data-act="search"]');
+  await until(() => R.$('#sheet #q'));
+  await sleep(400);
+  assert.ok(R.$('#sheet #q'), '前の板を片付けるときに、開いた板まで消えた');
+  R.w.history.back();
+  await until(() => R.$('#sheet .sheet.out'), 200);
+  await until(() => !R.$('#sheet .sheet'));
+  R.stop();
+});
+
+test('シート：前の板の「戻る」を待つ間に次の板を開いたら、その板は閉じずに、もう一度「戻る」で閉じる', async () => {
+  const R = await boot();
+  const { showSheet, closeSheet } = await mod('ui/sheet.js');
+  const { html } = await mod('html.js');
+  R.click(`.row[data-id="${R.ids.a}"]`);
+  closeSheet();
+  showSheet(html`<div class="sheet"><div class="card" id="次の板"></div></div>`);
+  await sleep(450);
+  assert.ok(R.$('#次の板'));
+  R.w.history.back();
+  await until(() => !R.$('#sheet .sheet'));
+  R.stop();
+});
+
+test('スマホで会社を閉じている途中に別の会社を押したら、抜けきってからその会社を開く', async () => {
+  const R = await boot();
+  for (const how of ['back', 'pull']) {
+    R.click(`.row[data-id="${R.ids.a}"]`);
+    if (how === 'back') R.w.history.back(); else pullDown(R, 'touchend');
+    await until(() => R.$('#sheet .sheet.out'));
+    R.click(`.row[data-id="${R.ids.b}"]`);
+    await until(() => R.$(`#sheet .sheet:not(.out) .card.detail[data-id="${R.ids.b}"]`));
+    await sleep(450);
+    assert.ok(R.$(`#sheet .card.detail[data-id="${R.ids.b}"]`), how + '：前の板と一緒に消えた');
+    R.w.history.back();
+    await until(() => !R.$('#sheet .sheet'));
+  }
+  R.stop();
+});
+
+test('日時のリールを開いている間に変更が届いても、選んだ日時が欄に入る。届いた分は閉じてから出す', async () => {
+  const R = await boot({ width: 1200 });
+  R.click(`.row[data-id="${R.ids.a}"]`);
+  R.click('#side #coDueWrap .dtf-btn');
+  await fromOther(R, R.ids.a, ['setInfo', { url: 'https://z.example', loginId: 'あとから' }], ['setDue', { dueAt: at(9), hasTime: true }]);
+  assert.doesNotMatch(R.$('#side .idval').textContent, /あとから/);
+  R.click(R.$$('.reelmenu .rq').find((b) => b.textContent === '今日 23:59'));
+  R.click('.reelmenu .rdone');
+  await until(() => /あとから/.test(R.$('#side .idval').textContent));
+  assert.deepEqual(['D', 'H', 'M'].map((k) => R.$('#side #coDue' + k).value), [jstDay(0), '23', '59']);
+  R.stop();
+});
+
+test('段階の行をつかんでいる間に届いた変更は、離したら出す。押している最中には描き直さない', async () => {
+  const R = await boot({ width: 1200 });
+  const names = () => R.$$('#side .rrow').map((r) => r.dataset.s);
+  const fire = (type) => R.$('#side .rlist').dispatchEvent(new R.w.MouseEvent(type, { bubbles: true }));
+  R.click(`.row[data-id="${R.ids.a}"]`);
+  R.click('#side [data-act="tab"][data-v="route"]');
+  const old = names();
+  fire('pointerdown');
+  R.d.body.classList.add('route-dragging');
+  await fromOther(R, R.ids.a, ['setRoute', { route: ['ES', '面接', '最終面接'], stage: '' }]);
+  assert.deepEqual(names(), old);
+
+  /* 画面が古いままでも、押した名前の段階だけを消す。もう無い段階なら、何も消さずに知らせる */
+  R.click(R.$$('#side [data-act="route-rm"]')[old.indexOf('面接')]);
+  await until(() => company(R, R.ids.a).route.join() === 'ES,最終面接');
+  await sleep(50);                                              // 消した返事が画面に届くまで
+  R.click(R.$$('#side [data-act="route-rm"]')[old.indexOf('適性検査')]);
+  assert.match(R.toast(), /ほかの端末で選考ルートが変わっています/);
+
+  R.d.body.classList.remove('route-dragging');
+  R.d.dispatchEvent(new R.w.Event('focusout'));
+  await sleep(20);
+  assert.deepEqual(names(), old, '押している最中に描き直した');
+  fire('pointerup');
+  await until(() => names().join() === 'ES,最終面接');
+  assert.equal(company(R, R.ids.a).route.join(), 'ES,最終面接');
+  R.stop();
+});
+
+test('会社名の候補：選んですぐ追加してもドメインが入る。開き直したあとや別の名前には、前の候補のドメインを入れない', async () => {
+  const web = async (url) => {
+    if (url.includes('wbgetentities')) {
+      await sleep(250);
+      return { ok: true, json: async () => ({ entities: { Q1: { claims: { P856: [{ mainsnak: { datavalue: { value: 'https://www.sakura.example/' } } }] } } } }) };
+    }
+    return { ok: true, json: async () => (url.includes('wbsearchentities') ? { search: [{ id: 'Q1', label: 'さくら商事', description: '' }] } : {}) };
+  };
+  const R = await boot({ web });
+  const pick = async () => {
+    R.click('[data-act="add"]');
+    await until(() => R.$('#sheet .sheet:not(.out) #nC'));
+    R.$('#nC').value = 'さくら';
+    R.$('#nC').dispatchEvent(new R.w.Event('input', { bubbles: true }));
+    await until(() => R.$('#nCSug .sugopt'));
+    R.click('#nCSug .sugopt');
+  };
+  await pick();
+  R.$('#nC').value = 'べつの会社';
+  await sleep(400);
+  assert.equal(R.$('#nD').value, '');
+  R.w.history.back();
+  await until(() => !R.$('#sheet .sheet'));
+
+  await pick();
+  R.w.history.back();
+  await until(() => !R.$('#sheet .sheet'), 600);
+  R.click('[data-act="add"]');
+  await sleep(400);
+  assert.equal(R.$('#nD').value, '');
+  R.w.history.back();
+  await until(() => !R.$('#sheet .sheet'));
+
+  await pick();
+  R.click('[data-act="add-company"]');
+  await until(() => R.T.api('getData', {}).companies.some((c) => c.name === 'さくら商事'));
+  assert.equal(R.T.api('getData', {}).companies.find((c) => c.name === 'さくら商事').domain, 'sakura.example');
+  R.stop();
+});
+
+test('ロゴ：自動で取り直している間に手で入れたら、手で入れたほうが残る', async () => {
+  const R = await boot({ web: async () => { await sleep(120); return { ok: true, json: async () => ({}) }; } });
+  R.click(`.row[data-id="${R.ids.a}"]`);
+  R.click('#sheet [data-act="logo-get"]');
+  await sleep(20);
+  R.$('#sheet #logoUrl').value = 'https://logo.example/mine.png';
+  R.click('#sheet [data-act="logo-set"]');
+  await until(() => company(R, R.ids.a).logoManual);
+  await sleep(900);
+  assert.equal(company(R, R.ids.a).logo, 'https://logo.example/mine.png');
+  assert.equal(company(R, R.ids.a).logoManual, true);
+  assert.match(R.toast(), /ロゴを設定しました/);
+  R.stop();
+});
+
+test('この会社の設定：閉じかけでもう一度押すと開き直す。閉じ終わる前に別の会社へ移っても、閉じたことを覚えている', async () => {
+  const R = await boot({ width: 1200 });
+  R.click(`.row[data-id="${R.ids.a}"]`);
+  /* 高さを測る所で使う。jsdom の中にしか無いので、外からも呼べるようにする */
+  global.getComputedStyle = R.w.getComputedStyle.bind(R.w);
+  let last;
+  const press = () => {
+    const d = R.$('#side #setwrap');
+    d.animate = () => { const a = { cancel() { setTimeout(() => a.oncancel && a.oncancel(), 0); } }; last = a; return a; };
+    d.querySelector('summary').click();
+    return d;
+  };
+  const d = press();
+  last.onfinish();
+  assert.equal(d.open, true);
+  press();
+  assert.ok(d.classList.contains('acc-closing'));
+  press();
+  assert.equal(d.classList.contains('acc-closing'), false);
+  last.onfinish();
+  await sleep(10);
+  assert.equal(d.open, true);
+  assert.equal(d.className, 'setwrap acc');
+  press();
+  R.click(`.row[data-id="${R.ids.b}"]`);
+  assert.equal(R.$('#side #setwrap').open, false);
+  delete global.getComputedStyle;
+  R.stop();
+});
+
+test('先頭の締切が入力の途中で切れても、入力をやめたら一覧を組み直す', async () => {
+  let cid;
+  const R = await boot({ width: 1200, after: (T) => {
+    cid = T.api('addCompany', { name: 'まもなく締切', stage: 'ES', dueAt: atMs(61000), logo: 'none' }).company.id;
+  } });
+  const real = Date.now;
+  try {
+    assert.equal(R.$('.hero').dataset.id, cid);
+    R.click(`.row[data-id="${R.ids.b}"]`);
+    const box = R.$('#side #coId');
+    box.focus();
+    Date.now = () => real() + 120000;
+    await until(() => /期限切れ/.test(R.$('#heroCd').textContent));
+    await sleep(1500);
+    assert.match(R.$('#heroCd').textContent, /期限切れ/);
+    box.blur();
+    await until(() => R.$(`.lane[data-lane="wait"] .row[data-id="${cid}"]`), 2500);
+    assert.notEqual(R.$('.hero').dataset.id, cid);
+  } finally {
+    Date.now = real;
+    R.stop();
+  }
+});
+
+test('つまみを引き切ったら、印を見せている間に Esc を押しても「はい」になる', async () => {
+  const R = await boot();
+  const { ask } = await mod('ui/dialog.js');
+  const key = (el, k) => el.dispatchEvent(new R.w.KeyboardEvent('keydown', { key: k, bubbles: true }));
+  const sure = ask({ message: '消しますか？', slide: '引いて削除', tone: 'red' });
+  key(R.$('.slide-knob'), 'End');
+  key(R.w, 'Escape');
+  assert.equal(await sure, true);
+  const not = ask({ message: '消しますか？', slide: '引いて削除', tone: 'red' });
+  key(R.$('.dlgwrap:not(.out) .slide-knob'), 'ArrowRight');
+  key(R.w, 'Escape');
+  assert.equal(await not, false);
+  R.stop();
+});
+
+test('ガラスを使えないときのつまみ：途中で取り消されたら、引いた先を選ばない', async () => {
+  const R = await boot({ seed: false });
+  const { attachLiquid } = await mod('ui/liquid.js');
+  const host = R.d.createElement('div');
+  ['zA', 'zB'].forEach((id, i) => {
+    const b = R.d.createElement('button');
+    b.id = id;
+    Object.defineProperty(b, 'offsetLeft', { value: i * 100 });
+    host.appendChild(b);
+  });
+  host.appendChild(R.d.createElement('i')).className = 'pill';
+  R.d.body.appendChild(host);
+  const got = [];
+  const off = attachLiquid(host, ['zA', 'zB'], (i) => got.push(i), (i) => i === 0);
+  const fire = (type, x) => host.dispatchEvent(new R.w.MouseEvent(type, { bubbles: true, cancelable: true, clientX: x }));
+  for (const end of ['pointercancel', 'pointerup']) {
+    fire('pointerdown', 20);
+    await sleep(200);
+    fire('pointermove', 110);
+    fire(end, 110);
+  }
+  assert.deepEqual(got, [1]);
+  off();
+  R.stop();
+});

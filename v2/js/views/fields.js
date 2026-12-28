@@ -25,7 +25,8 @@ export function dtField(id, iso, def, noTime, opt = {}) {
   const mm = has ? s.slice(14, 16) : dv.slice(3, 5);
   const quick = opt.quick || (dv === '23:59' ? 'due' : 'event');
   const dayNum = m ? Math.floor(Date.UTC(+m[1], +m[2] - 1, +m[3]) / 86400000) : null;
-  return html`<div class="dtf${noTime ? ' no-time' : ''}" id="${id}Wrap" data-id="${id}" data-def="${dv}" data-quick="${quick}"${opt.optional ? html` data-optional="1"` : ''}><input type="hidden" id="${id}D" value="${d}"><input type="hidden" id="${id}H" value="${hh}"><input type="hidden" id="${id}M" value="${mm}"><button type="button" class="f dtf-btn" aria-haspopup="dialog" aria-expanded="false">${CAL}<span class="dtf-dv${d ? '' : ' ph'}">${d ? dayText(dayNum) : '日付を選ぶ'}</span><span class="dtf-tv">${hh}:${mm}</span></button></div>`;
+  /* data-was は描いたときの値。隠した欄は書き換えると元の値が残らないので、本人が選び直したかをこれで見分ける */
+  return html`<div class="dtf${noTime ? ' no-time' : ''}" id="${id}Wrap" data-id="${id}" data-was="${[d, hh, mm].join('|')}" data-def="${dv}" data-quick="${quick}"${opt.optional ? html` data-optional="1"` : ''}><input type="hidden" id="${id}D" value="${d}"><input type="hidden" id="${id}H" value="${hh}"><input type="hidden" id="${id}M" value="${mm}"><button type="button" class="f dtf-btn" aria-haspopup="dialog" aria-expanded="false">${CAL}<span class="dtf-dv${d ? '' : ' ph'}">${d ? dayText(dayNum) : '日付を選ぶ'}</span><span class="dtf-tv">${hh}:${mm}</span></button></div>`;
 }
 
 /* 入力を 2026-09-23T23:59 の形で取り出す。日付が空なら空文字。時・分が数字でなければ、理由を投げる */
@@ -40,15 +41,25 @@ export function dtValue(id, root = document) {
   return d.value + 'T' + ('0' + Number(hh)).slice(-2) + ':' + ('0' + Number(mm)).slice(-2);
 }
 
-/* 描き直しの前後で、入力中の値・カーソル位置を保つ。
-   裏の再取得で描き直しても、書きかけが消えないようにする */
+/* 描いたあとに、本人が書き換えた欄か。日時の3つの欄は、どれか1つでも違えばまとめて書きかけとみなす */
+function touched(el) {
+  const box = el.type === 'hidden' ? el.closest('.dtf') : null;
+  if (box) return ['D', 'H', 'M'].map((k) => (box.querySelector('#' + box.dataset.id + k) || { value: '' }).value).join('|') !== box.dataset.was;
+  if (el.type === 'checkbox') return el.checked !== el.defaultChecked;
+  if (el.tagName === 'SELECT') return el.selectedIndex !== Math.max(0, Array.from(el.options).findIndex((o) => o.defaultSelected));
+  return el.value.trim() !== el.defaultValue.trim();
+}
+
+/* 描き直しの前後で、書きかけの値・カーソル位置を保つ。
+   裏の再取得で描き直しても、書きかけが消えないようにする。触っていない欄は控えない。
+   控えると、ほかの端末で変わった値の上に古い値が戻り、そのまま保存したときに新しい値を消してしまう */
 export function snapFields(root) {
   if (!root) return null;
   const m = { vals: {}, focus: null, sel: null };
   root.querySelectorAll('input,select,textarea').forEach((el) => {
     /* data-nokeep の欄は書きかけではなく今の値を表すので、描き直した値のままにする */
     if (!el.id || el.type === 'file' || el.hasAttribute('data-nokeep')) return;
-    m.vals[el.id] = el.type === 'checkbox' ? el.checked : el.value;
+    if (touched(el)) m.vals[el.id] = el.type === 'checkbox' ? el.checked : el.value;
     if (el === document.activeElement) {
       m.focus = el.id;
       try { m.sel = [el.selectionStart, el.selectionEnd]; } catch (e) { m.sel = null; }

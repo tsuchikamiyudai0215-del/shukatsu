@@ -24,7 +24,7 @@ export function bindReorder(list, { onMove, onRemove }) {
     watching = true;
     list.addEventListener('pointermove', onPointerMove);
     list.addEventListener('pointerup', onPointerEnd);
-    list.addEventListener('pointercancel', onPointerEnd);
+    list.addEventListener('pointercancel', onLost);
     list.addEventListener('lostpointercapture', onLost);
   };
   const unwatch = () => {
@@ -32,7 +32,7 @@ export function bindReorder(list, { onMove, onRemove }) {
     watching = false;
     list.removeEventListener('pointermove', onPointerMove);
     list.removeEventListener('pointerup', onPointerEnd);
-    list.removeEventListener('pointercancel', onPointerEnd);
+    list.removeEventListener('pointercancel', onLost);
     list.removeEventListener('lostpointercapture', onLost);
   };
 
@@ -95,9 +95,18 @@ export function bindReorder(list, { onMove, onRemove }) {
     }
   }
 
-  /* 指を離さないまま捕まえが外れた（着信や通知で取られたなど）ときは、並べ替えずに元へ戻す。
+  /* 指を離さないまま操作が終わった（着信や通知で取られたなど）ときは、並べ替えも削除もせずに元へ戻す。
      そのままだと route-dragging が残り、裏の再取得でいつまでも描き直さなくなる */
   function onLost(e) {
+    if (sw && e.pointerId === sw.id) {
+      if (sw.raf) cancelAnimationFrame(sw.raf);
+      const { row } = sw;
+      sw = null;
+      unwatch();
+      row.classList.remove('swipe', 'far');
+      row.style.transform = '';
+      return;
+    }
     if (!drag || e.pointerId !== drag.id) return;
     if (drag.raf) cancelAnimationFrame(drag.raf);
     const { all } = drag;

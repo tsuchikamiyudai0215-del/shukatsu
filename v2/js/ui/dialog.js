@@ -54,7 +54,8 @@ function close(answer) {
   const gone = () => { if (wrap.parentNode) wrap.remove(); };
   if (reduced() || !wrap.animate) gone(); else setTimeout(gone, OUT_MS);
   if (c.back && c.back.isConnected && c.back.focus) { try { c.back.focus({ preventScroll: true }); } catch (e) { /* 戻せない所もある */ } }
-  c.resolve(answer);
+  /* つまみを引き切ったあとは、印を見せている間にどう閉じても「はい」 */
+  c.resolve(c.sure ? true : answer);
 }
 
 /*
@@ -203,6 +204,8 @@ export function ask(opts) {
     const slide = wrap.querySelector('.slide');
     if (slide) {
       wireSlide(slide, () => {
+        if (!cur || cur.wrap !== wrap) return;
+        cur.sure = true;
         /* 引き切ったら、チェックの印を少し見せてから閉じる */
         if (reduced()) close(true);
         else setTimeout(() => { if (cur && cur.wrap === wrap) close(true); }, DONE_MS);

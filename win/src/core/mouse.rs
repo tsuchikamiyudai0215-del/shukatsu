@@ -25,6 +25,7 @@ impl Core {
         if self.mouse.buttons == 0 { self.page.borrow_mut().hover(None); }
     }
     pub fn press(&mut self, n: u32) {
+        self.settle();
         (self.mouse.buttons, self.mouse.n) = (1, n);
         let (x, y) = (self.mouse.x, self.mouse.y);
         let id = self.page.borrow_mut().hover(Some((x, y)));

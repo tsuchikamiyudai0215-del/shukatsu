@@ -17,9 +17,10 @@ const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const report = (err) => toast(err.message || 'うまくいきませんでした。');
 const failed = (err) => { busy(false); report(err); };
 
-function run(name, el, e) {
+/* id は、押したときに開いていた会社。少し待ってから動かす操作は、その間に別の会社へ移っていても、この会社にかける */
+function run(name, el, e, id = ui.openId) {
   try {
-    const r = actions[name](el, e);
+    const r = actions[name](el, e, id);
     if (r && r.catch) r.catch(failed);
   } catch (err) {
     report(err);
@@ -44,7 +45,9 @@ function onClick(e) {
   /* 続けて押しても1回だけ進む */
   if (el.classList.contains('merging')) return;
   el.classList.add('merging');
-  setTimeout(() => { if (el.isConnected) run(name, el, e); }, MELT_MS);
+  /* 待つ間にタブを替える・閉じる・裏で描き直すなどでボタンが消えても、押したことは取り消さない */
+  const id = ui.openId;
+  setTimeout(() => run(name, el, e, id), MELT_MS);
 }
 
 /* ID とパスワードの欄はフォームにして、送信で受ける。ボタンの押下で受けると、

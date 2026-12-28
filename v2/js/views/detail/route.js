@@ -18,7 +18,16 @@ function saveRoute(route, stage, label) {
   }
 }
 
-/* 段階を i 番目から to 番目へ動かす。≡をつかんで並べ替えたとき */
+/* 画面に出ている段階。描き直しを待たせている間（入力中・行をつかんでいる間）は、ほかの端末で変わった今のルートと
+   番号がずれることがあるので、何番目かではなく名前（data-s）で受ける。今のルートに無ければ、知らせて空文字を返す */
+function shown(el) {
+  const s = (el.closest('[data-s]') || el).dataset.s;
+  if (Domain.routeOf(current()).includes(s)) return s;
+  toast('ほかの端末で選考ルートが変わっています。もう一度押してください。');
+  return '';
+}
+
+/* 段階を i 番目から to 番目へ動かす */
 export function moveStage(from, to) {
   const rt = Domain.routeOf(current());
   if (from < 0 || from >= rt.length || to < 0 || to >= rt.length || from === to) return;
@@ -28,10 +37,9 @@ export function moveStage(from, to) {
 }
 
 /* 今の段階も消せる。そのときは、どこが現在地になるかを先に見せて確かめる。⊖ と左右のスワイプから */
-async function removeStageAt(i) {
+async function removeStage(name) {
   const id = ui.openId;
   const c = current();
-  const name = Domain.routeOf(c)[i];
   if (!name) return;
   const to = Domain.removalTarget(c, name);
   if (to && !(await ask({ title: '今の段階を消しますか？', message: name + 'を消して、現在地を' + to + 'にします。', ok: '消す', tone: 'red' }))) return;
@@ -42,7 +50,19 @@ async function removeStageAt(i) {
 
 /** 並べ替えとスワイプでの削除を、ルートの一覧に付ける。ルートのタブでなければ何もしない */
 export function bindRoute(box) {
-  bindReorder(box.querySelector('.rlist'), { onMove: moveStage, onRemove: removeStageAt });
+  const list = box.querySelector('.rlist');
+  const rows = () => Array.from(list.querySelectorAll('.rrow[data-s]'));
+  bindReorder(list, {
+    onMove: (from, to) => {
+      /* つかんでいる間にルートが変わっていたら、並べた結果が決められないので動かさない */
+      if (rows().map((r) => r.dataset.s).join('\n') !== Domain.routeOf(current()).join('\n')) {
+        toast('ほかの端末で選考ルートが変わったので、並べ替えませんでした。');
+        return;
+      }
+      moveStage(from, to);
+    },
+    onRemove: (i) => removeStage(shown(rows()[i]))
+  });
 }
 
 export const routeActions = {
@@ -51,8 +71,8 @@ export const routeActions = {
     const r = el.closest && el.closest('.rrow');
     if (r && r.dataset.swiped) return;
     const c = current();
-    const rt = Domain.routeOf(c), s = rt[+el.dataset.v];
-    if (Domain.position(c) === s) return;
+    const rt = Domain.routeOf(c), s = shown(el);
+    if (!s || Domain.position(c) === s) return;
     /* 知らせる文言は、同じ操作を Domain で先にかけた結果から作る（状態の変わり方をここに書かない）。
        かけられないときは文言なしで送り、理由は保存のところで出る */
     let next = null;
@@ -65,10 +85,11 @@ export const routeActions = {
     const label = next ? s + ' を現在地にしました。' + (goalNow && !goalWas ? goal + 'にしました。' : goalWas && !goalNow ? '対応中に戻しました。' : '') + dueOff : '';
     saveRoute(rt, s, label);
   },
-  'route-rm': (el) => removeStageAt(+el.dataset.v),
+  'route-rm': (el) => removeStage(shown(el)),
   'route-link': (el) => {
     const c = current();
-    const rt = Domain.routeOf(c), name = rt[+el.dataset.v], next = rt[+el.dataset.v + 1];
+    const rt = Domain.routeOf(c), name = shown(el), next = rt[rt.indexOf(name) + 1];
+    if (!name) return;
     const on = !Domain.isLinked(c, name);
     act('setLink', { stage: name, on }, on ? name + ' と ' + next + ' をつなぎました。' : name + ' と ' + next + ' を切りました。');
   },

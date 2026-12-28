@@ -30,8 +30,12 @@ sync.whenLoaded(wire);
 /** 起動のたびに呼ぶ。前の起動で読み込んだ同期があれば、今の起動につなぎ直す */
 export function startCloud() {
   if (sync.now) wire(sync.now);
-  /* 書き換えたら少し待ってから送る。オフラインでも書き換えは端末に残り、次の機会に送る */
-  onStop(localDb.onWrite(() => { if (syncEnabled()) sync.load().then((m) => m.schedule()).catch(() => {}); }));
+  /* 書き換えたら少し待ってから送る。オフラインでも書き換えは端末に残り、次の機会に送る。
+     裏に回るときに書き終えた分は待たない。スマホは裏に回るとすぐ止まり、待っている間に送れなくなる */
+  onStop(localDb.onWrite(() => {
+    if (document.hidden) syncSoon('裏へ');
+    else if (syncEnabled()) sync.load().then((m) => m.schedule()).catch(() => {});
+  }));
 }
 
 /** 同期を使っていれば、裏で送って取り込む。失敗しても、ここでは何も出さない（止まったら印で知らせる） */

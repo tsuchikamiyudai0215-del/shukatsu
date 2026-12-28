@@ -9,7 +9,7 @@ import { showSheet, closeSheet } from '../../ui/sheet.js';
 import { canStage, appendHtml, createStage } from '../../ui/stage.js';
 import { snapFields, restoreFields } from '../fields.js';
 import { viewOf, headHtml, infoParts, settingsHtml, settingsKeyOf, tabHalves, paneParts, KIND_OWN } from './parts.js';
-import { current, root } from './common.js';
+import { current, root, showAllDay } from './common.js';
 import { bindRoute } from './route.js';
 
 let rerender = () => {};
@@ -52,10 +52,13 @@ function detailBody(card) {
   return b;
 }
 
-/* 描き直しても予定の種類が「自分で入力…」のままなら、名前の欄も開いたままにする */
-function keepKindOpen(card) {
+/* 描き直しても、予定の書きかけの見た目を戻した値に合わせる。
+   種類が「自分で入力…」なら名前の欄を開いたままに、終日なら時刻を隠したままにする */
+function keepEventForm(card) {
   const sel = card.querySelector('#evKind'), box = card.querySelector('#evKindOwnWrap');
   if (sel && box && sel.value === KIND_OWN) box.style.display = 'block';
+  const all = card.querySelector('#evAll');
+  if (all && all.checked) showAllDay(card, true);
 }
 
 export function sideEmpty() {
@@ -88,7 +91,7 @@ function paintInto(card, c, force) {
     rememberPane(card, p);
     bindRoute(card);
     card.dataset.id = c.id;
-    keepKindOpen(card);
+    keepEventForm(card);
     return;
   }
 
@@ -132,7 +135,7 @@ function paintInto(card, c, force) {
     bindRoute(paneEl);
   }
   restoreFields(card, snap);
-  keepKindOpen(card);
+  keepEventForm(card);
 }
 
 // ============================================================

@@ -380,6 +380,7 @@
     get defaultValue() { return this._attrs.value || ''; }
     get checked() { return this._checked === undefined ? 'checked' in this._attrs : this._checked; }
     set checked(v) { this._checked = !!v; mark(this); }
+    get defaultChecked() { return 'checked' in this._attrs; }
     get selectionStart() { return this._sel[0]; }
     get selectionEnd() { return this._sel[1]; }
     setSelectionRange(a, b) { this._sel = [a, b]; flush(); N.select(this._id, a, b); }
@@ -407,6 +408,7 @@
     get text() { return this.textContent.trim(); }
     get value() { return 'value' in this._attrs ? this._attrs.value : this.text; }
     set value(v) { this.setAttribute('value', v); }
+    get defaultSelected() { return 'selected' in this._attrs; }
     get selected() { const s = this.closest('select'); return !!s && s.selectedOptions[0] === this; }
     set selected(v) { const s = this.closest('select'); if (s && v) s.selectedIndex = s.options.indexOf(this); }
     get label() { return this._attrs.label || this.text; }

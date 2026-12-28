@@ -1300,3 +1300,26 @@ test('起動で同期の部品を読むかどうかの判定は、同期の側�
   prefs.setMode('local');
   R.stop();
 });
+
+test('同期：裏に回っている間に書き終えた分は、待たずにすぐ送る。見えている間は、まとめて送るために少し待つ', async () => {
+  const key = (await imp('../js/e2ee.js')).newSyncKey();
+  const R = await boot({ ls: { sk2_sync_ep: SYNC_EP, sk2_sync_key: key } });
+  const db = await imp('../js/local/db.js');
+  const backend = await imp('../js/local/backend.js');
+  const posts = () => R.sent.filter((x) => x.url.startsWith(SYNC_EP) && x.body).length;
+  await sleep(300);
+  let n = posts();
+  backend.route('addCompany', { name: '見えている間', logo: 'none' });
+  await sleep(300);
+  assert.equal(posts(), n, '見えている間なのに、待たずに送った');
+  await until(() => posts() > n, 4000);
+  await sleep(200);
+
+  Object.defineProperty(R.d, 'hidden', { value: true, configurable: true });
+  n = posts();
+  backend.route('addCompany', { name: '離れたあと', logo: 'none' });
+  await until(() => posts() > n, 600);
+  Object.defineProperty(R.d, 'hidden', { value: false, configurable: true });
+  assert.equal(R.db().length >= 2, true);
+  assert.ok(db);
+});

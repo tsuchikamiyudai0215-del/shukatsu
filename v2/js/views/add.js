@@ -17,6 +17,10 @@ import { section } from './ig.js';
 let sugTimer = 0;
 let focusTimer = 0;
 let sugSeq = 0;
+/* 選んだ候補のドメインを調べている途中なら、その約束 */
+let looking = null;
+/* 「追加する」を押したとき、ドメインが分かるのを待つ長さの上限 */
+const LOOK_MS = 4000;
 
 /* 段階の選び肢。その区分の初期のルートを先に並べ、あとに「よくある段階」を続ける。
    初期のルートに無い段階を選んだら、Domain.create がよくある順でルートに差し込む。ふだんは最初の段階（ES）のまま */
@@ -27,6 +31,7 @@ function stageChoices() {
 }
 
 export function openAdd() {
+  looking = null;
   const first = Domain.defaultRoute(ui.term)[0];
   /* 詳細と同じ「探す」の形のまとまりに分ける：会社／マイページ（任意）／選考 */
   const company = section('building', 'var(--blue)', '会社', html`<div class="ig-body"><input class="f" id="nC" placeholder="例：三菱商事" autocomplete="off" data-input="suggest" aria-autocomplete="list" style="margin:0"></div>`);
@@ -69,13 +74,17 @@ export function suggest(v) {
 
 /* 候補を選んだら、名前を正式名称にし、空いていればドメインも補う */
 async function pickSuggest(el) {
-  const nc = document.getElementById('nC');
-  if (nc) nc.value = el.dataset.label;
+  const nc = document.getElementById('nC'), nd = document.getElementById('nD');
+  const name = el.dataset.label;
+  if (nc) nc.value = name;
   sugSeq++;
   closeSug();
-  const c = await wdClaims(el.dataset.v, true);
-  const nd = document.getElementById('nD');
-  if (c && c.domain && nd && !nd.value.trim()) nd.value = c.domain;
+  const look = looking = wdClaims(el.dataset.v, true).then((c) => {
+    /* 調べている間に板を開き直したり、別の名前に替えたりしていたら、その会社のドメインではないので入れない */
+    if (!c || !c.domain || !nc || !nc.isConnected || nc.value.trim() !== name.trim()) return;
+    if (nd && !nd.value.trim()) nd.value = c.domain;
+  });
+  try { await look; } finally { if (looking === look) looking = null; }
 }
 
 async function addCompany() {
@@ -87,6 +96,11 @@ async function addCompany() {
   try { Domain.create('check', fields); } catch (e) { toast(e.message); return; }
   busy(true);
   try {
+    /* 候補を選んですぐ押したときは、ドメインが分かるのを少しだけ待つ。分からなければ、空のまま足す */
+    if (looking && !fields.domain) {
+      await Promise.race([looking.catch(() => {}), new Promise((ok) => setTimeout(ok, LOOK_MS))]);
+      fields.domain = v('nD');
+    }
     await store.run('addCompany', fields);
     closeSheet();
     toast('追加しました。', true);
@@ -102,6 +116,7 @@ export function resetAdd() {
   clearTimeout(focusTimer);
   sugTimer = focusTimer = 0;
   sugSeq = 0;
+  looking = null;
 }
 
 export const addActions = {

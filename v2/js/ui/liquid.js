@@ -59,7 +59,9 @@ export function attachLiquid(host, ids, onPick, isActive) {
     host.removeEventListener('pointerleave', onLeave);
   }
 
-  function drop() {
+  /* 離したのではなく取り消された（着信など）ときは、引いた先を選ばずに元の所へ戻す */
+  function drop(e) {
+    const stopped = !!e && e.type === 'pointercancel';
     unwatch();
     clearTimeout(press);
     if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
@@ -67,7 +69,8 @@ export function attachLiquid(host, ids, onPick, isActive) {
     lifted = false;
     /* どのボタンの上で離したかは、クラスを外す前に調べる（理由は lift と同じ） */
     let best;
-    if (!moved) {
+    if (stopped) best = activeIndex();
+    else if (!moved) {
       best = indexUnder(lastX);
       if (best < 0) best = activeIndex();
     } else {
@@ -84,7 +87,7 @@ export function attachLiquid(host, ids, onPick, isActive) {
     settleTimer = setTimeout(() => host.classList.remove('settling'), 600);
     if (!isActive(best)) onPick(best);
     /* 指を滑らせて選んだあとの click は、別のボタンを押したことにしない */
-    if (moved) {
+    if (moved && !stopped) {
       swallow = true;
       clearTimeout(swallowTimer);
       swallowTimer = setTimeout(() => { swallow = false; swallowTimer = 0; }, 350);

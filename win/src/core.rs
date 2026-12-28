@@ -44,6 +44,8 @@ pub struct Core {
     raf_busy: bool,
     /// 出してほしい通知。窓の側が受け取って出す
     pub notes: Vec<Note>,
+    /// 変換の途中の文字を、こちらで欄に入れた。窓の側が、日本語入力の側の変換もやめさせる
+    pub settled: bool,
 }
 
 impl Core {
@@ -52,7 +54,7 @@ impl Core {
         let store = Rc::new(RefCell::new(store));
         let net = out.net();
         let js = Js::new(page.clone(), store.clone(), net.clone(), &out.site, &out.files);
-        let me = Self { page, js, store, out, net, demo, mouse: Mouse::default(), down: None, sweeping: false, began: Instant::now(), next_at: None, raf_busy: false, notes: Vec::new() };
+        let me = Self { page, js, store, out, net, demo, mouse: Mouse::default(), down: None, sweeping: false, began: Instant::now(), next_at: None, raf_busy: false, notes: Vec::new(), settled: false };
         me.js.start(demo);
         me.js.flush();
         me

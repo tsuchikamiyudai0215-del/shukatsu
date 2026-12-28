@@ -135,6 +135,17 @@ fn badge(small: bool) -> Option<winit::window::Icon> {
     let i = image::load_from_memory(include_bytes!("../../../v2/icons/icon-192.png")).ok()?.resize_exact(n, n, image::imageops::FilterType::Lanczos3).into_rgba8();
     winit::window::Icon::from_rgba(i.into_raw(), n, n).ok()
 }
+/// 日本語入力の側の、変換の途中の文字を捨てさせる。欄にはもう入れてあるので、そのままだと、あとで確定したときにもう一度入る
+pub(super) fn drop_composition(w: &Window) {
+    use windows_sys::Win32::UI::Input::Ime::{CPS_CANCEL, ImmGetContext, ImmNotifyIME, ImmReleaseContext, NI_COMPOSITIONSTR};
+    let h = hwnd(w) as _;
+    unsafe {
+        let c = ImmGetContext(h);
+        if c.is_null() { return; }
+        ImmNotifyIME(c, NI_COMPOSITIONSTR, CPS_CANCEL, 0);
+        ImmReleaseContext(h, c);
+    }
+}
 /// Windows の窓の番号
 fn hwnd(w: &Window) -> isize {
     use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};

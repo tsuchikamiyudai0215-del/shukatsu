@@ -13,6 +13,17 @@ export function root() { return isWide() ? document.getElementById('side') : doc
 export function field(id) { const r = root(); return r ? r.querySelector('#' + id) : null; }
 export function val(id) { const el = field(id); return el ? el.value.trim() : ''; }
 
+/** 予定を足す欄を、終日（時刻を使わない）かどうかに合わせる。スイッチを押したときと、描き直しで書きかけを戻したとき */
+export function showAllDay(r, on) {
+  ['evAt', 'evEnd'].forEach((id) => { const w = r.querySelector('#' + id + 'Wrap'); if (w) w.className = on ? 'dtf no-time' : 'dtf'; });
+  const dw = r.querySelector('#evDailyWrap');
+  if (dw) dw.style.display = on ? 'none' : 'flex';
+  if (on) { const d = r.querySelector('#evDaily'); if (d) d.checked = false; }
+  const a = r.querySelector('#evAtLab'), b = r.querySelector('#evEndLab');
+  if (a) a.textContent = on ? '開始日' : '開始日時';
+  if (b) b.textContent = on ? '終了日（任意）' : '終了日時（任意）';
+}
+
 /* 状態を変える操作。できない操作ならここで理由を出す。
    確認を挟む操作は、確認を出す前の会社（id）を渡す。確認の間に別の会社を開いていたら、その会社にかけないため */
 export function act(op, args, label, id = ui.openId) {

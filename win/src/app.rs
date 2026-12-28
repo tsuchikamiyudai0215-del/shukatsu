@@ -34,6 +34,8 @@ pub struct App {
     redraw_sent: bool,
     click: (Instant, u32, (f32, f32)),
     ime: bool,
+    /// 変換の途中の文字を欄に入れたあと。日本語入力の側から同じ文字がもう一度届いても入れない
+    mute: bool,
     live: Option<Live>,
     began: Instant,
     wake: Wake,
@@ -91,7 +93,7 @@ impl App {
             let full = w.window.is_maximized();
             if !w.window.is_minimized().unwrap_or(false) && let Ok(at) = w.window.outer_position() { self.seat = Some((at, w.window.inner_size(), full)); }
         }
-        (self.last, self.idle, self.ime, self.redraw_sent) = (None, true, false, false);
+        (self.last, self.idle, self.ime, self.mute, self.redraw_sent) = (None, true, false, false, false);
         self.away = None;
         self.boot_gpu = None;
         self.hide(true, el);
@@ -147,6 +149,6 @@ pub fn start(mode: Option<&str>, began: Instant) {
     // 組み立て途中の試し用（debug）で開いても、始まる方を書き換えない
     if desk.is_some() && !cfg!(debug_assertions) { desk::keep_autostart(&place()); }
     let stowed = desk.is_some() && mode == Some(desk::STOWED);
-    let mut app = App { aim: None, desk, stowed, seat: None, gpu: None, boot_gpu, shown: false, wake, hidden: false, away: None, win: None, core, scene: Scene::default(), last: None, idle: true, pace: 0.008, redraw_sent: false, click: (began, 0, (0.0, 0.0)), ime: false, live, began };
+    let mut app = App { aim: None, desk, stowed, seat: None, gpu: None, boot_gpu, shown: false, wake, hidden: false, away: None, win: None, core, scene: Scene::default(), last: None, idle: true, pace: 0.008, redraw_sent: false, click: (began, 0, (0.0, 0.0)), ime: false, mute: false, live, began };
     ev.run_app(&mut app).unwrap();
 }

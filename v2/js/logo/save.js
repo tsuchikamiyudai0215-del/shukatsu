@@ -43,8 +43,16 @@ export function hydrate(list) {
   pump();
 }
 
+/* 決め直した回数を進める。取り直しの返事を待つ間に手で決められたことを、番号の違いで見分ける */
+function nextTurn(id) {
+  const n = (L.turns.get(id) || 0) + 1;
+  L.turns.set(id, n);
+  return n;
+}
+
 /* 設定欄から。手動の URL はシートにも保存する */
 export async function setManualUrl(id, url) {
+  nextTurn(id);
   delete L.files[id];
   saveFiles();
   L.tried.add(id);
@@ -54,8 +62,10 @@ export async function setManualUrl(id, url) {
   await store.saveLogo(id, url, true);
 }
 
+/** 自動で取り直す。返すのは決まった URL（見つからなければ 'none'）。探し切れなければ null、待つ間に別のロゴに決まっていたら undefined */
 export async function refetch(id) {
   if (!externalOn()) throw new Error(EXT_OFF_MSG);
+  const turn = nextTurn(id);
   delete L.files[id];
   saveFiles();
   L.tried.add(id);
@@ -64,6 +74,7 @@ export async function refetch(id) {
   if (!c) return 'none';
   store.setLogoLocal(id, '', false);
   const url = await resolveBest(Object.assign({}, c, { logo: '' }));
+  if (L.turns.get(id) !== turn) return undefined;
   /* 探し切れなかったときは、前のロゴに戻して保存しない */
   if (url == null) {
     store.setLogoLocal(id, c.logo, !!c.logoManual);
@@ -96,6 +107,7 @@ export function fromFile(file, id) {
           const w = Math.round(img.naturalWidth * r), h = Math.round(img.naturalHeight * r);
           cv.getContext('2d').drawImage(img, Math.round((N - w) / 2), Math.round((N - h) / 2), w, h);
           L.files[id] = cv.toDataURL('image/png');
+          nextTurn(id);
           saveFiles();
           L.tried.add(id);
           if (L.dead) L.dead.delete(id);

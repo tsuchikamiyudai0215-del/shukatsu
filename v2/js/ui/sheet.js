@@ -8,7 +8,7 @@
 import { setHtml } from '../html.js';
 import { isWide } from '../state.js';
 
-const st = { pushed: false, leaving: 0, locked: false, lockY: 0, dismissing: false, closeTimer: 0, actTimer: 0, dismissTimer: 0, thenTimer: 0, thenFallback: 0, thenPop: null, raf1: 0, raf2: 0, downOnBackdrop: false, onClosed: null };
+const st = { pushed: false, leaving: 0, renewed: false, next: null, locked: false, lockY: 0, dismissing: false, closeTimer: 0, actTimer: 0, dismissTimer: 0, thenTimer: 0, thenFallback: 0, thenPop: null, raf1: 0, raf2: 0, downOnBackdrop: false, onClosed: null };
 
 function box() { return document.getElementById('sheet'); }
 
@@ -55,6 +55,10 @@ function clearPendingTimers() {
 export function showSheet(h, opts = {}) {
   clearPendingTimers();
   stopOpen();
+  /* 引き下げて閉じている途中で開いたときは、「閉じている途中」の印を外す。残すと、この板を閉じるときに動きなしで消える */
+  st.dismissing = false;
+  st.next = null;
+  st.renewed = !!st.leaving;
   const lock = opts.lockOnWide || !isWide();
   if (lock && !st.locked) st.lockY = window.scrollY;
   const b = box();
@@ -89,6 +93,7 @@ function opened() {
    会社を消したときのように、描き直しと処理の両方が閉じようとすることがあり、2回戻るとアプリの前に見ていたページへ出てしまう。
    届かなかったときに閉じられなくならないよう、時間でも解く */
 function goBack() {
+  st.renewed = false;
   if (st.leaving) return;
   st.leaving = setTimeout(() => { st.leaving = 0; }, 700);
   window.history.back();
@@ -106,6 +111,16 @@ export function closeSheet() {
   closeOverlay();
 }
 
+/* 板が下へ抜けきったあとの片付け。閉じている間に頼まれたこと（afterClosing）があれば、ここで続ける */
+function closed() {
+  box().textContent = '';
+  unlock();
+  if (st.onClosed) st.onClosed();
+  const next = st.next;
+  st.next = null;
+  if (next) next();
+}
+
 function closeOverlay() {
   stopOpen();
   const b = box();
@@ -115,9 +130,7 @@ function closeOverlay() {
   if (st.dismissing || !sh) {
     st.dismissing = false;
     clearTimeout(st.closeTimer);
-    b.textContent = '';
-    unlock();
-    if (st.onClosed) st.onClosed();
+    closed();
     return;
   }
   sh.classList.remove('is-active');
@@ -125,12 +138,16 @@ function closeOverlay() {
   clearTimeout(st.closeTimer);
   st.closeTimer = setTimeout(() => {
     /* 閉じている間に別のシートが開いていたら、そちらは消さない */
-    if (sh.parentNode !== b) return;
-    b.textContent = '';
-    unlock();
-    if (st.onClosed) st.onClosed();
+    if (sh.parentNode === b) closed();
   /* 動きは 0.3 秒だが、始まるのは次のコマから。ちょうどで消すと、カードが下へ抜けきる前にぷつっと消える */
   }, 340);
+}
+
+/* 板が閉じている途中なら、抜けきってから fn をする。途中で中身を出すと、消えていく板に書いてしまい、一緒に消える。
+   続けて頼まれたら、最後の1つだけをする */
+export function afterClosing(fn) {
+  const sh = box().querySelector('.sheet');
+  if (sh && sh.classList.contains('out')) st.next = fn; else fn();
 }
 
 /* 閉じたうえで、閉じ終わってから次の処理をする（検索から詳細へ移るときなど） */
@@ -169,6 +186,7 @@ export function dropSheet() {
   /* 閉じる途中で落としたときに、次に開いたシートが「閉じる途中」と取り違えないようにする。
      pushed は残す。積んだ履歴は残っているので、次に開いたときに積み増さず、閉じるときにその1つを戻す */
   st.dismissing = false;
+  st.next = null;
   unlock();
   setSheetOpenClass(false);
 }
@@ -230,7 +248,7 @@ function bindGesture() {
     card.addEventListener('touchmove', onMove, { passive: false });
   }, { passive: true });
 
-  const end = () => {
+  const end = (e) => {
     unwatch();
     if (!tracking) return;
     tracking = false;
@@ -238,7 +256,8 @@ function bindGesture() {
     if (!active) return;
     active = false;
     const v = dy / Math.max(1, Date.now() - t0);
-    if (dy > 96 || v > 0.5) dismiss(); else bounce();
+    /* 離したのではなく取り消された（着信など）ときは、閉じずに元の位置へ戻す */
+    if (e.type !== 'touchcancel' && (dy > 96 || v > 0.5)) dismiss(); else bounce();
   };
   card.addEventListener('touchend', end, { passive: true });
   card.addEventListener('touchcancel', end, { passive: true });
@@ -271,11 +290,15 @@ function bindGesture() {
 
 /* 始めるときに1回呼ぶ。止めるための関数を返す */
 export function initSheet(onClosed) {
-  st.pushed = false; st.locked = false; st.dismissing = false; st.onClosed = onClosed;
+  st.pushed = false; st.locked = false; st.dismissing = false; st.renewed = false; st.next = null; st.onClosed = onClosed;
   arrived();
   const onPop = () => {
+    /* 前の板を閉じるために戻り終わるのを待つ間に、次の板が開いていた。その板は閉じずに、履歴を積み直す */
+    const keep = st.leaving && st.renewed && isSheetOpen();
     arrived();
+    st.renewed = false;
     st.pushed = false;
+    if (keep) { st.pushed = true; window.history.pushState({ sheet: 1 }, ''); return; }
     if (isSheetOpen()) closeOverlay();
   };
   const onDown = (e) => { st.downOnBackdrop = e.target.classList && e.target.classList.contains('sheet'); };

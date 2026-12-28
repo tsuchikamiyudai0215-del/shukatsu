@@ -7,7 +7,7 @@
  * Accordion：details（この会社の設定・会社ごと・通信の記録）を、高さを伸び縮みさせて開け閉めする。
  *   開け閉めは details の open で持つので、開閉を覚える処理（toggle）がそのまま使える
  */
-import { reduced } from '../state.js';
+import { reduced, setSetOpen } from '../state.js';
 
 const DROP = 26;
 const INSET = 8;
@@ -139,23 +139,29 @@ function onSummary(e) {
   /* 動かせないとき（動きを減らす設定・古い端末・テストの jsdom）は、ふつうの details のまま */
   if (reduced() || typeof d.animate !== 'function') return;
   e.preventDefault();
-  if (d._acc) d._acc.cancel();
+  /* 動いている途中で押し直したときは、今の高さから逆へ動かす。閉じ終わるまで open は付いたままなので、印でも見分ける */
   const from = d.offsetHeight;
-  const closing = d.open;
+  const back = d.classList.contains('acc-closing');
+  const closing = d.open && !back;
+  if (d._acc) d._acc.cancel();
+  /* 開閉は toggle で覚えるが、閉じ終わる前に別の会社へ移ると toggle が来ない。押した時点で覚えておく */
+  if (d.id === 'setwrap') setSetOpen(!closing);
   if (!closing) d.open = true;
   const to = closing ? s.offsetHeight + (parseFloat(getComputedStyle(d).paddingTop) || 0) : d.scrollHeight;
   d.classList.add('acc-moving');
   d.classList.toggle('acc-closing', closing);
+  /* 閉じかけで開き直したときは、中身がもう見えている。出る動きを流すと、一度消えてから出直して見える */
+  d.classList.toggle('acc-back', back);
   const a = d.animate([{ height: from + 'px' }, { height: to + 'px' }], { duration: ACC_MS, easing: closing ? 'cubic-bezier(.4,0,.2,1)' : 'cubic-bezier(.2,.9,.25,1.06)' });
   d._acc = a;
   const done = () => {
     if (d._acc !== a) return;
     d._acc = null;
-    d.classList.remove('acc-moving', 'acc-closing');
+    d.classList.remove('acc-moving', 'acc-closing', 'acc-back');
     if (closing) d.open = false;
   };
   a.onfinish = done;
-  a.oncancel = () => { if (d._acc === a) { d._acc = null; d.classList.remove('acc-moving', 'acc-closing'); } };
+  a.oncancel = () => { if (d._acc === a) { d._acc = null; d.classList.remove('acc-moving', 'acc-closing', 'acc-back'); } };
 }
 
 /** 入力欄のしずくと開閉の動きを付ける。返す関数で外す */

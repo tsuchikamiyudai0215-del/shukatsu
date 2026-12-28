@@ -271,11 +271,11 @@ function historyHtml(c) {
 function routeTab(c) {
   const rt = Domain.routeOf(c), cur = Domain.position(c);
   /* ⊖ で削除、段階名を押すと現在地、≡ をつかんで並べ替え（左右のスワイプでも削除）。ボタンは行ごとに2つだけにする */
-  const row = (s, i) => html`<div class="rrow${cur === s ? ' cur' : ''}" data-i="${i}"><button class="rminus" data-act="route-rm" data-v="${i}" aria-label="${s}を削除"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9.2"/><path d="M7.5 12h9" stroke-linecap="round"/></svg></button><button class="rname" data-act="route-cur" data-v="${i}">${s}${cur === s && html`<span class="rcur">現在</span>`}</button><span class="rgrip" aria-label="${s}を並べ替え"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 8h14M5 12h14M5 16h14"/></svg></span></div>`;
+  const row = (s, i) => html`<div class="rrow${cur === s ? ' cur' : ''}" data-i="${i}" data-s="${s}"><button class="rminus" data-act="route-rm" data-v="${i}" aria-label="${s}を削除"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9.2"/><path d="M7.5 12h9" stroke-linecap="round"/></svg></button><button class="rname" data-act="route-cur" data-v="${i}">${s}${cur === s && html`<span class="rcur">現在</span>`}</button><span class="rgrip" aria-label="${s}を並べ替え"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 8h14M5 12h14M5 16h14"/></svg></span></div>`;
   /* 段階 i と i+1 の境目。つなぐと、2つの結果が1回で出る扱いになる */
   const joint = (i) => {
     const on = Domain.isLinked(c, rt[i]), verb = on ? '切る' : 'つなぐ';
-    return html`<div class="rjoint${on ? ' on' : ''}"><button class="gh" data-act="route-link" data-v="${i}" aria-pressed="${on ? 'true' : 'false'}" aria-label="${rt[i]}と${rt[i + 1]}を${verb}">${verb}</button></div>`;
+    return html`<div class="rjoint${on ? ' on' : ''}"><button class="gh" data-act="route-link" data-v="${i}" data-s="${rt[i]}" aria-pressed="${on ? 'true' : 'false'}" aria-label="${rt[i]}と${rt[i + 1]}を${verb}">${verb}</button></div>`;
   };
   /* つながった段階は1つの枠に入れ、枠の上に「ES＋テスト（結果は1回）」と出す */
   let start = 0;

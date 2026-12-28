@@ -12,6 +12,7 @@ export function resetState() {
   L.dead = new Set();       // 開いている間にドメイン候補が全部失敗した会社（再描画のたびに失敗を繰り返さない）
   L.pool = new Map();       // URL → 読み終わった img（描き直しで使い回す）
   L.tried = new Set();      // 探しに行った会社
+  L.turns = new Map();      // 会社ごとに、ロゴを決め直した回数
   L.queue = [];
   L.running = 0;
   L.files = storage.getJson('file_logos', {});   // id → 端末で選んだ画像（data URL）

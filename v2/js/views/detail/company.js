@@ -13,11 +13,12 @@ import { IND_OWN } from './parts.js';
 import { renderDetail, closeDetail, rerenderAll } from './paint.js';
 
 export const companyActions = {
-  done: () => actUndo('done', '結果待ちに移しました。'),
-  advance: () => {
-    const c = current();
+  /* この2つは進むボタン（app/events.js の MELT_MS）。開いている会社ではなく、押したときの会社（id）にかける */
+  done: (el, e, id) => actUndo('done', '結果待ちに移しました。', id),
+  advance: (el, e, id) => {
+    const c = store.company(id);
     const next = c && Domain.nextStage(c);
-    actUndo('advance', next ? next + ' に進みました。' : '次へ進みました。');
+    actUndo('advance', next ? next + ' に進みました。' : '次へ進みました。', id);
   },
   pass: () => {
     const c = current();
@@ -145,6 +146,7 @@ export const companyActions = {
   'logo-get': async () => {
     toast('ロゴを探しています…', true);
     const url = await refetch(ui.openId);
+    if (url === undefined) return;
     if (url == null) toast('今は混んでいて探せませんでした。1分ほど待ってから試してください。');
     else toast(url === 'none' ? 'ロゴが見つかりませんでした。' : 'ロゴを取り直しました。', url !== 'none');
   }

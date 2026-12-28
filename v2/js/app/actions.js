@@ -5,14 +5,16 @@
 import { ui, saveUi, TERMS, swapTerms, isWide } from '../state.js';
 import * as store from '../store.js';
 import { toast } from '../ui/notice.js';
-import { closeThen } from '../ui/sheet.js';
+import { closeThen, afterClosing } from '../ui/sheet.js';
 import { applyFilter, syncCollapsibleLane } from '../views/list.js';
 import { detail, add, search, account } from './mods.js';
 import { dropPanes } from './panes.js';
 import { renderAll, setTerm, setPage } from './render.js';
 import { connectActions } from './connect.js';
 
-const open = (el) => detail.use((m) => m.openDetail(el.dataset.id));
+const show = (el) => detail.use((m) => m.openDetail(el.dataset.id));
+/* スマホで、前の会社の板が閉じている途中に押したときは、抜けきってから次の会社を出す */
+const open = (el) => (isWide() ? show(el) : afterClosing(() => show(el)));
 
 function filter(el) {
   const k = el.dataset.v;
@@ -46,7 +48,7 @@ function pick(el) {
     if (!c) return undefined;
     const term = Domain.termOf(c.term);
     /* 区分が変わらなければ一覧は同じなので、一覧から開いたときと同じく詳細だけを出す（後ろの一覧を出し直さない） */
-    if (ui.term === term) return open(el);
+    if (ui.term === term) return show(el);
     ui.term = term;
     saveUi();
     ui.openId = id;

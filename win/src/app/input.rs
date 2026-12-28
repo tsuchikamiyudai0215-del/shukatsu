@@ -55,8 +55,9 @@ impl ApplicationHandler for App {
                 Some(k) => self.core.key(event.state == ElementState::Pressed, &k, event.text.as_deref(), event.repeat),
                 None => return,
             },
-            WindowEvent::Ime(Ime::Preedit(t, at)) => self.core.compose(t, at),
-            WindowEvent::Ime(Ime::Commit(t)) => { self.core.compose(String::new(), None); self.core.insert(&t); }
+            WindowEvent::Ime(Ime::Enabled | Ime::Disabled) => { self.mute = false; return; }
+            WindowEvent::Ime(Ime::Preedit(t, at)) => { if !t.is_empty() { self.mute = false; } self.core.compose(t, at) }
+            WindowEvent::Ime(Ime::Commit(t)) => { self.core.compose(String::new(), None); if !std::mem::take(&mut self.mute) { self.core.insert(&t); } }
             WindowEvent::MouseWheel { delta, .. } => match delta {
                 MouseScrollDelta::LineDelta(x, y) => self.core.wheel(-x * 110.0, -y * 110.0, false),
                 MouseScrollDelta::PixelDelta(p) => self.core.wheel(-p.x as f32 / s, -p.y as f32 / s, true),

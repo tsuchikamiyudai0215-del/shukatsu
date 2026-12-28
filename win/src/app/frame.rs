@@ -1,5 +1,6 @@
 //! 1コマを出す係。画面の順番に合わせて動きを進め、描いて、次にいつ起きるかを決める。
 use super::App;
+use super::open::drop_composition;
 use crate::bench::{report, sweep};
 use crate::core::Core;
 use crate::css::Cursor;
@@ -139,6 +140,8 @@ impl App {
                 Cursor::Text => CursorIcon::Text, Cursor::Pointer => CursorIcon::Pointer, Cursor::Grab => CursorIcon::Grab, Cursor::Grabbing => CursorIcon::Grabbing, Cursor::Default => CursorIcon::Default,
             });
         }
+        // 日本語入力を切る（set_ime_allowed）前に頼む。切ったあとでは届かない
+        if std::mem::take(&mut self.core.settled) { self.mute = true; drop_composition(&win.window); }
         let area = self.core.ime_area();
         if area.is_some() != self.ime { self.ime = area.is_some(); win.window.set_ime_allowed(self.ime); }
         if let Some((p, s)) = area { win.window.set_ime_cursor_area(PhysicalPosition::new(p[0], p[1]), PhysicalSize::new(s[0], s[1])); }
