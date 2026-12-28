@@ -868,10 +868,10 @@ input[type="date"],input[type="time"]{
 .ig .idval{font-size:14px}
 /* 板の中の入力欄も、同じ灰色の段に合わせる。塗りは縁の内側で止める（縁の下まで塗ると、上下の線の外に塗りがはみ出て、角が二重に見える） */
 .card .f,#side .f{background:var(--ios-fill) padding-box;border-color:transparent;box-shadow:none}
-.card .f:focus,#side .f:focus{background:var(--ios-fill) padding-box;border-color:var(--blue)}
-/* 開いている欄（日時・選ぶ）は、縁を青くして、どの欄の一覧かを見せる。板の中の欄は上で縁を消しているので、それより強く書く。
+.card .f:focus,#side .f:focus{background:var(--ios-fill) padding-box}
+/* 入力中の欄と、開いている欄（日時・選ぶ）は、縁を青くして、どの欄を触っているかを見せる。板の中の欄は上で縁を消しているので、それより強く書く。
    青のすぐ内側に白い線が残ると二重に見えるので、白い線は透明にする（並びの形をそろえて、急に消さずに薄くする） */
-.f.menu-open,.card .f.menu-open,#side .f.menu-open{border-color:var(--blue);
+.f.menu-open,.card .f:is(:focus,.menu-open),#side .f:is(:focus,.menu-open){border-color:var(--blue);
   box-shadow:inset 0 .6px 0 -.25px transparent,inset 0 -.6px 0 -.25px transparent}
 .card .gh,#side .gh{background:var(--ios-fill);border-color:transparent}
 .card .sideclose,#side .sideclose{background:var(--ios-fill);border-color:transparent;box-shadow:none}

@@ -306,6 +306,18 @@ test('平らな部品：一覧の行と、同じ材質の部品は、面の中�
   for (const [sel, fill] of fills) assert.match(fill, /^(var\(--surface(-hi)?\)|rgba\([\d.,]+\))$/, sel);
 });
 
+/* 板の中の欄には白い線を付ける規則があるので、青い縁の規則がそれに負けると、青のすぐ内側に白い線が残る（Windows 版は win/src/page.rs のテスト） */
+test('縁の細い線：入力中の欄と開いている欄は、青い縁だけにして白い線を残さない', () => {
+  const css = fs.readFileSync(path.join(__dirname, '../css/app.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const body = (sel) => [...css.matchAll(/([^{}]*)\{([^{}]*)\}/g)].filter((m) => m[1].split(/,(?![^(]*\))/).some((s) => s.trim() === sel)).map((m) => m[2]).join(';');
+  for (const host of ['.card', '#side']) {
+    assert.match(body(host + ' .f'), /box-shadow:var\(--hair\)/);
+    const on = body(host + ' .f:is(:focus,.menu-open)');
+    assert.match(on, /border-color:var\(--blue\)/, host);
+    assert.match(on, /box-shadow:inset 0 \.6px 0 -\.25px transparent,inset 0 -\.6px 0 -\.25px transparent/, host);
+  }
+});
+
 /* 点の真ん中の位置だけで明るさを決めると、角を回るところで光ったり消えたりしてギザギザに見える */
 test('縁の細い線：縁が画面の点のどこを通っても、足した明るさは同じ', () => {
   const src = fs.readFileSync(path.join(__dirname, '../js/glass/engine.js'), 'utf8');
