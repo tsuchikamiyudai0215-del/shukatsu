@@ -64,6 +64,7 @@ impl Gfx {
             down: make(SRC_GLASS, LayoutKind::Glass, &l_glass, "full", "down", None),
             blit: make(SRC_GLASS, LayoutKind::Glass, &l_glass, "full", "blit", None),
             glass: make(SRC_GLASS, LayoutKind::Glass, &l_glass, "quad", "glass", pre),
+            haze: make(SRC_GLASS, LayoutKind::Glass, &l_glass, "quad", "haze", pre),
             viewport,
             adapter: format!("{} ({:?})", info.name, info.backend),
             swash, target: None,

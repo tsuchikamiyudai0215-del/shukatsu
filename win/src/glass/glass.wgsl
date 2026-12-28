@@ -80,6 +80,26 @@ fn frosted(p: vec2f, sigma: f32) -> vec3f {
   }
   return sum / total;
 }
+// ぼけながら消える物（お知らせ）。back は描く前の絵の控え、near_by は描いたあとの絵。違いだけをぼかして控えに足すので、
+// 後ろの一覧はくっきりしたまま、その物だけがぼける
+@fragment fn haze(v: V) -> @location(0) vec4f {
+  let p = (v.pos.xy - L.at.xy) / L.at.z;
+  let sigma = L.blur.z;
+  let lod = max(log2(sigma * 0.8 * L.at.z) - 0.5, 0.0);
+  var sum = vec3f(0.0);
+  var total = 0.0;
+  let taps = 32 + i32(G.time);
+  for (var i = 0; i < taps; i++) {
+    let f = f32(i) + 0.5;
+    let r = sqrt(f / 32.0) * 2.5 * sigma;
+    let a = f * 2.39996323;
+    let w = exp(-0.5 * r * r / (sigma * sigma));
+    let uv = to_uv(p + r * vec2f(cos(a), sin(a)));
+    sum += (textureSampleLevel(near_by, samp, uv, lod).rgb - textureSampleLevel(back, samp, uv, lod).rgb) * w;
+    total += w;
+  }
+  return vec4f(textureSampleLevel(back, samp, to_uv(p), 0.0).rgb + sum / total, 1.0);
+}
 // くっきりした曲がり。色を少しずつずらして読む
 fn bent(p: vec2f, bend: vec2f, split: f32, lod: f32) -> vec3f {
   return vec3f(backdrop(p + bend * (1.0 + split), lod).r, backdrop(p + bend, lod).g, backdrop(p + bend * (1.0 - split), lod).b);

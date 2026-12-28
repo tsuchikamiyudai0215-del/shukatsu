@@ -42,9 +42,9 @@ impl Gfx {
     }
     /// 用意してある n 段目の文字
     fn words(&self, p: &mut RenderPass, n: usize) { self.layers[n].render(&self.atlas, &self.viewport, p).unwrap(); }
-    fn glass(&self, p: &mut RenderPass, back: &BindGroup, r: Range<usize>) {
+    fn glass(&self, p: &mut RenderPass, look: &RenderPipeline, back: &BindGroup, r: Range<usize>) {
         for i in r {
-            p.set_pipeline(&self.glass);
+            p.set_pipeline(look);
             p.set_bind_group(0, &self.globals_bind, &[]);
             p.set_bind_group(1, back, &[]);
             p.set_bind_group(2, &self.glass_bind, &[(i * size_of::<Glass>()) as u32]);
@@ -81,7 +81,7 @@ impl Gfx {
                 scissor(&mut p, q, size);
                 // t.back の 0 段目（uv_off のずらし込み）からガラスの下の背景を戻し、新しいガラスと事前計算した上層だけ描き直す
                 if !inside { self.blit(&mut p, &t.back.binds[0], gi); }
-                self.glass(&mut p, &t.plate, gi..gi + 1);
+                self.glass(&mut p, &self.glass, &t.plate, gi..gi + 1);
                 for ov in self.bg_cache.overlays(gi) {
                     let Step::Draw { shapes, pics, .. } = &scene.steps[ov.step_idx] else { continue };
                     if ov.draw_shapes { self.shapes(&mut p, shapes); }
@@ -108,14 +108,28 @@ impl Gfx {
             let glasses = match scene.steps.get(at) {
                 Some(Step::Glass(r)) => {
                     let list = &self.glass_scratch[r.clone()];
-                    self.copy(enc, t, list);
+                    self.copy(enc, t, &t.back, list);
                     self.shrink(enc, &t.back, size, list);
-                    Some((r.clone(), &t.plate))
+                    Some((&self.glass, r.clone(), &t.plate))
+                }
+                Some(Step::Hold(g)) => {
+                    let one = &self.glass_scratch[*g..*g + 1];
+                    let (front, _) = t.front.as_ref().unwrap();
+                    self.copy(enc, t, front, one);
+                    self.shrink(enc, front, size, one);
+                    at += 1;
+                    None
+                }
+                Some(Step::Haze(g)) => {
+                    let one = &self.glass_scratch[*g..*g + 1];
+                    self.copy(enc, t, &t.back, one);
+                    self.shrink(enc, &t.back, size, one);
+                    Some((&self.haze, *g..*g + 1, &t.front.as_ref().unwrap().1))
                 }
                 Some(Step::Lens { shapes, texts, glass: g }) => {
                     let one = &self.glass_scratch[*g..*g + 1];
                     let (front, lens_bind) = t.front.as_ref().unwrap();
-                    self.copy(enc, t, one);
+                    self.copy(enc, t, &t.back, one);
                     self.shrink(enc, &t.back, size, one);
                     // front の画面全体（約 20MB）を毎コマ消さず、つまみが読む範囲（縮小の余白込み）だけを地色で塗る
                     let r = one[0].reads();
@@ -127,13 +141,13 @@ impl Gfx {
                     words(&mut p, texts);
                     drop(p);
                     self.shrink(enc, front, size, one);
-                    Some((*g..*g + 1, lens_bind))
+                    Some((&self.glass, *g..*g + 1, lens_bind))
                 }
                 _ => None,
             };
             let mut p = pass(enc, &t.scene.mips[0], if first { LoadOp::Clear(GROUND) } else { LoadOp::Load });
             first = false;
-            if let Some((r, back)) = glasses { self.glass(&mut p, back, r); at += 1; }
+            if let Some((look, r, back)) = glasses { self.glass(&mut p, look, back, r); at += 1; }
             while let Some(Step::Draw { shapes, pics, texts }) = scene.steps.get(at) {
                 self.shapes(&mut p, shapes);
                 self.pics(&mut p, scene, pics);

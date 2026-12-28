@@ -64,7 +64,7 @@ impl BgCache {
             match st {
                 Step::Draw { shapes, pics, texts } => self.steps.push(StepSig::Draw(shapes.clone(), pics.clone(), texts.clone())),
                 Step::Glass(r) => self.steps.push(StepSig::Glass(r.clone())),
-                Step::Lens { .. } => {}
+                Step::Lens { .. } | Step::Hold(_) | Step::Haze(_) => {}
             }
         }
         self.shapes.clear();

@@ -38,6 +38,8 @@ impl Page {
         self.aim_slots.clear();
         let mut pen = Pen::new(scene, self.s);
         let mut tracks: Vec<Track> = Vec::new();
+        // ぼけながら消えている途中の要素と、その控えの番号
+        let mut hazy: Option<(u32, usize)> = None;
         let order = std::mem::take(&mut self.order);
         let edge = self.size;
         for op in &order {
@@ -52,6 +54,7 @@ impl Page {
                 if let Some(t) = tracks.last_mut() && let Some(it) = t.items.last_mut() && it.0 == node { it.2 = pen.out.texts.len(); }
                 if tracks.last().is_some_and(|t| t.host == node) { let t = tracks.pop().unwrap(); self.lens(&mut pen, t, i); }
                 self.edges(&mut pen, i);
+                if let Some((_, n)) = hazy.take_if(|h| h.0 == node) { pen.hazed(n); }
                 continue;
             }
             let r = g.r;
@@ -66,6 +69,7 @@ impl Page {
             }
             let style = self.l.cells[i].style.clone();
             let anim = if pseudo == 9 { self.look(node, 0).cloned() } else { self.look(node, pseudo).cloned() };
+            if pseudo == 0 && hazy.is_none() && let Some(l) = &anim && l.blur > 0.05 { hazy = Some((node, pen.hold(r, l.blur))); }
             let look = ViewLook::new(&style, anim.as_ref());
             enum Tag { Text, Img, Svg, Box, Field }
             let tag = match &self.l.cells[i].what { What::Text(_) => Tag::Text, What::Img => Tag::Img, What::Svg => Tag::Svg, What::Box => Tag::Box, What::Field => Tag::Field };

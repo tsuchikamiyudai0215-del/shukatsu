@@ -1,10 +1,11 @@
 // MIT License — Copyright (c) 2026 Bilal Abdullah Gürşen。全文は js/glass/LICENSE にある。
 // 就活ボードへの移植：Liquid Glass UI（https://github.com/bilalgursen/liquid-glass）の dom-snapshot.ts から型を外したもの。
-// 4か所だけ足した（「就活ボード：」の印）：
+// 5か所だけ足した（「就活ボード：」の印）：
 // 1. isClean で自前の非汚染ガラス canvas（data-glass-clean）と同一オリジン／CORS確認済みの非SVG画像は getImageData を省き、プローブ用 1×1 canvas も使い回す。drawSvg のブラウザ対応確認も初回1回だけにする。
 // 2. drawChildren・drawText・paintBox のホットパスを軽量化（skip/非表示の早期除外、!found 時の矩形先判定、単一子ノードの layerOf/sort 省略、フォントメトリクスキャッシュと1行テキスト高速経路、角丸の遅延取得）。
 // 3. drawDom の options.full（要素の並び）に入っている要素は、薄く出てくる途中でも opacity 1 として描く。
 // 4. paintMasked で親 canvas からの2回読み戻しをやめ、使い回す1枚の補助 canvas へ描いてマスクしてから重ねる。
+// 5. 広がりながら出る板のガラス（data-glass-grows）は、途中の大きさではなく、広がりきった大きさで描く。
 
 // dom-snapshot — paints a DOM subtree into a Canvas2D context at its on-screen position.
 //
@@ -1066,7 +1067,16 @@ export function drawDom(ctx                          , root         , options   
       return
     }
     if (element instanceof HTMLCanvasElement) {
-      if (element.width && element.height && isClean(element)) ctx.drawImage(element, box.x, box.y, box.w, box.h)
+      if (!element.width || !element.height || !isClean(element)) return
+      // 就活ボード：広がりながら出る板のガラスは、広がりきった大きさで写す。途中の大きさで写すと、上のボタンに板の外が残る
+      const still = 'glassGrows' in element.dataset && element.parentElement
+      if (still) {
+        const host = still.getBoundingClientRect()
+        const k = host.width / (still.offsetWidth || host.width)
+        const x = box.x + host.left - rect.left + (still.clientLeft + element.offsetLeft) * k
+        const y = box.y + host.top - rect.top + (still.clientTop + element.offsetTop) * k
+        ctx.drawImage(element, x, y, element.offsetWidth * k, element.offsetHeight * k)
+      } else ctx.drawImage(element, box.x, box.y, box.w, box.h)
       return
     }
     if (element instanceof HTMLImageElement) {

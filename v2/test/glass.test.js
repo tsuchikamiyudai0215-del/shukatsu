@@ -470,6 +470,32 @@ test('急に変わらない：PC の板・待つ幕・お知らせ・引いて�
   assert.match(css, /@keyframes slideShimmer\{from\{background-position:100% 0\}67%,to\{background-position:0 0\}\}/);
 });
 
+test('板が広がりながら出るとき：文字は大きさを変えず、後ろのガラスだけを広げる', () => {
+  const css = fs.readFileSync(path.join(__dirname, '../css/app.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const frames = (name) => { const m = new RegExp('@keyframes ' + name + '\\{((?:[^{}]*\\{[^{}]*\\})*)').exec(css); assert.ok(m, name + ' が無い'); return m[1]; };
+  /* ガラスの付いた板そのものは、薄れと移動だけ */
+  const hosts = [...css.matchAll(/([^{}]*\[data-glass-host\](?:\.on)?)\{([^{}]*)\}/g)].filter((m) => /\.spotbox|\.dlg|\.card|\.gmenu|#toast/.test(m[1]));
+  assert.ok(hosts.length >= 8, '板の規則が ' + hosts.length + ' 個しか無い');
+  for (const [, sel, body] of hosts) {
+    assert.doesNotMatch(body, /scale/, sel.trim() + ' が文字ごと広がる');
+    const name = /animation(?:-name)?:(\w+)/.exec(body);
+    if (name) assert.doesNotMatch(frames(name[1]), /scale/, name[1] + ' が文字ごと広がる');
+  }
+  /* 広がるのは、先頭の canvas */
+  for (const sel of ['.glass-on :is(.spotbox,.dlg)', '.glass-on #toast.on', '.gmenu.opening', '.gmenu.closing', '.dlgwrap.out .dlg', '.sheet.out .card:not(.fly)', '.sheet:not(.is-active):not(.out) .card']) {
+    const m = css.split(sel + ' > canvas[data-glass-grows]{')[1];
+    assert.ok(m, sel + ' のガラスが広がらない');
+    const body = m.split('}')[0];
+    const name = /animation:(\w+)/.exec(body);
+    assert.match(name ? frames(name[1]) : body, /scale\(/, sel);
+  }
+  /* 印の付け忘れと、広がる中心のずれ、上のボタンに途中の大きさが写るのを防ぐ */
+  const layer = fs.readFileSync(path.join(__dirname, '../js/glass/glass-layer.js'), 'utf8');
+  assert.match(layer, /const grows = !swell && !plainBackdrop\r?\n\s*if \(grows\) canvas\.dataset\.glassGrows = ''/);
+  assert.match(layer, /getComputedStyle\(host\)\.transformOrigin/);
+  assert.match(fs.readFileSync(path.join(__dirname, '../js/glass/dom-snapshot.js'), 'utf8'), /'glassGrows' in element\.dataset/);
+});
+
 test('貼り付くボタンの後ろの帯：地より明るくせず、欄の下の端まで延ばす', () => {
   const css = fs.readFileSync(path.join(__dirname, '../css/app.css'), 'utf8');
   assert.match(css, /\[data-glass-look="pane"\]\{--l2-veil:rgba\(0,0,0,/);

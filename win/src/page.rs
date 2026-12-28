@@ -207,6 +207,34 @@ mod tests {
         assert_eq!(a[29], -1.0);
     }
     #[test]
+    fn 板が広がっても中の文字は動かない() {
+        for (outer, attrs) in [(r#""class":"sheet spot is-active""#, r#""class":"spotbox""#), (r#""class":"dlgwrap""#, r#""class":"dlg""#), ("", r#""id":"toast","class":"on""#)] {
+            let mut p = page(outer, "div", attrs);
+            let word = |p: &Page| p.geo[p.l.cells.iter().position(|c| matches!(c.what, crate::layout::What::Text(_))).unwrap()].r;
+            film(&mut p, 1, |_| 0.0);
+            let first = (p.rect_of(4).unwrap()[2], word(&p));
+            film(&mut p, 60, |_| 0.0);
+            assert!(first.0 < p.rect_of(4).unwrap()[2] * 0.96, "{attrs} {first:?}");
+            assert_eq!(first.1, word(&p), "{attrs}");
+        }
+    }
+    #[test]
+    fn お知らせは消えるときだけぼける() {
+        let mut p = page("", "div", r#""id":"toast","class":"on""#);
+        let mut scene = crate::gfx::Scene::default();
+        let mut hazy = |p: &mut Page| { p.scene_dirty = true; p.paint(&mut scene); scene.steps.iter().filter(|s| matches!(s, crate::gfx::Step::Hold(_) | crate::gfx::Step::Haze(_))).count() };
+        film(&mut p, 60, |_| 0.0);
+        assert_eq!(hazy(&mut p), 0);
+        change(&mut p, "div", r#""id":"toast""#);
+        let blur = |p: &Page| p.look(4, 0).map_or(0.0, |l| l.blur);
+        let a = film(&mut p, 5, blur);
+        assert!(a[0] < a[2] && a[2] < a[4] && a[4] > 2.0 && a[4] < 10.0, "{a:?}");
+        // 控えと、ぼかす段が1つずつ
+        assert_eq!(hazy(&mut p), 2);
+        film(&mut p, 30, blur);
+        assert_eq!(hazy(&mut p), 0);
+    }
+    #[test]
     fn 検索のしずくは少しずつ芽吹く() {
         let mut p = page(r#""class":"qfield""#, "button", r#""class":"qbud","aria-pressed":"false""#);
         let wide = |p: &Page| p.rect_of(4).unwrap()[2];

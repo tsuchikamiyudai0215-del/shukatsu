@@ -98,7 +98,7 @@ impl Bench {
             "wait" => self.run(v.parse().unwrap_or(0)),
             "ask" => println!("{}", self.core.js.ask(v)),
             "shot" => { self.draw(); self.gfx.save(&self.tex, v); }
-            "steps" => { self.draw(); for s in &self.scene.steps { println!("{}", match s { gfx::Step::Draw { shapes, pics, texts } => format!("四角 {} 画像 {} 文字 {}", shapes.len(), pics.len(), texts.len()), gfx::Step::Glass(r) => format!("ガラス {}", r.len()), gfx::Step::Lens { .. } => "つまみ".into() }); } }
+            "steps" => { self.draw(); for s in &self.scene.steps { println!("{}", match s { gfx::Step::Draw { shapes, pics, texts } => format!("四角 {} 画像 {} 文字 {}", shapes.len(), pics.len(), texts.len()), gfx::Step::Glass(r) => format!("ガラス {}", r.len()), gfx::Step::Lens { .. } => "つまみ".into(), gfx::Step::Hold(_) => "控え".into(), gfx::Step::Haze(_) => "ぼけ".into() }); } }
             "dump" => {
                 let (file, sels) = v.rsplit_once(':').unwrap_or((v, "#app"));
                 let mut out = String::new();

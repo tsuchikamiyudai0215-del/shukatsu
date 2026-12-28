@@ -2,7 +2,7 @@
 use super::Page;
 use crate::css::{Flow, Pos, Xf};
 use crate::layout::{Cell, NONE};
-use crate::tree::{F_CHIPROW, F_CHIPTRACK, F_WHEEL, F_WI};
+use crate::tree::{F_CHIPROW, F_CHIPTRACK, F_WHEEL, F_WI, Kind};
 
 /// 箱が今どこに見えているか（窓の左上からの CSS の px）
 #[derive(Clone, Copy, Debug)]
@@ -65,6 +65,8 @@ impl Page {
                 stuck = c.node;
             }
             let (alpha, xf, zoom) = if c.pseudo == 9 { (1.0, Xf::default(), 1.0) } else { look.map_or((st.opacity, st.xf, st.zoom), |l| (l.opacity, l.xf, l.zoom)) };
+            // 広がりながら出てくる板の、中身の置き方。板だけを広げて、中の文字は初めから止まったときの大きさと位置に置く
+            let mut held = None;
             if xf != Xf::default() || zoom != 1.0 {
                 let (ox, oy) = (st.origin[0].of(w), st.origin[1].of(h));
                 // 弾みの終わりの、目に見えないほどの伸び縮みは等倍とみなす。文字を毎コマ作り直して、ふるえて見えるのを防ぐ
@@ -72,7 +74,9 @@ impl Page {
                 let (sx, sy) = (near(xf.sx * zoom), near(xf.sy * zoom));
                 let (mut dx, mut dy) = ((xf.x.of(w) + ox * (1.0 - sx)) * kx, (xf.y.of(h) + oy * (1.0 - sy)) * ky);
                 // 動かすだけのときは、ずらす量を画面の点にそろえる。中の文字が1つずつ別々に丸められて、ばらばらに揺れて見えるため
-                if sx == 1.0 && sy == 1.0 { (dx, dy) = ((dx * self.s).round() / self.s, (dy * self.s).round() / self.s); }
+                let whole = |v: f32| (v * self.s).round() / self.s;
+                if sx == 1.0 && sy == 1.0 { (dx, dy) = (whole(dx), whole(dy)); }
+                else if c.pseudo == 0 && matches!(c.node_kind, Some(Kind::Pane | Kind::Menu | Kind::Toast)) { held = Some([kx, ky, x + whole(xf.x.of(w) * kx), y + whole(xf.y.of(h) * ky)]); }
                 x += dx;
                 y += dy;
                 kx *= sx;
@@ -86,7 +90,9 @@ impl Page {
             let alpha = if c.pseudo == 1 && c.node == stuck && c.style.z.is_some_and(|z| z < 0) { alpha * veil } else { alpha };
             let r = [x, y, w * kx, h * ky];
             let clip = if c.base == NONE && c.parent != NONE { win.clip } else { b.kid_clip };
-            let mut g = Geo { r, k: [kx, ky], alpha: p.alpha * alpha.clamp(0.0, 1.0), clip, rot: xf.rot + p.rot, map: [kx, ky, x, y], kid_clip: clip, port: p.port, chips: p.chips || c.pseudo == 0 && c.node_flags & F_CHIPTRACK != 0, top: if c.base == NONE { None } else { p.top }, keep: p.keep || look.is_some_and(|l| l.shown && !st.shown) };
+            let mut g = Geo { r, k: [kx, ky], alpha: p.alpha * alpha.clamp(0.0, 1.0), clip, rot: xf.rot + p.rot, map: held.unwrap_or([kx, ky, x, y]), kid_clip: clip, port: p.port, chips: p.chips || c.pseudo == 0 && c.node_flags & F_CHIPTRACK != 0, top: if c.base == NONE { None } else { p.top }, keep: p.keep || look.is_some_and(|l| l.shown && !st.shown) };
+            // まだ小さい板から、中身がはみ出して見えないようにする
+            if held.is_some() { g.kid_clip = clip_of(clip, [r[0], r[1], r[0] + r[2], r[1] + r[3]]); }
             if i > 0 && st.over != [Flow::Visible; 2] { self.frame(&mut g, c, roll); }
             // ガラスの板がふくらんでも、上の文字は動かさない。4％の伸び縮みに合わせて文字を毎コマ作り直すと、字がふるえて見える
             self.geo[i] = g;
@@ -107,7 +113,7 @@ impl Page {
         if full > none && much > 0.0 && c.node_flags & (F_WHEEL | F_CHIPROW) == 0 { g.top = Some([y + none, y + full, much]); }
         // 文字がにじまないように、送った量は画面の点にそろえる
         let f = |v: f32| (v * self.s).round() / self.s;
-        g.map[2] -= f(roll[0]) * kx;
-        g.map[3] -= f(roll[1]) * ky;
+        g.map[2] -= f(roll[0]) * g.map[0];
+        g.map[3] -= f(roll[1]) * g.map[1];
     }
 }

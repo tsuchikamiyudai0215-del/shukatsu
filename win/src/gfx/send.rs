@@ -29,14 +29,14 @@ impl Gfx {
         self.last_globals = bits;
     }
     /// 重なる複数ガラスを back 内の 64px 揃えの空き領域へずらして配置できるか試す（追加 VRAM ゼロで全ガラスのミップを保持）
-    pub(super) fn place_glasses(&mut self, scene: &Scene, size: (u32, u32), has_lens: bool, fast_aim: bool) -> bool {
+    pub(super) fn place_glasses(&mut self, scene: &Scene, size: (u32, u32), front: bool, fast_aim: bool) -> bool {
         self.glass_scratch.clear();
         self.glass_scratch.extend_from_slice(&scene.glasses);
         if fast_aim {
             for (g, off) in self.glass_scratch.iter_mut().zip(self.bg_cache.uv_offs()) { g.uv_off = *off; }
             return true;
         }
-        let ok = !has_lens && !self.glass_scratch.is_empty() && pack_glass_slots(&mut self.glass_scratch, size);
+        let ok = !front && !self.glass_scratch.is_empty() && pack_glass_slots(&mut self.glass_scratch, size);
         if !ok { for g in &mut self.glass_scratch { g.uv_off = [0.0; 4]; } }
         ok
     }

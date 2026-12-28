@@ -141,6 +141,18 @@ impl Pen<'_> {
         if let Some(Step::Glass(r)) = self.out.steps.last_mut() && r.end == n && !self.out.glasses[r.clone()].iter().any(|o| touch(o, &g)) { r.end = n + 1; return; }
         self.out.steps.push(Step::Glass(n..n + 1));
     }
+    /// ここから hazed までに積む物を、まとめてぼかす。返すのは、hazed に渡す番号
+    pub fn hold(&mut self, rect: [f32; 4], blur: f32) -> usize {
+        self.cut();
+        let n = self.out.glasses.len();
+        self.out.glasses.push(glass::haze(rect, blur, self.s));
+        self.out.steps.push(Step::Hold(n));
+        n
+    }
+    pub fn hazed(&mut self, n: usize) {
+        self.cut();
+        self.out.steps.push(Step::Haze(n));
+    }
     /// 止まっているカード（元の GlassCard を、黒い地の上で計算した結果）。平らな色に、上下の辺の細い線だけを引く
     pub fn card(&mut self, base: Shape, color: Rgba, glow: [f32; 4]) {
         self.shape(Shape { c0: color, c1: color, shape: [base.shape[0], base.shape[1], 0.0, glass::HAIR * color[3]], glow, ..base });

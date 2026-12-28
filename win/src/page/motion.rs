@@ -115,6 +115,7 @@ fn blend(id: u32, st: &Style, from: &Look, to: &Look, (t, dt): (f32, f32), ended
     now.edge = mix(from.edge, to.edge, k(&["border-color"], from.edge != to.edge));
     now.shadow = mix_shadow(&from.shadow, &to.shadow, k(&["box-shadow"], from.shadow != to.shadow));
     now.dash = lerp(from.dash, to.dash, k(&["stroke-dashoffset"], from.dash != to.dash));
+    now.blur = lerp(from.blur, to.blur, k(&["filter"], from.blur != to.blur));
     // 消えるときは、最後のコマまで見えたままにする（出るときはすぐに見える）
     now.shown = to.shown || k(&["visibility"], from.shown != to.shown) < 1.0;
     if let (Some(a), Some(b)) = (from.width, to.width) { now.width = Some(between(a, b, k(&["width"], a != b))); }

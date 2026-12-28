@@ -1232,6 +1232,29 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
   animation:glassToastIn .6s var(--glass-bounce) backwards,glassFade .2s var(--ease) backwards}
 @keyframes glassToastIn{from{transform:translate3d(-50%,0,0) scale(.8)}to{transform:translate3d(-50%,0,0) scale(1)}}
 
+/* 板・一覧・お知らせが広がりながら出るとき、中の文字は大きさを変えない。ガラスの付いた板には薄れと移動だけを残し、
+   広がる動きは後ろのガラス（板の先頭の canvas）にだけ付ける。Windows 版は同じことを描く側でしている（win/src/page/place.rs） */
+.glass-on .spotbox[data-glass-host]{animation:glassFade .2s var(--ease) both}
+.glass-on :is(.spotbox,.dlg) > canvas[data-glass-grows]{animation:glassGrow .6s var(--glass-bounce) both}
+/* 端まである下線とつまみ棒は、ガラスがそこまで広がってから出す。先に出すと、板の外にはみ出して見える */
+.glass-on .spotbox[data-glass-host] .qfield{animation:glassLine .16s var(--ease) .1s backwards}
+@keyframes glassLine{from{border-color:transparent}}
+.glass-on #toast[data-glass-host]{transform:translate3d(-50%,0,0)}
+.glass-on #toast[data-glass-host].on{animation:glassFade .2s var(--ease) backwards}
+.glass-on #toast > canvas[data-glass-grows]{transform:scale(1.03);transition:transform .15s var(--ease)}
+.glass-on #toast.on > canvas[data-glass-grows]{transform:scale(1);transition:none;animation:glassToastGrow .6s var(--glass-bounce) backwards}
+@keyframes glassToastGrow{from{transform:scale(.8)}}
+@media (min-width:820px){
+  /* 出始めに動きを付けないのは、ガラスの印が付く前の縮んだ形から、文字ごと広がり始めるのを防ぐため */
+  .sheet:not(.is-active):not(.out) .card[data-glass-host]{transform:translate3d(0,18px,0);transition:none}
+  .sheet.out .card[data-glass-host]{transform:none}
+  .sheet:not(.is-active):not(.out) .card[data-glass-host] > .grab{opacity:0}
+  .sheet.is-active .card[data-glass-host] > .grab{transition:background .2s var(--ease),opacity .16s var(--ease) .14s}
+  .sheet .card > canvas[data-glass-grows]{transition:transform .5s var(--spring)}
+  .sheet:not(.is-active):not(.out) .card > canvas[data-glass-grows]{transform:scale(.88)}
+  .sheet.out .card:not(.fly) > canvas[data-glass-grows]{transform:scale(.94);transition:transform .28s var(--ease)}
+}
+
 /* ---------- ガラスのときの材質のそろえ方（iPhone の「探す」に合わせる） ----------
    面の色は :root の無彩色の段を、ガラスがあっても無くても同じに使う（ここで色を上書きしない）。
    ・ガラスのシートの中のまとまりと入力欄は、半透明の白で、後ろのガラスを透かす
@@ -1308,6 +1331,11 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 @keyframes dlgIn{from{opacity:0;transform:scale(.92)}to{opacity:1;transform:none}}
 .dlgwrap.out{pointer-events:none}
 .dlgwrap.out .dlg{animation:dlgOut .18s var(--ease) both}
+/* ガラスのときは、文字を縮めずにガラスだけを広げる・縮める（上の「板・一覧・お知らせが広がりながら出るとき」と同じ） */
+.glass-on .dlg[data-glass-host]{animation:glassFade .2s var(--ease) both}
+.dlgwrap.out .dlg[data-glass-host]{animation:dlgVeilOut .18s var(--ease) both}
+.dlgwrap.out .dlg > canvas[data-glass-grows]{animation:dlgShrink .18s var(--ease) both}
+@keyframes dlgShrink{to{transform:scale(.96)}}
 .dlgwrap.out .dlgveil{animation:dlgVeilOut .18s var(--ease) both}
 @keyframes dlgOut{to{opacity:0;transform:scale(.96)}}
 @keyframes dlgVeilOut{to{opacity:0}}
@@ -1388,6 +1416,20 @@ body.kb-open #addCard{max-height:calc(100dvh - var(--kb,0px) - 40px)}
 @keyframes menuOut{
   from{opacity:1;transform:none}
   to{opacity:0;transform:translate3d(0,var(--menu-from),0) scale(.9)}}
+/* ガラスのときは、文字を縮めずにガラスだけを広げる・縮める */
+.gmenu.opening[data-glass-host]{animation-name:menuSlide}
+.gmenu.closing[data-glass-host]{animation-name:menuSlideOut}
+.gmenu.opening > canvas[data-glass-grows]{animation:menuGrow .62s var(--glass-bounce) both}
+.gmenu.closing > canvas[data-glass-grows]{animation:menuShrink .22s var(--ease) both}
+@keyframes menuSlide{
+  from{opacity:0;transform:translate3d(0,var(--menu-from),0)}
+  45%{opacity:1}
+  to{opacity:1;transform:none}}
+@keyframes menuSlideOut{
+  from{opacity:1;transform:none}
+  to{opacity:0;transform:translate3d(0,var(--menu-from),0)}}
+@keyframes menuGrow{from{transform:scale(.9)}to{transform:scale(1)}}
+@keyframes menuShrink{to{transform:scale(.9)}}
 .gmenu.opening .gopt,.gmenu.opening .rq{animation:optIn .32s var(--ease) both;animation-delay:calc(140ms + var(--i, 0) * 26ms)}
 .gmenu.opening .reel{animation:optIn .32s var(--ease) .12s both}
 @keyframes optIn{from{opacity:0;transform:translate3d(0,-5px,0)}}

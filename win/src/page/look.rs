@@ -5,14 +5,14 @@ use crate::layout::Fold;
 /// 動かせる見た目
 #[derive(Clone, Debug, PartialEq)]
 pub struct Look {
-    pub opacity: f32, pub xf: Xf, pub zoom: f32, pub color: Rgba, pub bg: Vec<Paint>, pub edge: Rgba, pub shadow: Vec<Shadow>, pub dash: f32, pub sheen: f32, pub shown: bool,
+    pub opacity: f32, pub xf: Xf, pub zoom: f32, pub color: Rgba, pub bg: Vec<Paint>, pub edge: Rgba, pub shadow: Vec<Shadow>, pub dash: f32, pub sheen: f32, pub blur: f32, pub shown: bool,
     /// 幅を動かす箱だけが持つ。中に何も入っていない飾り（つまみの後ろの塗り）用で、並べ直さずに幅だけ変える
     pub width: Option<Len>,
     /// 幅の上限と余白を動かす箱だけが持つ。まわりの箱もずれるので、途中の値で並べ直す
     pub fold: Option<Fold>,
 }
 impl Look {
-    pub fn of(s: &Style) -> Self { Look { opacity: s.opacity, xf: s.xf, zoom: s.zoom, color: s.color, bg: s.bg.clone(), edge: s.border_color[0], shadow: s.shadow.clone(), dash: s.dash[1], sheen: s.sheen_at, shown: s.shown,
+    pub fn of(s: &Style) -> Self { Look { opacity: s.opacity, xf: s.xf, zoom: s.zoom, color: s.color, bg: s.bg.clone(), edge: s.border_color[0], shadow: s.shadow.clone(), dash: s.dash[1], sheen: s.sheen_at, blur: s.blur, shown: s.shown,
         width: s.moves.iter().any(|m| m.name == "width").then_some(s.w), fold: s.moves.iter().any(|m| m.name == "max-width").then_some(Fold { most: s.max_w, pad: s.pad, margin: s.margin }) } }
 }
 

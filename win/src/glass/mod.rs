@@ -15,7 +15,7 @@ mod plate;
 mod spring;
 
 pub use lens::Lens;
-pub use pane::{BADGE, MENU, PANE, TOAST, card, chosen, knob, pane, tinted};
+pub use pane::{BADGE, MENU, PANE, TOAST, card, chosen, haze, knob, pane, tinted};
 pub use plate::{Plate, acct, plate_for, tabbar, tabs};
 pub use spring::Spring;
 

@@ -8,7 +8,7 @@ const MIPS: u32 = 7;
 
 /// 描いた絵と、そのだんだん小さい写し。binds[i] は i 段目だけ、all は全部の段を読む
 pub(super) struct Picture { tex: Texture, pub mips: Vec<TextureView>, pub binds: Vec<BindGroup> }
-/// scene に描き、ガラスの前に back へ写す。front はつまみが動くときだけ作る（ふだんは 20MB 以上節約できる）
+/// scene に描き、ガラスの前に back へ写す。front はつまみが動くときと、ぼけながら消える物があるときだけ作る（ふだんは 20MB 以上節約できる）
 pub(super) struct Target { pub scene: Picture, pub back: Picture, back_all: TextureView, pub front: Option<(Picture, BindGroup)>, pub plate: BindGroup, size: (u32, u32) }
 
 impl Gfx {
@@ -74,8 +74,8 @@ impl Gfx {
         }
     }
 
-    /// 後ろの絵を写す。ガラスが読む所と本体を描く所をまとめて写す（uv_off で空き領域へずらせる）
-    pub(super) fn copy(&self, enc: &mut CommandEncoder, t: &Target, glasses: &[Glass]) {
+    /// 後ろの絵を to へ写す。ガラスが読む所と本体を描く所をまとめて写す（uv_off で空き領域へずらせる）
+    pub(super) fn copy(&self, enc: &mut CommandEncoder, t: &Target, to: &Picture, glasses: &[Glass]) {
         for g in glasses {
             let r = g.copy_rect();
             let (x0, y0) = (r[0].clamp(0.0, t.size.0 as f32) as u32, r[1].clamp(0.0, t.size.1 as f32) as u32);
@@ -86,7 +86,7 @@ impl Gfx {
             let dst_x = (x0 as i32 + dx).clamp(0, t.size.0 as i32) as u32;
             let dst_y = (y0 as i32 + dy).clamp(0, t.size.1 as i32) as u32;
             let src = TexelCopyTextureInfo { texture: &t.scene.tex, mip_level: 0, origin: Origin3d { x: x0, y: y0, z: 0 }, aspect: TextureAspect::All };
-            let dst = TexelCopyTextureInfo { texture: &t.back.tex, mip_level: 0, origin: Origin3d { x: dst_x, y: dst_y, z: 0 }, aspect: TextureAspect::All };
+            let dst = TexelCopyTextureInfo { texture: &to.tex, mip_level: 0, origin: Origin3d { x: dst_x, y: dst_y, z: 0 }, aspect: TextureAspect::All };
             enc.copy_texture_to_texture(src, dst, Extent3d { width: x1 - x0, height: y1 - y0, depth_or_array_layers: 1 });
         }
     }

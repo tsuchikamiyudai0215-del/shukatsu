@@ -45,6 +45,18 @@ pub fn chosen(rect: [f32; 4], s: f32) -> Glass {
         ..Default::default()
     }
 }
+/// ぼけながら消える物の範囲と、ぼけの広さ blur（CSS の px）。影とにじみが届く所まで広げておく
+pub fn haze(rect: [f32; 4], blur: f32, s: f32) -> Glass {
+    let [x, y, w, h] = rect;
+    let more = 40.0 + 2.5 * blur;
+    Glass {
+        at: [(x + w * 0.5) * s, (y + h * 0.5) * s, s, 1.0],
+        size: [w * 0.5 + more, h * 0.5 + more, 0.0, 0.0],
+        blur: [0.0, 0.0, blur, 1.0],
+        depth: [1.0; 4],
+        ..Default::default()
+    }
+}
 /// 検索・シート・確認・開いた一覧の板。縁だけ強く曲げる
 pub fn pane(rect: [f32; 4], window: (f32, f32), radius: f32, squircle: bool, s: f32, k: Haze) -> Glass {
     let [x, y, w, h] = rect;

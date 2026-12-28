@@ -82,6 +82,14 @@ pub enum Step {
     Glass(Range<usize>),
     /// すべるつまみ。画面ではなく、ここで渡す四角と文字（選んだ色の文字）を曲げて見せる
     Lens { shapes: Range<u32>, texts: Range<usize>, glass: usize },
+    /// ここまでの絵を控える。番号のガラスは、範囲とぼけの広さだけを持つ
+    Hold(usize),
+    /// 控えたあとに描いた物だけをぼかす（CSS の filter:blur）
+    Haze(usize),
+}
+impl Step {
+    /// 写しをもう1枚（front）使う段か
+    pub(super) fn wants_front(&self) -> bool { matches!(self, Step::Lens { .. } | Step::Hold(_)) }
 }
 #[derive(Default)]
 pub struct Scene {

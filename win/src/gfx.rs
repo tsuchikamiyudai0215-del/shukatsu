@@ -39,6 +39,7 @@ pub struct Gfx {
     down: RenderPipeline,
     blit: RenderPipeline,
     glass: RenderPipeline,
+    haze: RenderPipeline,
     globals: Buffer,
     globals_bind: BindGroup,
     glass_buf: Buffer,
@@ -83,12 +84,13 @@ impl Gfx {
         self.follow(art);
         self.load_pics(scene, art);
         let has_lens = scene.steps.iter().any(|s| matches!(s, Step::Lens { .. }));
-        self.fit(size, has_lens);
+        let front = scene.steps.iter().any(Step::wants_front);
+        self.fit(size, front);
         self.send_globals(size, scale);
         // 光の向きだけが変わったコマは、四角・画像・文字を前のまま使う
         let meta = (size, art.era, texts.rev, self.pics.len());
-        let fast_aim = scene.aim_only && !has_lens && self.bg_cache.same_place(meta, scene.glasses.len());
-        let packed = self.place_glasses(scene, size, has_lens, fast_aim);
+        let fast_aim = scene.aim_only && !front && self.bg_cache.same_place(meta, scene.glasses.len());
+        let packed = self.place_glasses(scene, size, front, fast_aim);
         self.send_glasses();
         if !fast_aim {
             self.send_shapes(scene, size, has_lens);

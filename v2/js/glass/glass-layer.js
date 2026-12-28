@@ -3,7 +3,7 @@
 // 就活ボードへの移植：Liquid Glass UI の glass-layer.tsx を React 抜きで動くようにしたもの。
 // useEffect の本体はそのまま使い、React の殻（props・ref・<canvas>）だけを glassLayer() に置き換えた。
 // 型は Node の stripTypeScriptTypes で外しただけ。見た目の数字は1つも変えていない。このアプリで使わない機能（しずくの列・脈打ち・動く中身の写し直し）は入れていない。
-// 10か所だけ足した（「就活ボード：」の印）：
+// 11か所だけ足した（「就活ボード：」の印）：
 // 1. host の CSS の corner-shape が squircle なら、エンジンに squircle を渡す
 //    （engine.js の uSquircle）。描けたあとの角を、描ける前の CSS の角と同じ連続曲線にするため。
 // 2. 自分の内側のスクロールや except に含まれる上層のスクロール・画面外のガラスでは、背景の撮り直しを起こさない（onScroll / ignoresScroll）。
@@ -15,6 +15,7 @@
 // 8. settled：付けた瞬間から、しずく（droplet）が離れ終わった形で出す
 // 9. atRest：動きながら出てくる板・一覧で、今の位置ではなく止まったときの位置で後ろの絵を写す
 // 10. full：薄く出てくる途中の要素（自分の後ろの暗幕など）を、開ききったときの濃さで写す
+// 11. ふくらまない板では、canvas の広がる中心を host の中心（transform-origin）に合わせる。広がりながら出る板で、canvas だけを CSS で広げるため
 //
 // 元の説明：
 // GlassLayer — turns any positioned element (a button, a link, a pill) into liquid glass.
@@ -144,6 +145,9 @@ export function glassLayer(host, props = {}) {
   canvas.setAttribute('aria-hidden', 'true')
   canvas.dataset.glassClean = ''
   canvas.style.cssText = 'position:absolute;z-index:-1;max-width:none;pointer-events:none;width:0;height:0'
+  // 就活ボード：広がりながら出る板（css/app.css）。上に乗るガラスには、広がりきった大きさで写させる
+  const grows = !swell && !plainBackdrop
+  if (grows) canvas.dataset.glassGrows = ''
   host.insertBefore(canvas, host.firstChild)
   const canvasRef = { current: canvas }
   const dropletRef = { current: droplet }
@@ -254,6 +258,8 @@ export function glassLayer(host, props = {}) {
     /** What this canvas carries to undo a pull's stretch of the host: its `scale`, and the point it is taken about. */
     let unstretched = ''
     let unstretchedAt = ''
+    // 就活ボード：host の広がる中心（host の左上から）と、それを読んだときの大きさ
+    let pivot = null
     const maxScale = () => 1 + (2 * MAX_GROW_PX) / Math.max(w, 1)
     const view            = {
       canvas,
@@ -421,9 +427,13 @@ export function glassLayer(host, props = {}) {
         const padBottom = !cast ? above : Math.round(h * Math.max(0.8, below + 0.08) + 4) + (beside ? 8 : 0)
         // Glass that grows keeps its canvas to steps of GROW: the rest of a step is spare room above it.
         const padTop = above + (roomX > 0 || roomY > 0 ? (GROW - ((Math.ceil(h) + above + padBottom) % GROW)) % GROW : 0)
-        const origin = `${padX + w / 2}px ${padTop + h / 2}px`
+        if (grows && (!pivot || pivot.w !== w || pivot.h !== h)) {
+          const [x, y] = getComputedStyle(host).transformOrigin.split(' ').map(parseFloat)
+          pivot = { w, h, x: x >= 0 ? x : w / 2, y: y >= 0 ? y : h / 2 }
+        }
+        const origin = pivot ? `${padX + pivot.x}px ${padTop + pivot.y}px` : `${padX + w / 2}px ${padTop + h / 2}px`
         const undo = px === 1 && py === 1 ? '' : `${(1 / px).toFixed(6)} ${(1 / py).toFixed(6)}`
-        if (undo !== unstretched || (undo && origin !== unstretchedAt)) {
+        if (undo !== unstretched || ((undo || pivot) && origin !== unstretchedAt)) {
           canvas.style.transformOrigin = unstretchedAt = origin
           canvas.style.scale = unstretched = undo
         }
