@@ -1,0 +1,2 @@
+# フックは Git の sh が読む。Windows の改行に変わると動かない
+.githooks/* text eol=lf

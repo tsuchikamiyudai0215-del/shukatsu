@@ -1,0 +1,3 @@
+#!/bin/sh
+# push の直前に、秘密が混ざっていないかとテストを確かめる。中身は v2/scripts/pre-push.mjs
+exec node "$(git rev-parse --show-toplevel)/v2/scripts/pre-push.mjs" "$@"
