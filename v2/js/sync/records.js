@@ -8,6 +8,14 @@ import * as merge from './merge.js';
 /* 中身を捨てて、削除の印だけにしたレコード */
 const tombstone = (r, t) => ({ id: r.id, kind: r.kind, data: null, updated_at: t, deleted_at: t, sut: r.sut || 0, dirty: true });
 
+/* 時刻を t に直した写し。会社の updatedAt（画面と食い違いの印）も一緒に直す。外側だけ直すと、画面の方が「未来の版」を
+   持ち続け、そのあとの変更を古いとみなして出さなくなる */
+function restamped(r, t) {
+  const next = Object.assign({}, r, { updated_at: t, deleted_at: r.deleted_at ? t : null });
+  if (r.kind === 'c' && r.data && !r.deleted_at) next.data = Object.assign({}, r.data, { updatedAt: new Date(t).toISOString() });
+  return next;
+}
+
 /*
  * 端末の時計が進みすぎていた間に書いた、まだ送っていないレコードの時刻を今に直す。
  * サーバーは未来の時刻を受けないので、直さないと送れないまま残る。自分の未送信の変更なので、直してよい
@@ -18,12 +26,7 @@ export function restampFuture(slackMs) {
   db.rewrite((m) => {
     for (const [id, r] of m) {
       if (!r.dirty || Number(r.updated_at) <= limit) continue;
-      const t = Math.floor(db.now());
-      const next = Object.assign({}, r, { updated_at: t, deleted_at: r.deleted_at ? t : null });
-      /* 会社の updatedAt（画面と食い違いの印）も一緒に直す。外側だけ直すと、画面の方が「未来の版」を持ち続け、
-         そのあとの変更を古いとみなして出さなくなる */
-      if (r.kind === 'c' && r.data && !r.deleted_at) next.data = Object.assign({}, r.data, { updatedAt: new Date(t).toISOString() });
-      m.set(id, next);
+      m.set(id, restamped(r, Math.floor(db.now())));
       n++;
     }
     return n ? m : null;
@@ -48,15 +51,46 @@ export function mergeRemote(recs) {
   return changed;
 }
 
-/* 全件を取り直したあと、サーバーに無かったものを外す。外した id を返す */
+/*
+ * 全件を取り直したあと、サーバーに無かったものを外す。外した id を返す。
+ * 外した会社の予定・パスワード・ロゴも、一緒に片付ける。残すと、画面から見えず消せないパスワードが端末に残る。
+ * サーバーにもあるものは、外すだけでは次にまた届くので、削除の印にして伝える
+ */
 export function dropMissing(seen) {
   let dropped = [];
   db.rewrite((m) => {
     const r = merge.dropMissing(m, seen);
     dropped = r.dropped;
+    const gone = new Set(dropped);
+    for (const [id, x] of r.map) {
+      if (x.deleted_at || !x.data || !gone.has(String(x.data.companyId))) continue;
+      if (seen.has(id)) r.map.set(id, tombstone(x, merge.nextStamp(x, db.now())));
+      else r.map.delete(id);
+      dropped.push(id);
+    }
     return dropped.length ? r.map : null;
   });
   return dropped;
+}
+
+/*
+ * 全件を取り直してもサーバーに無かった、まだ受け付けの返事をもらっていない古い変更の時刻を、今に直す。直した数を返す。
+ * 前に送った分が、届いていたのに返事だけ来なかったのかもしれない。そのあとほかの端末で消されていると、
+ * 古い時刻のまま送っても、削除の印をまだ持っている端末だけが受け取らず、端末どうしで中身が食い違う。
+ * 届いていたかは分からないので、捨てずに、どの端末にも新しい変更として届くようにする
+ */
+export function restampLate(seen) {
+  let n = 0;
+  db.rewrite((m) => {
+    const now = Math.floor(db.now());
+    for (const [id, r] of m) {
+      if (!r.dirty || r.deleted_at || seen.has(id) || now - Number(r.updated_at) <= merge.TOMBSTONE_KEEP_MS) continue;
+      m.set(id, restamped(r, now));
+      n++;
+    }
+    return n ? m : null;
+  });
+  return n;
 }
 
 /* 送り終えた古い削除の印を片付ける */

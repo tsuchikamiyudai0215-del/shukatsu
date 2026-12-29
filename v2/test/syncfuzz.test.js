@@ -108,8 +108,7 @@ const need = (ok, message) => { if (!ok) throw new Broken(message); };
  *   near … 時計のずれは50秒まで。どの変更が勝つかまで確かめる
  *   far  … 何時間も何日もずれる。未来の時刻は書き直されるので、そろうことだけを確かめる
  *   idle … 削除の印を残す日数（30日）より長く、使わない端末がある。サーバーは古い印を片付ける。
- *          分かっていてまだ直していない崩れ方（sync.test.js の「未対応」）は避ける。避けないと、毎回それで止まり、
- *          ほかの不具合を探せない。そのため、休む前に送り終え、休んだあとは触る前に一度つながることにする
+ *          休む前に送り残した変更も、休んだあとにつながる前の変更も、そのまま混ぜる
  */
 const MODES = ['near', 'far', 'idle'];
 const ACTIONS = ['add', 'add', 'change', 'change', 'change', 'change', 'change', 'addEvent', 'moveEvent', 'dropEvent',
@@ -183,6 +182,10 @@ function edit(act, r) {
     call = r[1] > 0.5 ? ['carryOver', { id: c.id, term: '本選考' }] : ['splitCompany', { id: c.id, name: '別の選考' + Math.floor(r[2] * 1e6) }];
   }
   const res = api(call[0], call[1]);
+  if (res.ok) {
+    api('getData').companies.forEach((x) => world.made.add(x.id));
+    if (act === 'drop') world.dropped.add(c.id);
+  }
   if (!res.ok) {
     /* 断るときの文言は日本語。英語なら、断ったのではなくコードが落ちている */
     need(/[ぁ-ん]/.test(res.error), call[0] + ' が落ちた：' + res.error);
@@ -210,11 +213,7 @@ async function step(s) {
   clock.t += s.wait;
   use(s.d);
   let did = '';
-  if (world.rested.delete(s.d)) await sync.syncNow('test');
   if (s.act === 'month') {
-    for (const d of DEVICES) { use(d); if (db.outbox().length) await sync.syncNow('test'); }
-    use(s.d);
-    world.rested = new Set(DEVICES);
     clock.t += 31 * DAY;
     await W.cleanup(D1.invocation(ENV), clock.t);
     did = '31日たって、サーバーが古い削除の印を片付けた';
@@ -273,6 +272,8 @@ function settled(mode) {
     }
   }
   const alive = new Set(views[0].companies.map((c) => c.id));
+  /* 古い変更を片付けるついでに、だれも消していない会社まで失っていないか */
+  for (const id of world.made) need(world.dropped.has(id) || alive.has(id), 'だれも消していない会社が無くなった（' + id + '）');
   const shown = new Set(views[0].pws.map((x) => x[1]).filter(Boolean));
   const rows = ENV.DB.raw.prepare('SELECT * FROM records').all();
   for (const d of DEVICES) {
@@ -297,7 +298,7 @@ async function play(plan) {
   clock.t = START;
   skews = plan.skew;
   idRandom = randomOf(plan.seed);
-  world = { pws: [], top: new Map(), rested: new Set() };
+  world = { pws: [], top: new Map(), made: new Set(), dropped: new Set() };
   disks = new Map(DEVICES.map((d) => [d, new LS()]));
   /* 1回に返す件数を減らして、何ページにも分かれる取り方も通す */
   ENV = { DB: D1.makeD1(), OPEN_REGISTRATION: '1', ALLOWED_ORIGINS: 'http://localhost:*', PULL_LIMIT: '7', RATE_PER_MIN: '9999' };

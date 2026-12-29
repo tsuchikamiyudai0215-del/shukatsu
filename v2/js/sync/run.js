@@ -10,6 +10,8 @@ import { unwrap, nextBatch } from './wire.js';
 
 /* 書き換えてから送るまでの間。続けて操作したときに1回にまとめる */
 const DEBOUNCE_MS = 1500;
+/* 前の同期からこれより空いていたら、送る前に受け取る */
+const ASK_FIRST_MS = 10 * 60000;
 /* サーバーの上限（worker の MAX_RECORDS と同じ）。知らせの文言にだけ使う */
 const LIMIT_TEXT = '500件';
 
@@ -45,6 +47,9 @@ function invalidText(invalid) {
  * 取り直しは何ページにも分かれるので、full（始めたときの floor）を付けて送り、途中で巻き戻されないようにする。
  * 全部のページを取り終えるまでは、「サーバーに無いものを手元から消す」をしない（途中でやると、まだ取っていない分を消す）。
  * 途中で止まったときは目印を 0 のままにして、次の同期で始めから取り直す。
+ *
+ * 取り直しの間と、前の同期から間が空いたときは、受け取り終えるまで送らない（hold）。サーバーは古い削除の印を片付けるので、
+ * 先に送ると、ほかの端末で消した会社への古い変更が「新しい会社」として受け付けられ、消したはずのものが戻ってしまう。
  */
 async function syncOnce() {
   /* 待っている間につなぎ先が変わったら、そこで捨てる。続けると、前の先の返事を手元に混ぜ、前の先で受け付けられた分を
@@ -61,13 +66,16 @@ async function syncOnce() {
   const t0 = Date.now();
   let cursor = Number(meta().cursor) || 0;
   let fullFloor = cursor === 0 ? 0 : null;
+  /* 時計を戻したときは、間が空いたかが分からないので、空いたとみなす */
+  const gap = t0 - (Number(meta().last) || 0);
+  let hold = fullFloor != null || gap < 0 || gap > ASK_FIRST_MS;
   const seen = new Set();
   const skip = new Set();
   let changed = false, sent = 0, got = 0, bad = 0, warn = '', clockRetried = false;
   for (let round = 0; round < MAX_ROUNDS; round++) {
     /* 最初の往復でサーバーの時刻が分かったら、進みすぎた時計で書いた分を直してから送る */
     if (round > 0) records.restampFuture(60000);
-    const push = await nextBatch(encKey, skip);
+    const push = hold ? [] : await nextBatch(encKey, skip);
     check();
     const skipped = skip.size;
     const body = { since: cursor, push };
@@ -82,6 +90,7 @@ async function syncOnce() {
     if (res.reset) {
       /* サーバーで古い削除の印を片付けたあとで、この端末の目印はそれより前。全部を取り直す */
       fullFloor = Number(res.floor) || 0;
+      hold = true;
       setMeta({ cursor: 0 });
       /* 取り直しの途中でもう一度言われたら、それまでに見た分は数えない。その間に消されて片付けられた分を、
          「サーバーにある」と思って残してしまうため（このあと受け付けられた分と、取り直した分だけで数え直す） */
@@ -119,9 +128,11 @@ async function syncOnce() {
       /* 全部のページを取り終えた。ここで初めて、サーバーに無い（片付けられた）ものを手元から消す */
       const dropped = records.dropMissing(seen);
       if (dropped.length) changed = true;
+      if (records.restampLate(seen)) changed = true;
       fullFloor = null;
       setMeta({ cursor });
     }
+    hold = false;
     if (!db.outbox().some((r) => !skip.has(r.id))) break;
     /* 送っても1件も受け付けられず、断られた分も増えなければ、続けても進まない。
        断られた分が増えたなら、それを外した次の分（上限に関係ない書き換えなど）はまだ送れる */

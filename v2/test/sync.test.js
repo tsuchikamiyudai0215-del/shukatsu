@@ -395,8 +395,13 @@ test('同期：ほかの端末で消した会社は、こちらでも消える�
 });
 
 /* syncfuzz.test.js が見つけたもの。直すには、休んでいた端末が送る前に取り直すよう同期の順番を変える必要がある */
-const LATE = 'サーバーが削除の印を片付けたあとに、古い変更が届く場合。まだ直していない';
-test('未対応：30日より長くつながらなかった端末の変更で、ほかの端末で消した会社が片方にだけ戻る', { todo: LATE }, async () => {
+/* 今の端末を、最後の同期から40日たったことにする */
+function away() {
+  const m = JSON.parse(window.localStorage.getItem('sk2_sync_meta'));
+  window.localStorage.setItem('sk2_sync_meta', JSON.stringify(Object.assign(m, { last: Date.now() - 40 * 86400000 })));
+}
+
+test('30日より長くつながらなかった端末に送っていない変更があっても、ほかの端末で消した会社は戻らない', async () => {
   const KEY = e2ee.newSyncKey();
   await linked('A', KEY);
   const c = api('addCompany', { name: '消した会社', stage: 'ES' }).company;
@@ -409,13 +414,18 @@ test('未対応：30日より長くつながらなかった端末の変更で、
   api('deleteCompany', { id: c.id });
   await sync.syncNow('test');
   await W.cleanup(D1.invocation(ENV), Date.now() + 40 * 86400000);
+  use('B');
+  away();
+  /* 休んでいる間に作った会社は、消えずに届く */
+  api('addCompany', { name: '新しい会社', stage: 'ES' });
   for (const d of ['B', 'A', 'B']) { use(d); await sync.syncNow('test'); }
-  const b = names();
+  assert.deepEqual(names(), ['新しい会社']);
   use('A');
-  assert.deepEqual(b, names(), '2台で会社の一覧が違う');
+  assert.deepEqual(names(), ['新しい会社']);
+  assert.equal(serverRows().length, 1);
 });
 
-test('未対応：30日より長くつながらなかった端末でパスワードを直すと、消した会社のパスワードが見えないまま残る', { todo: LATE }, async () => {
+test('30日より長くつながらなかった端末でパスワードを直していても、消した会社のパスワードは残らない', async () => {
   const KEY = e2ee.newSyncKey();
   await linked('A', KEY);
   const c = api('addCompany', { name: '消した会社', stage: 'ES', pw: 'pw-old' }).company;
@@ -429,9 +439,37 @@ test('未対応：30日より長くつながらなかった端末でパスワー
   await sync.syncNow('test');
   await W.cleanup(D1.invocation(ENV), Date.now() + 40 * 86400000);
   use('B');
+  away();
   await sync.syncNow('test');
   assert.deepEqual(names(), []);
   assert.ok(!window.localStorage.getItem('sk2_db').includes('pw-late'), '画面に出ない会社のパスワードが残っている');
+});
+
+test('届いたのに返事だけ来なかった会社が、ほかの端末で消されて30日たっても、どの端末でも同じ中身になる', async () => {
+  const KEY = e2ee.newSyncKey();
+  const old = Date.now() - 40 * 86400000;
+  await linked('A', KEY);
+  db.setOffset(-40 * 86400000);
+  const c = api('addCompany', { name: '返事の無い会社', stage: 'ES' }).company;
+  net.now = () => old;
+  await sync.syncNow('test');
+  /* 受け付けの返事を受け取らなかったことにする */
+  const j = JSON.parse(window.localStorage.getItem('sk2_db'));
+  Object.assign(j.recs[0], { dirty: true, sut: 0 });
+  window.localStorage.setItem('sk2_db', JSON.stringify(j));
+  const m = JSON.parse(window.localStorage.getItem('sk2_sync_meta'));
+  window.localStorage.setItem('sk2_sync_meta', JSON.stringify(Object.assign(m, { cursor: 0 })));
+  await linked('B', KEY);
+  await sync.syncNow('test');
+  db.setOffset(-40 * 86400000 + 1000);
+  api('deleteCompany', { id: c.id });
+  await sync.syncNow('test');
+  net.now = null;
+  await W.cleanup(D1.invocation(ENV), Date.now());
+  for (const d of ['A', 'B', 'A']) { use(d); await sync.syncNow('test'); }
+  assert.deepEqual(names(), ['返事の無い会社']);
+  use('B');
+  assert.deepEqual(names(), ['返事の無い会社']);
 });
 
 test('同期：端末の時計が進みすぎていても、サーバーの時刻に合わせて書き直して送る', async () => {

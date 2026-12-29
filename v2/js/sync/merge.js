@@ -49,13 +49,15 @@ export function mergeAll(map, remotes) {
 
 /**
  * 全件を取り直したあと（初めての同期や、サーバーで古い削除の印を片付けたあと）。
- * サーバーに無く、送っていない変更も無いものは、ほかの端末で消されて印も片付いたものなので、手元からも外す
+ * 前にサーバーにあった（sut がある）のに無くなったものは、ほかの端末で消されて印も片付いたものなので、手元からも外す。
+ * 送っていない変更があっても外す。消したのとどちらが後かはもう分からず、送ると、消したものが戻ってしまうため。
+ * 一度も受け付けられていないもの（この端末で作った分）は、これから送るので残す
  */
 export function dropMissing(map, seen) {
   const out = new Map();
   const dropped = [];
   for (const [id, rec] of map) {
-    if (seen.has(id) || rec.dirty) out.set(id, rec);
+    if (seen.has(id) || (rec.dirty && !rec.sut)) out.set(id, rec);
     else dropped.push(id);
   }
   return { map: out, dropped };
