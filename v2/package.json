@@ -4,6 +4,8 @@
   "description": "就活ボード（リニューアル版）",
   "scripts": {
     "test": "node --test \"test/*.test.js\" \"../worker/test/*.test.js\"",
+    "fuzz": "node scripts/fuzz.js",
+    "hooks": "git config core.hooksPath .githooks",
     "sync": "node scripts/sync.js",
     "push": "node scripts/sync.js && clasp push --force",
     "push:clean": "node scripts/push-clean.js",

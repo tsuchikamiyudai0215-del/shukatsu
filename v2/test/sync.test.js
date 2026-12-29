@@ -394,6 +394,46 @@ test('同期：ほかの端末で消した会社は、こちらでも消える�
   assert.equal(api('getData').companies[0].id, keep.id);
 });
 
+/* syncfuzz.test.js が見つけたもの。直すには、休んでいた端末が送る前に取り直すよう同期の順番を変える必要がある */
+const LATE = 'サーバーが削除の印を片付けたあとに、古い変更が届く場合。まだ直していない';
+test('未対応：30日より長くつながらなかった端末の変更で、ほかの端末で消した会社が片方にだけ戻る', { todo: LATE }, async () => {
+  const KEY = e2ee.newSyncKey();
+  await linked('A', KEY);
+  const c = api('addCompany', { name: '消した会社', stage: 'ES' }).company;
+  await sync.syncNow('test');
+  await linked('B', KEY);
+  await sync.syncNow('test');
+  api('mutate', { id: c.id, op: 'setIndustry', args: { industry: 'IT' }, updatedAt: c.updatedAt });
+  await new Promise((r) => setTimeout(r, 5));
+  use('A');
+  api('deleteCompany', { id: c.id });
+  await sync.syncNow('test');
+  await W.cleanup(D1.invocation(ENV), Date.now() + 40 * 86400000);
+  for (const d of ['B', 'A', 'B']) { use(d); await sync.syncNow('test'); }
+  const b = names();
+  use('A');
+  assert.deepEqual(b, names(), '2台で会社の一覧が違う');
+});
+
+test('未対応：30日より長くつながらなかった端末でパスワードを直すと、消した会社のパスワードが見えないまま残る', { todo: LATE }, async () => {
+  const KEY = e2ee.newSyncKey();
+  await linked('A', KEY);
+  const c = api('addCompany', { name: '消した会社', stage: 'ES', pw: 'pw-old' }).company;
+  await sync.syncNow('test');
+  await linked('B', KEY);
+  await sync.syncNow('test');
+  api('setPassword', { id: c.id, pw: 'pw-late' });
+  await new Promise((r) => setTimeout(r, 5));
+  use('A');
+  api('deleteCompany', { id: c.id });
+  await sync.syncNow('test');
+  await W.cleanup(D1.invocation(ENV), Date.now() + 40 * 86400000);
+  use('B');
+  await sync.syncNow('test');
+  assert.deepEqual(names(), []);
+  assert.ok(!window.localStorage.getItem('sk2_db').includes('pw-late'), '画面に出ない会社のパスワードが残っている');
+});
+
 test('同期：端末の時計が進みすぎていても、サーバーの時刻に合わせて書き直して送る', async () => {
   const KEY = e2ee.newSyncKey();
   await linked('A', KEY);
