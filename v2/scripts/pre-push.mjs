@@ -4,6 +4,7 @@
  * push すると GitHub Pages にそのまま出て、秘密は消しても履歴に残る。なので、出る前に機械で止める。
  *   1. これから送る commit に、鍵や ID が混ざっていないか（途中の commit で入れて、あとで消した分も見る）
  *   2. テストが通るか（.md だけの変更なら回さない。win/ を変えたら Windows 版も）
+ *   3. 画面のファイルを変えたら、iPhone の大きさの WebKit で開いて、崩れやエラーが無いか（scripts/webkit-check.mjs）
  *
  * 使えるようにするのは、v2/ で npm run hooks（git の設定はリポジトリに入らないので、置いた先ごとに1回）。
  * 公開してよいと確かめた値（公開されている試験の値など）は、同じ行に「秘密ではない」と書けば通る。
@@ -16,6 +17,8 @@ import { pathToFileURL } from 'node:url';
 
 const NONE = /^0+$/;
 const CODE = ['v2', 'worker', 'win'];
+/* 変えると、画面の見え方や動きが変わりうるもの。確かめの台本を変えたときも、動くかを見る */
+export const isScreen = (f) => /^v2\/(index\.html$|css\/|js\/|shared\/|scripts\/webkit-check\.mjs$)/.test(f);
 
 const SHAPES = [
   ['GAS のデプロイ ID', /AKfycb[\w-]{20,}/],
@@ -112,6 +115,8 @@ function main() {
   if (dirty.length) stop('まだ commit していない変更があり、送る中身をテストできません。', dirty);
 
   const jobs = [['v2', 'npm test']];
+  /* 早く終わるので先に回す */
+  if ([...files].some(isScreen)) jobs.unshift(['v2', 'npm run webkit']);
   if ([...files].some((f) => f.startsWith('win/'))) jobs.push(['win', 'cargo test'], ['win', 'node --test test/notify.test.mjs']);
   for (const [dir, cmd] of jobs) {
     console.error('push の前に ' + dir + '/ で ' + cmd + ' を回しています。');

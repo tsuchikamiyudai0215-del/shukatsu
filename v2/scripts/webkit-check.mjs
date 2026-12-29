@@ -2,34 +2,75 @@
  * WebKit（Safari の仲間）で、手元のサーバーの画面をひととおり触って確かめる。
  * Windows の WebKit は iPhone の Safari と描き方や速さが違うので、見るのは「崩れないか・エラーが出ないか・CSS が効くか」だけ。
  *
- * 使い方：手元のサーバー（npm run dev など、http://localhost:8788）を立ててから
+ * 使い方：npm run webkit
  *   node scripts/webkit-check.mjs [画像を置くフォルダ]
+ * 画面のファイルを変えた push の前にも、自動で回る（scripts/pre-push.mjs）。
+ * 手元のサーバーは自分で立てて、終わったら止める。BASE=http://localhost:8788/v2/ のように書けば、立ててあるものを使う
  */
 import { webkit, devices } from 'playwright';
+import { spawn } from 'node:child_process';
+import net from 'node:net';
+import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const BASE = process.env.BASE || 'http://localhost:8788/v2/';
-const OUT = path.resolve(process.argv[2] || 'webkit-shots');
+const OUT = process.argv[2] ? path.resolve(process.argv[2]) : path.join(os.tmpdir(), 'shukatsu-webkit');
 fs.mkdirSync(OUT, { recursive: true });
 
-const browser = await webkit.launch();
-const ctx = await browser.newContext({ ...devices['iPhone 13'] });
-const page = await ctx.newPage();
+const results = [];
+const check = (name, ok, note = '') => results.push({ name, ok: !!ok, note });
+function finish() {
+  for (const r of results) console.log((r.ok ? '○ ' : '× ') + r.name + (r.note ? '（' + r.note + '）' : ''));
+  console.log('画像: ' + OUT);
+  process.exit(results.every((r) => r.ok) ? 0 : 1);
+}
+/* 押す物が無いなどで途中で止まっても、そこまでの結果を出す。どこで崩れたかの手がかりになる */
+process.on('uncaughtException', (e) => {
+  const none = /Executable doesn't exist/.test(e.message);
+  check('最後まで動く', false, none ? 'WebKit が入っていない。v2/ で npx playwright install webkit' : errors.concat(e.message.replace(/\x1b\[\d+m/g, '').split('\n').slice(0, 3)).join(' / '));
+  finish();
+});
 const errors = [];
+
+/* 空いている番号で立てる。決まった番号だと、画面を手元で開いている間に動かせない */
+async function serve() {
+  const port = await new Promise((r) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });
+  const p = spawn(process.execPath, [fileURLToPath(new URL('dev-server.js', import.meta.url))], { env: { ...process.env, PORT: port }, stdio: ['ignore', 'pipe', 'inherit'] });
+  process.on('exit', () => p.kill());
+  await new Promise((r, no) => { p.stdout.once('data', r); p.once('exit', () => no(new Error('手元のサーバーが立たない'))); });
+  return 'http://localhost:' + port + '/v2/';
+}
+const BASE = process.env.BASE || await serve();
+const HOME = new URL(BASE).origin;
+
+const browser = await webkit.launch();
+/* 外のロゴなどは取りに行かない。相手の不調や圏外で、画面は正しいのに落ちてしまうため。
+   Service Worker が間に入ると止められないので、それも使わない */
+const ctx = await browser.newContext({ ...devices['iPhone 13'], serviceWorkers: 'block' });
+const mine = (url) => !/^https?:/.test(url) || url.startsWith(HOME + '/');
+await ctx.route((url) => !mine(url.href), (r) => r.abort());
+const page = await ctx.newPage();
 page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
 /* ガラス（js/glass/engine.js）は、ほかの所のロゴが絵に使えるかを getImageData で試して、だめなら外す。
    WebKit はその試しをエラーとして出すが、例外は受け止めていて害は無いので数えない */
 const PROBE = /canvas has been tainted by cross-origin data/;
-page.on('console', (m) => { if (m.type() === 'error' && !PROBE.test(m.text())) errors.push('console: ' + m.text()); });
+page.on('console', (m) => { if (m.type() === 'error' && !PROBE.test(m.text()) && mine(m.location().url || '')) errors.push('console: ' + m.text()); });
 /* どのファイルで失敗したかが分からないと直せないので、URL も残す */
 page.on('response', (r) => { if (r.status() >= 400) errors.push(r.status() + ': ' + r.url()); });
-page.on('requestfailed', (r) => errors.push('failed: ' + r.url() + ' ' + (r.failure() || {}).errorText));
+page.on('requestfailed', (r) => mine(r.url()) && errors.push('failed: ' + r.url() + ' ' + (r.failure() || {}).errorText));
 
-const results = [];
-const check = (name, ok, note = '') => results.push({ name, ok: !!ok, note });
-const shot = (name) => page.screenshot({ path: path.join(OUT, name + '.png') });
+/* 画像を撮る所で、主な部品が横にはみ出していないかも一緒に見る。
+   はみ出した分は隠れる作りなので、ページの幅を測っても分からない。部品の位置を1つずつ見る */
+const PARTS = '#seg, #tabbar, #view .row, #view .pcard, #sheet .card, #addCard, .spotbox, .reelmenu, .selmenu, .dlg';
+const shot = async (name) => {
+  const over = await page.evaluate((parts) => [...document.querySelectorAll(parts)].filter((e) => {
+    const b = e.getBoundingClientRect();
+    return b.width > 0 && b.height > 0 && (b.left < -1 || b.right > innerWidth + 1);
+  }).map((e) => (e.id ? '#' + e.id : '.' + e.classList[0])), PARTS);
+  check('横にはみ出さない（' + name + '）', !over.length, [...new Set(over)].join('、'));
+  await page.screenshot({ path: path.join(OUT, name + '.png') });
+};
 const wait = (ms) => page.waitForTimeout(ms);
 
 await page.goto(BASE);
@@ -218,18 +259,8 @@ await wait(800);
 check('追加が開く', await page.locator('#addCard').count() > 0);
 await shot('06-add');
 
-/* SW：Windows の WebKit は SW の対応が限られるので、登録できたかだけ見る */
-const sw = await page.evaluate(async () => {
-  if (!('serviceWorker' in navigator)) return 'このブラウザに SW が無い';
-  const r = await navigator.serviceWorker.getRegistration();
-  return r ? '登録あり' : '登録なし';
-});
-check('SW', true, sw);
-
 check('エラーが出ていない', errors.length === 0, errors.slice(0, 5).join(' / '));
 await browser.close();
 
 console.log('WebKit: ' + env.ua);
-for (const r of results) console.log((r.ok ? '○ ' : '× ') + r.name + (r.note ? '（' + r.note + '）' : ''));
-console.log('画像: ' + OUT);
-process.exitCode = results.every((r) => r.ok) ? 0 : 1;
+finish();

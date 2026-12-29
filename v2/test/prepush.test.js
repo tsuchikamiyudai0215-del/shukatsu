@@ -33,8 +33,9 @@ function repo(t) {
   write('.githooks/pre-push', fs.readFileSync(path.join(ROOT, '.githooks', 'pre-push'), 'utf8').replace(/\r\n/g, '\n'));
   fs.chmodSync(path.join(work, '.githooks', 'pre-push'), 0o755);
   write('v2/scripts/pre-push.mjs', fs.readFileSync(path.join(ROOT, 'v2', 'scripts', 'pre-push.mjs'), 'utf8'));
-  write('v2/package.json', JSON.stringify({ scripts: { test: 'node check.js' } }));
+  write('v2/package.json', JSON.stringify({ scripts: { test: 'node check.js', webkit: 'node look.js' } }));
   write('v2/check.js', 'process.exit(require("fs").existsSync(__dirname + "/fail.txt") ? 1 : 0)\n');
+  write('v2/look.js', 'process.exit(require("fs").existsSync(__dirname + "/js/broken.js") ? 1 : 0)\n');
   write('v2/.clasp.prod.json', JSON.stringify({ scriptId: FAKE_SCRIPT }));
   git('config', 'core.hooksPath', '.githooks');
   commit('始め');
@@ -59,6 +60,21 @@ test('push前の検査：ふつうの変更は通し、テストが落ちる変�
   assert.match(dirty.stderr, /まだ commit していない変更/, '手元だけ直して、送る中身が落ちるままのとき');
   r.commit('直す');
   assert.equal(r.push().status, 0);
+});
+
+test('push前の検査：画面のファイルを変えたときだけ、ブラウザでの確かめも回し、崩れていたら止める', (t) => {
+  const r = repo(t);
+  assert.equal(r.push().status, 0);
+  r.write('v2/test/a.js', '1');
+  r.commit('画面に関わらない変更');
+  const quiet = r.push();
+  assert.equal(quiet.status, 0);
+  assert.doesNotMatch(quiet.stderr, /npm run webkit/);
+  r.write('v2/js/broken.js', '1');
+  r.commit('画面が崩れる変更');
+  const bad = r.push();
+  assert.notEqual(bad.status, 0);
+  assert.match(bad.stderr, /push を止めました：v2\/ の npm run webkit が通りません/);
 });
 
 test('push前の検査：鍵や ID が混ざっていたら、あとの commit で消してあっても止める。値は出さない', (t) => {
