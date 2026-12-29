@@ -4,7 +4,7 @@
 import * as db from '../local/db.js';
 import * as records from './records.js';
 import { note } from '../api.js';
-import { S, enabled, keys, meta, setMeta, stopRevoked, tellStatus } from './state.js';
+import { S, syncConfig, enabled, keys, meta, setMeta, stopRevoked, tellStatus } from './state.js';
 import { post, MAX_ROUNDS } from './net.js';
 import { unwrap, nextBatch } from './wire.js';
 
@@ -68,7 +68,11 @@ async function syncOnce() {
   let fullFloor = cursor === 0 ? 0 : null;
   /* 時計を戻したときは、間が空いたかが分からないので、空いたとみなす */
   const gap = t0 - (Number(meta().last) || 0);
-  let hold = fullFloor != null || gap < 0 || gap > ASK_FIRST_MS;
+  /* 作ったばかりの鍵なら、サーバーは空で、消された会社も無い。先に受け取っても通信が1回増えるだけなので、すぐ送る。
+     使うのは1回だけ。返事が来なかったら、届いたかが分からないので、次は受け取ってから送る */
+  const fresh = !!S.fresh && S.fresh === syncConfig().key;
+  S.fresh = '';
+  let hold = !fresh && (fullFloor != null || gap < 0 || gap > ASK_FIRST_MS);
   const seen = new Set();
   const skip = new Set();
   let changed = false, sent = 0, got = 0, bad = 0, warn = '', clockRetried = false;
@@ -128,7 +132,7 @@ async function syncOnce() {
       /* 全部のページを取り終えた。ここで初めて、サーバーに無い（片付けられた）ものを手元から消す */
       const dropped = records.dropMissing(seen);
       if (dropped.length) changed = true;
-      if (records.restampLate(seen)) changed = true;
+      if (!fresh && records.restampLate(seen)) changed = true;
       fullFloor = null;
       setMeta({ cursor });
     }

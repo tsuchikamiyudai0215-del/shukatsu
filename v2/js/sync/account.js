@@ -4,7 +4,7 @@
 import * as records from './records.js';
 import * as storage from '../storage.js';
 import { deriveKeys, newSyncKey } from '../e2ee.js';
-import { syncConfig, enabled, setSync, meta, setMeta, keys } from './state.js';
+import { S, syncConfig, enabled, setSync, meta, setMeta, keys } from './state.js';
 import { post, MAX_ROUNDS } from './net.js';
 import { unwrap } from './wire.js';
 import { syncNow } from './run.js';
@@ -15,6 +15,7 @@ export async function startNew(ep) {
   records.markAllDirty();
   const key = newSyncKey();
   setSync(ep, key);
+  S.fresh = key;
   await syncNow('始める');
   /* 待っている間につなぎ替えていたら、今つながっているのは別のアカウント。ログインがあるかもしれない */
   if (enabled() && syncConfig().key === key && meta().last) storage.set('login_set', '0');
