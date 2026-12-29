@@ -5,6 +5,8 @@
  *   cd win && cargo build --release
  *   node test/sync.mjs                 全部の組を同時に回す（1分ほど。通知の組は時計の変わり目を待つので、混んでいると2分近くかかる）
  *   node test/sync.mjs 行き来 通信切れ   名前の組だけ
+ *
+ * 終わるときに、Edge が残した Alt+Tab の白い札を片付ける（tidy.mjs。エクスプローラーが一度再起動する）
  */
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -13,6 +15,7 @@ import readline from 'node:readline';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { tidy } from './tidy.mjs';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const { chromium } = createRequire(import.meta.url)(path.join(ROOT, 'v2/node_modules/playwright'));
@@ -272,4 +275,5 @@ await Promise.all(want.map((n, i) => run(n, 8920 + i * 2)));
 await nap(300);
 fs.rmSync(TMP, { recursive: true, force: true });
 console.log(bad ? `× ${bad} 件合わない` : '全部合った');
+console.log(tidy());
 process.exit(bad ? 1 : 0);
