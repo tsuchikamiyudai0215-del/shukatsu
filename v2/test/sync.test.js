@@ -368,6 +368,58 @@ test('同期：サーバーで暗号文や時刻を書き換えられたレコ�
   assert.deepEqual(names(), []);
 });
 
+test('同期：見回りは、何も変わらなければ記録も知らせもしない。届いたとき・つながらなくなったとき・直ったときだけ、1回ずつ残す', async () => {
+  const KEY = e2ee.newSyncKey();
+  await linked('A', KEY);
+  api('addCompany', { name: 'A社', stage: 'ES' });
+  await sync.syncNow('test');
+  await linked('B', KEY);
+  await sync.syncNow('test');
+  let told = 0;
+  const watch = () => { told = 0; sync.onStatus(() => { told++; }); };
+  const log = () => JSON.parse(window.localStorage.getItem('sk2_netlog') || '[]').length;
+  watch();
+  let n = log();
+  const sent = net.count, last = sync.meta().last;
+  await sleep(5);
+  for (let i = 0; i < 3; i++) await sync.patrol();
+  assert.equal(net.count, sent + 3, '通信はしている');
+  assert.ok(sync.meta().last > last);
+  assert.deepEqual([log() - n, told], [0, 0]);
+
+  /* ほかの端末で足した分は、見回りで届く */
+  use('A');
+  api('addCompany', { name: 'B社', stage: 'ES' });
+  await sync.syncNow('test');
+  use('B');
+  watch();
+  n = log();
+  assert.equal(await sync.patrol(), true);
+  assert.deepEqual(names(), ['A社', 'B社']);
+  assert.deepEqual([log() - n, told], [1, 1]);
+
+  /* つながらない間は、最初の1回だけ。つながったら1回 */
+  net.down = true;
+  for (let i = 0; i < 3; i++) await sync.patrol();
+  assert.deepEqual([log() - n, told], [2, 2]);
+  assert.ok(sync.status().error);
+  net.down = false;
+  for (let i = 0; i < 3; i++) await sync.patrol();
+  assert.deepEqual([log() - n, told], [3, 3]);
+  assert.equal(sync.status().error, '');
+
+  /* 見回りの最中にふつうの同期を頼まれたら、そちらに合わせて残す */
+  const p = sync.patrol();
+  sync.syncNow('test');
+  await p;
+  assert.equal(told, 4);
+  /* 手元の変更も、見回りで送る */
+  api('addCompany', { name: 'C社', stage: 'ES' });
+  await sync.patrol();
+  assert.equal(sync.status().pending, 0);
+  assert.equal(told, 5);
+});
+
 test('同期：ほかの端末で消した会社は、こちらでも消える。古い削除の印を片付けたあとは全件を取り直して合わせる', async () => {
   const KEY = e2ee.newSyncKey();
   await linked('A', KEY);

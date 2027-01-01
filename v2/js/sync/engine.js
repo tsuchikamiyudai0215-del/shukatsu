@@ -6,6 +6,7 @@
  * 1往復で「送る」と「差分を取る」をまとめて行う。差分の目印（cursor）はサーバーの受付時刻（server_updated_at）。
  *
  * いつ動くか：起動したとき・オンラインに戻ったとき・アプリに戻ったとき・書き換えてから少し後（まとめて送る）。
+ * Windows 版は、開いたままでもしまってあっても、1分ごとに見回る（win/js/notify.js）。
  * 送れなかった分は dirty のまま残るので、次の機会に送る。
  *
  * ここは入り口。中身は役割ごとに分けてある。
@@ -20,7 +21,7 @@ import { S, nextEpoch } from './state.js';
 export { SYNC_ENDPOINTS, SIGNUP, defaultEndpoint, signupOpen, validSyncEndpoint } from './endpoint.js';
 export { onRemoteChange, onStatus, syncConfig, enabled, setSync, restartCursor, clearSync, meta, status } from './state.js';
 export { setFetch } from './net.js';
-export { syncNow, whenIdle, schedule } from './run.js';
+export { syncNow, patrol, whenIdle, schedule } from './run.js';
 export { markAllDirty } from './records.js';
 export { startNew, userId, deleteCloud, peek } from './account.js';
 export { loginId, login, loginSet, keepLoginId, checkLogin, canRestore, signUp, setLogin, removeLogin } from './login.js';
@@ -33,6 +34,7 @@ export function resetSync() {
   S.owner = null;
   nextEpoch();
   S.again = false;
+  S.quiet = false;
   S.listeners = [];
   S.statusFns = [];
   S.offline = false;

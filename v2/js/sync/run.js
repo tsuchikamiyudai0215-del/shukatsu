@@ -155,21 +155,39 @@ async function syncOnce() {
   records.prune();
   setMeta({ last: Date.now() });
   if (bad) warn = warn || '読めないデータが ' + bad + ' 件ありました（鍵が違うか、書き換えられています）。取り込まずに残しました。';
-  note('同期', '送' + sent + '・受' + got + (bad ? '・読めない' + bad : ''), Date.now() - t0, bad > 0 || !!warn);
-  return { changed, warn };
+  /* 前の同期から何も動いていない */
+  const same = !sent && !got && !bad && !changed && warn === S.lastError;
+  if (!(S.quiet && same)) note('同期', '送' + sent + '・受' + got + (bad ? '・読めない' + bad : ''), Date.now() - t0, bad > 0 || !!warn);
+  return { changed, warn, same };
 }
 
 /**
  * 今すぐ同期する。動いている最中なら、終わったあとにもう1回だけ動かす（その間の書き換えを取りこぼさない）
  */
 export function syncNow(reason) {
+  /* 見回りの最中に頼まれたら、ふつうの同期として終わらせる */
+  S.quiet = false;
+  return start(reason);
+}
+
+/**
+ * 短い間隔で見回る。前と何も変わらなければ、記録も知らせもしない。
+ * 毎回残すと、直近だけの記録がすぐ流れる。毎回知らせると、つながらない GAS にもカレンダーを送り直し続け、鍵の間違いの上限に届く
+ */
+export function patrol() {
+  if (S.running) return S.running;
+  S.quiet = true;
+  return start('見回り');
+}
+
+function start(reason) {
   clearTimeout(S.timer);
   S.timer = 0;
   if (!enabled()) return Promise.resolve(false);
   if (S.running) { S.again = true; return S.running; }
   const me = S.owner = {};
   S.running = (async () => {
-    let changed = false, stopped = false;
+    let changed = false, stopped = false, same = true;
     try {
       let warn = '';
       do {
@@ -178,6 +196,7 @@ export function syncNow(reason) {
           const r = await syncOnce();
           if (r.changed) changed = true;
           warn = r.warn;
+          same = same && r.same;
         } catch (e) {
           if (!e.stale) throw e;
           /* 起動し直したあとの、前の起動の同期なら何もしない */
@@ -193,15 +212,17 @@ export function syncNow(reason) {
         S.offline = false;
       }
     } catch (e) {
+      const msg = e.message || '同期できませんでした。';
+      same = same && msg === S.lastError;
       S.offline = !!e.offline;
-      S.lastError = e.message || '同期できませんでした。';
+      S.lastError = msg;
       if (e.code === 'revoked') { stopRevoked(); changed = true; }
       /* つながらないのはよくあること（圏外など）。記録には残すが赤くしない */
-      note('同期', S.lastError + (reason ? '（' + reason + '）' : ''), null, !e.offline);
+      if (!(S.quiet && same)) note('同期', S.lastError + (reason ? '（' + reason + '）' : ''), null, !e.offline);
     } finally {
       if (S.owner === me) S.running = null;
     }
-    tellStatus();
+    if (!(S.quiet && same)) tellStatus();
     if (changed) S.listeners.forEach((fn) => { try { fn(); } catch (x) { /* 何もしない */ } });
     return changed;
   })();

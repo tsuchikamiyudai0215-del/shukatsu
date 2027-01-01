@@ -8,7 +8,7 @@ import { deriveKeys, parseSyncKey } from '../e2ee.js';
 import { validSyncEndpoint } from './endpoint.js';
 
 /* epoch：つなぎ先の世代。同期キーや同期先を変える・やめるたびに増やし、前の先から遅れて届いた返事を見分ける */
-export const S = { keys: null, keyOf: '', timer: 0, running: null, owner: null, epoch: 0, ctl: null, again: false, listeners: [], statusFns: [], fetch: null, lastError: '', offline: false, loginRev: 0,
+export const S = { keys: null, keyOf: '', timer: 0, running: null, owner: null, epoch: 0, ctl: null, again: false, quiet: false, listeners: [], statusFns: [], fetch: null, lastError: '', offline: false, loginRev: 0,
   /* 登録の途中で作った同期キー（signUp）。登録が終わるまで、端末の保存には残さない */
   draft: null,
   /* 作ったばかりで、まだ一度も使っていない同期キー（startNew）。サーバーは空だと分かっている */

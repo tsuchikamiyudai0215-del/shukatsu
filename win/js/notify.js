@@ -12,8 +12,10 @@ const KEY = 'win_notify';
 const MIN = 60000;
 /* パソコンが眠っているあいだは時計の待ちも止まるので、長く待たずに見直す */
 const LOOK = MIN;
-/* しまってあるあいだも、スマホで変えた締切に合わせて知らせるため */
-const SYNC = 15 * MIN;
+/* 開いたまま置いてあっても、しまってあっても、スマホで変えた分に追いつくため */
+const SYNC = MIN;
+/* 見回りは、変わったときしかカレンダーを合わせない。日付が変わった分と、前に失敗した分のために、何回かに1回はふつうに同期する */
+const FULL = 15;
 
 /* その予定が最後に書き換わった時刻 */
 function stamp(c, item) {
@@ -58,7 +60,12 @@ export function start() {
   /* 続けて変わったときは、落ち着いてから1回だけ見直す */
   store.onChange(() => { clearTimeout(soon); soon = setTimeout(look, 400); });
   look();
-  setInterval(() => { if (sync.enabled()) { synced = Date.now(); sync.syncNow('見回り'); } }, SYNC);
+  let n = 0;
+  setInterval(() => {
+    if (!sync.enabled()) return;
+    synced = Date.now();
+    if (++n % FULL) sync.patrol(); else sync.syncNow('見回り');
+  }, SYNC);
 }
 
 /* 通知を押したとき。検索の結果を押したのと同じ道で開く */
