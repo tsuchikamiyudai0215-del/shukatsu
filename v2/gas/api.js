@@ -1,5 +1,5 @@
 /*
- * 画面から呼ぶ API。受けるのは、カレンダーの登録（syncCalendar）だけ。
+ * 画面から呼ぶ API。受けるのは、カレンダーの登録（syncCalendar）と、書類フォルダ作り（makeFolder）だけ。
  * 会社と予定の本体は端末の中にあり、ここには来ない。
  *
  * デプロイ設定：実行するユーザーは「自分」、アクセスできるユーザーは「全員」。
@@ -11,9 +11,10 @@
 
 var LOCK_WAIT_MS = 20000;
 
-/* 別のファイル（calendar_push.js）の関数。GAS はファイルを順に読むので、ここで名前を書くとまだ無い。呼ぶときに探す */
+/* 別のファイル（calendar_push.js・folder.js）の関数。GAS はファイルを順に読むので、ここで名前を書くとまだ無い。呼ぶときに探す */
 var ACTIONS = {
-  syncCalendar: function (args) { return pushCalendar_(args); }
+  syncCalendar: function (args) { return pushCalendar_(args); },
+  makeFolder: function (args) { return makeFolder_(args); }
 };
 
 function doPost(e) {

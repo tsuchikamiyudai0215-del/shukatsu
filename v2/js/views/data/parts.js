@@ -87,8 +87,8 @@ export function syncSection() {
 function calendarRow() {
   const s = calendarStatus();
   const inner = s.on
-    ? html`${body(note('締切と予定を変えるたびに、どの端末からもカレンダーへ登録します。' + (s.at ? '最後に合わせた時刻：' + fmtTime(s.at) : '')))}${rowBtn('d-cal-off', '自動登録をやめる', 'red')}`
-    : html`${body(note('締切と予定を変えるたびに、カレンダーへ自動で登録します。1台で始めれば、つないであるほかの端末でも動きます。'), note('登録は自分の GAS がします。会社名・日時・マイページの URL・ログイン ID が自分の Google に渡ります。パスワードは渡しません。'), html`<div class="lab">ウェブアプリの URL</div><input class="f" id="dCalEp" aria-label="ウェブアプリの URL" inputmode="url" autocomplete="off" placeholder="https://script.google.com/macros/s/.../exec"><div class="lab">鍵</div><input class="f" id="dCalKey" type="password" aria-label="鍵" autocomplete="off" placeholder="スクリプトのプロパティの API_KEY">`)}${rowBtn('d-cal-on', 'カレンダーに自動で登録する', 'blue')}`;
+    ? html`${body(note('締切と予定を変えるたびに、どの端末からもカレンダーへ登録します。' + (s.at ? '最後に合わせた時刻：' + fmtTime(s.at) : '')), note('会社を足すと、Google ドライブに書類フォルダも作ります。'))}${rowBtn('d-cal-off', '自動登録をやめる', 'red')}`
+    : html`${body(note('締切と予定を変えるたびに、カレンダーへ自動で登録します。1台で始めれば、つないであるほかの端末でも動きます。'), note('会社を足すと、Google ドライブに書類フォルダも作ります。'), note('登録は自分の GAS がします。会社名・日時・マイページの URL・ログイン ID が自分の Google に渡ります。パスワードは渡しません。'), html`<div class="lab">ウェブアプリの URL</div><input class="f" id="dCalEp" aria-label="ウェブアプリの URL" inputmode="url" autocomplete="off" placeholder="https://script.google.com/macros/s/.../exec"><div class="lab">鍵</div><input class="f" id="dCalKey" type="password" aria-label="鍵" autocomplete="off" placeholder="スクリプトのプロパティの API_KEY">`)}${rowBtn('d-cal-on', 'カレンダーに自動で登録する', 'blue')}`;
   return more('calendar', 'カレンダーに自動で登録', inner, s.on ? 'ON' : 'OFF');
 }
 

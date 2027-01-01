@@ -7,6 +7,7 @@ import {
   newId, str, has, onlyOf, dropOthers, logoRecord, view, companies, eventsOf, mustFind, checkDuplicate,
   writeCompany, applyLinked, pwRecord, setPw, checkFresh, withEvents
 } from './records.js';
+import { wantFolder } from './folders.js';
 
 export const companyOps = {
   mutate(args) {
@@ -47,9 +48,10 @@ export const companyOps = {
     f = f || {};
     const c = Domain.create(newId(), f);
     checkDuplicate(c.name, c.term, null);
-    /* 同じ会社の別コースが書類フォルダを持っていれば、それを指す。新しく作りはしない */
+    /* 同じ会社の別コースが書類フォルダを持っていれば、それを指す。無ければ、あとで作る */
     const fo = Domain.folderFor(companies(), c);
     c.folderUrl = fo.url || '';
+    if (!fo.url) wantFolder(c.id);
     const now = new Date();
     const none = Object.assign({}, c, { dueAt: '', dueHasTime: false });
     applyLinked(Domain.syncLinked(none, c, [], newId, null, now));

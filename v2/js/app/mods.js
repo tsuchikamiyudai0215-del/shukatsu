@@ -62,6 +62,8 @@ const withInputs = (loading) => Promise.all([loading, installInputs()]).then(([m
 export const sync = lazy(() => import('../sync/engine.js'));
 /** Google カレンダーへの自動登録。使っている端末で、同期が終わったときに読み込む */
 export const calendar = lazy(() => import('../calendar.js'));
+/** 足した会社の書類フォルダ作り。作る会社があるときだけ読み込む */
+export const folder = lazy(() => import('../folder.js'));
 
 export const detail = lazy(() => withInputs(import('../views/detail.js')));
 export const add = lazy(() => withInputs(import('../views/add.js')));

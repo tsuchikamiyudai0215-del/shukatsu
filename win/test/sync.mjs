@@ -264,6 +264,8 @@ const GROUPS = {
     await d.add(w, 'あとから足した会社'); await d.settle(w, e);
     const s = JSON.parse(await w.ask(st));
     t.check('会社を足すと、何も押さなくても送る', s.at > at && !s.error, [JSON.stringify(s)]);
+    await w.until("(localStorage.getItem('sk2_db')||'').includes('drive.google.com')");
+    t.check('足した会社に、書類フォルダのリンクが入る', (await w.ask("localStorage.getItem('sk2_folder_todo')||'なし'")) === 'なし');
     await w.close();
   },
   async ログアウト(t, d) {

@@ -7,9 +7,9 @@ use rquickjs::{Ctx, Module};
 
 macro_rules! files { ($($n:literal)*) => { &[$(($n, include_str!(concat!("../../../v2/", $n)))),*] } }
 const FILES: &[(&str, &str)] = files!(
-    "js/api.js" "js/calendar.js" "js/e2ee.js" "js/format.js" "js/gas.js" "js/html.js" "js/logo.js" "js/main.js" "js/prefs.js" "js/qr.js" "js/state.js" "js/storage.js" "js/store.js"
+    "js/api.js" "js/calendar.js" "js/e2ee.js" "js/folder.js" "js/format.js" "js/gas.js" "js/html.js" "js/logo.js" "js/main.js" "js/prefs.js" "js/qr.js" "js/state.js" "js/storage.js" "js/store.js"
     "js/app/actions.js" "js/app/cloud.js" "js/app/connect.js" "js/app/detail-sync.js" "js/app/events.js" "js/app/gate.js" "js/app/keyboard.js" "js/app/mods.js" "js/app/panes.js" "js/app/pull.js" "js/app/refresh.js" "js/app/render.js" "js/app/resume.js" "js/app/run.js" "js/app/shell.js" "js/app/splash.js" "js/app/startup.js" "js/app/tick.js"
-    "js/local/backend.js" "js/local/companies.js" "js/local/db.js" "js/local/events.js" "js/local/records.js" "js/local/settings.js" "js/local/transfer.js"
+    "js/local/backend.js" "js/local/companies.js" "js/local/db.js" "js/local/events.js" "js/local/folders.js" "js/local/records.js" "js/local/settings.js" "js/local/transfer.js"
     "js/logo/domain.js" "js/logo/find.js" "js/logo/save.js" "js/logo/show.js" "js/logo/state.js"
     "js/sync/account.js" "js/sync/endpoint.js" "js/sync/engine.js" "js/sync/link.js" "js/sync/login.js" "js/sync/merge.js" "js/sync/net.js" "js/sync/records.js" "js/sync/run.js" "js/sync/state.js" "js/sync/wire.js"
     "js/ui/dialog.js" "js/ui/editing.js" "js/ui/fieldfx.js" "js/ui/notice.js" "js/ui/popover.js" "js/ui/reel.js" "js/ui/reorder.js" "js/ui/select.js" "js/ui/sheet.js" "js/ui/stage.js"

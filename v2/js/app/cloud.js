@@ -5,9 +5,10 @@ import * as store from '../store.js';
 import * as localDb from '../local/db.js';
 import { syncEnabled } from '../prefs.js';
 import { calendarOn, adoptOldCalendar } from '../local/settings.js';
+import { folderTodo } from '../local/folders.js';
 import { toast } from '../ui/notice.js';
 import { runId, onStop } from './run.js';
-import { sync, account, calendar } from './mods.js';
+import { sync, account, calendar, folder } from './mods.js';
 
 /* 同期やカレンダーの登録が止まっているときは、一覧の上の人のアイコンに印を付ける。開かないと気付けないため */
 export function syncAcct() {
@@ -24,7 +25,14 @@ function syncCalendar(m) {
   if (m.status().error || !m.status().last) return;
   adoptOldCalendar();
   if (!calendarOn()) return;
-  calendar.load().then((c) => c.sendCalendar()).then(syncAcct).catch(() => {});
+  calendar.load().then((c) => c.sendCalendar()).then(syncAcct).then(makeFolders).catch(() => {});
+}
+
+/* カレンダーの登録がうまくいっているときだけ頼む。つなぎ先は同じ GAS なので、登録できないときは頼んでも通らない */
+async function makeFolders() {
+  if (!folderTodo().length || calendar.now.calendarStatus().error) return;
+  const failed = await (await folder.load()).makeFolders();
+  if (failed.length) toast(failed[0] + ' の書類フォルダを作れませんでした。会社の設定からリンクを貼れます。');
 }
 
 function wire(m) {

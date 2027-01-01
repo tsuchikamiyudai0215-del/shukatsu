@@ -1328,6 +1328,69 @@ test('カレンダー：失敗が続いたら人のアイコンに印を付け�
   assert.ok(!R.db().some((x) => x.kind === 's'), '使わない鍵を端末に残さない');
 });
 
+/* 画面の「追加」と同じ道で足す */
+const addCo = async (name) => (await (await imp('../js/store.js')).run('addCompany', { name, stage: 'ES', term: 'インターン' })).company.id;
+const coOf = (R, id) => R.db().find((x) => x.id === id).data;
+const folderTodo = async () => (await imp('../js/local/folders.js')).folderTodo();
+
+test('書類フォルダ：会社を足すと GAS が作ってリンクが入る。前からある会社の分は作らず、同じ会社の別コースは同じフォルダを使う', async () => {
+  const e = await imp('../js/e2ee.js');
+  const T = mk();
+  const R = await boot({ gas: T, seed: [{ name: '前からある会社', stage: 'ES', dueAt: '2030-01-03T23:59' }],
+    ls: { sk2_sync_ep: SYNC_EP, sk2_sync_key: e.newSyncKey(), sk2_ep: GAS_EP, sk2_key: 'secret-key', sk2_cal: '1' } });
+  await until(() => T.live().length === 1);
+  const id = await addCo('KDDI（技術）');
+  await until(() => coOf(R, id).folderUrl, 6000);
+  assert.deepEqual(T.made().map((f) => f.name), ['KDDI']);
+  assert.equal(coOf(R, id).folderUrl, T.made()[0].getUrl());
+  const other = await addCo('KDDI（業務）');
+  assert.equal(coOf(R, other).folderUrl, T.made()[0].getUrl());
+  assert.deepEqual(await folderTodo(), []);
+  await R.sync.syncNow('test');
+  await sleep(50);
+  assert.equal(T.made().length, 1);
+  assert.deepEqual(calSent(R).filter((x) => x.action === 'makeFolder').map((x) => x.args), [{ name: 'KDDI' }]);
+});
+
+test('書類フォルダ：つながらない間は控えておいて、つながったら作る。断られ続けたら知らせてやめる', async () => {
+  const e = await imp('../js/e2ee.js');
+  const T = mk();
+  const R = await boot({ gas: T, seed: [{ name: 'A社', stage: 'ES', dueAt: '2030-01-03T23:59' }],
+    ls: { sk2_sync_ep: SYNC_EP, sk2_sync_key: e.newSyncKey(), sk2_ep: GAS_EP, sk2_key: 'secret-key', sk2_cal: '1' } });
+  await until(() => T.live().length === 1);
+  const folder = await imp('../js/folder.js');
+  const real = T.ctx.makeFolder_;
+  /* 混み合いは数えずに待つ */
+  T.ctx.makeFolder_ = () => { throw new Error('サービスが混み合っています'); };
+  const id = await addCo('B社');
+  for (let i = 0; i < 2; i++) assert.deepEqual(await folder.makeFolders(), []);
+  assert.deepEqual(await folderTodo(), [{ id, n: 0 }]);
+  T.ctx.makeFolder_ = real;
+  await until(async () => { await folder.makeFolders(); return !!coOf(R, id).folderUrl; }, 6000);
+  /* ドライブ以外の場所が返ってきたら、リンクに入れない */
+  T.ctx.makeFolder_ = () => ({ ok: true, url: 'https://evil.example/' });
+  const c = await addCo('C社');
+  let gone = [];
+  for (let i = 0; i < 6 && !gone.length && (await folderTodo()).length; i++) { gone = await folder.makeFolders(); await sleep(10); }
+  await until(async () => !(await folderTodo()).length, 6000);
+  assert.ok(gone[0] === 'C社' || /C社 の書類フォルダを作れませんでした/.test(R.toast()));
+  assert.equal(coOf(R, c).folderUrl, '');
+  /* 頼む前に消した会社の分は作らない */
+  T.ctx.makeFolder_ = real;
+  const n = T.made().length;
+  const d = await addCo('D社');
+  await (await imp('../js/store.js')).run('deleteCompany', { id: d });
+  await folder.makeFolders();
+  assert.deepEqual(await folderTodo(), []);
+  assert.equal(T.made().length, n);
+});
+
+test('書類フォルダ：GAS につないでいない端末では、控えも作りもしない', async () => {
+  await boot({ seed: [{ name: 'A社', stage: 'ES' }] });
+  await addCo('B社');
+  assert.deepEqual(await folderTodo(), []);
+});
+
 test('カレンダー：読めないデータがある端末では、手で押しても送らない（読めない会社の予定を消さないため）', async () => {
   const e = await imp('../js/e2ee.js');
   const T = mk();

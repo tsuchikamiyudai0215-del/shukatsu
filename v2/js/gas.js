@@ -1,5 +1,5 @@
 /*
- * GAS（Apps Script のウェブアプリ）への通信。使うのはカレンダーの登録（js/calendar.js）だけ。
+ * GAS（Apps Script のウェブアプリ）への通信。使うのはカレンダーの登録（js/calendar.js）と、書類フォルダ作り（js/folder.js）。
  * Content-Type を text/plain にすると、事前の確認（preflight）無しで送れる。
  */
 import { note } from './api.js';

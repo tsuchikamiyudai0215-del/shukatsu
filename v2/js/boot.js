@@ -12,6 +12,7 @@ import './sync/merge.js';
 import './local/db.js';
 import './local/records.js';
 import './local/settings.js';
+import './local/folders.js';
 import './local/companies.js';
 import './local/events.js';
 import './local/backend.js';

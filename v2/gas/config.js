@@ -4,6 +4,7 @@
  * シート・カレンダー・鍵は、コードに書かずスクリプトのプロパティから読む。
  *   SHEET_ID          カレンダーの対応表（calendar シート）を置くスプレッドシートの ID
  *   CALENDAR_ID       予定を入れるカレンダーの ID
+ *   DRIVE_PARENT_ID   会社の書類フォルダを作る親フォルダの ID
  *   API_KEY           画面から呼ぶときの鍵
  *   ALLOW_PRODUCTION  本番に切り替えるときだけ yes にする（開発中は置かない）
  *
@@ -71,9 +72,11 @@ function checkSetup() {
   resetRun_();
   var ss = spreadsheet_();
   var cal = calendar_();
+  var folder = DriveApp.getFolderById(prop_('DRIVE_PARENT_ID', true));
   prop_('API_KEY', true);
   console.log('シート：' + ss.getName());
   console.log('カレンダー：' + cal.getName());
+  console.log('書類フォルダの親：' + folder.getName());
   console.log('本番への切り替え：' + (allowProduction_() ? 'オン' : 'オフ（開発中）'));
   return 'ok';
 }

@@ -117,7 +117,24 @@ test('鍵の間違いの数は、正しい鍵で通っても減らない（間�
   assert.equal(ping(T).locked, true);
 });
 
-test('受けるのはカレンダーの登録だけ。知らない操作と継承したプロパティは呼ばない', () => {
+test('書類フォルダ：親フォルダの中に1つだけ作る。同じ名前があればそれを使い、ゴミ箱の中のものは使わない', () => {
+  const T = mk();
+  const a = T.api('makeFolder', { name: ' KDDI ' });
+  assert.match(a.url, /^https:\/\/drive\.google\.com\/drive\/folders\//);
+  assert.deepEqual(T.made().map((f) => f.name), ['KDDI']);
+  assert.equal(T.api('makeFolder', { name: 'KDDI' }).url, a.url);
+  assert.equal(T.made().length, 1);
+  T.made()[0].trashed = true;
+  assert.notEqual(T.api('makeFolder', { name: 'KDDI' }).url, a.url);
+  assert.equal(T.made().length, 2);
+  for (const name of ['', '  ', 'あ'.repeat(201), 5, null]) assert.match(T.api('makeFolder', { name }).error, /名前/);
+  assert.equal(T.api('makeFolder', { name: 'X' }, 'chigau').error, 'unauthorized');
+  assert.equal(T.made().length, 2);
+  assert.match(mk({ DRIVE_PARENT_ID: '' }).api('makeFolder', { name: 'X' }).error, /DRIVE_PARENT_ID/);
+  assert.equal(T.heldLock(), false);
+});
+
+test('受けるのはカレンダーの登録と書類フォルダ作りだけ。知らない操作と継承したプロパティは呼ばない', () => {
   const T = mk();
   for (const a of ['toString', 'constructor', 'getData', 'getPassword', 'mutate', 'checkSetup']) assert.match(T.api(a, {}).error, /知らない操作/, a);
   assert.deepEqual(T.opened, []);
