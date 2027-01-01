@@ -3,7 +3,6 @@
  */
 import { ui, saveUi, TERMS, isWide } from '../state.js';
 import * as store from '../store.js';
-import { hasConfig } from '../api.js';
 import { hydrate, importLegacyManual } from '../logo.js';
 import { toast } from '../ui/notice.js';
 import { isSheetOpen } from '../ui/sheet.js';
@@ -15,7 +14,7 @@ import { splashCovers } from './splash.js';
 import { stopTick, syncTick } from './tick.js';
 import { currentView, keepLeaving, dropPanes, dropPassPane, settlePanes, showListPane, showPassPane } from './panes.js';
 import { ensureShell, forgetShell, syncTabs } from './shell.js';
-import { needWelcome, showWelcome, showSetup, showLoadError } from './gate.js';
+import { needWelcome, showWelcome, showLoadError } from './gate.js';
 import { syncDetail } from './detail-sync.js';
 
 let enterTimer = 0;
@@ -66,7 +65,6 @@ function showList(switched) {
 
 /** 描き直す。switched は、ページや区分を替えたとき（入る動きを付け、裏に残した中身があれば使い回す） */
 export function renderAll(switched) {
-  if (!hasConfig()) { stopTick(); forgetShell(); showSetup(); return; }
   if (needWelcome()) { showWelcome().catch(showLoadError); return; }
   /* 切り替えの直後（0.6秒ほど）に保存などで描き直すと、入場の動きがもう一度流れる。切り替え以外では先に外す */
   if (!switched) stopEnter();

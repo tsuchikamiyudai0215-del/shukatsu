@@ -7,7 +7,9 @@ import { seal, open } from '../e2ee.js';
 /* 1回に送る件数と量。サーバーの本文の上限（1MB）に収まるように、量でも区切る */
 const PUSH_BATCH = 100;
 const PUSH_BYTES = 700 * 1024;
-const KINDS = new Set(['c', 'e', 'p', 'l']);
+const KINDS = new Set(['c', 'e', 'p', 'l', 's']);
+/* 読める種類の控え。種類を足した版に変わったときに、前は読めなかった分を取り直すため（run.js） */
+export const READABLE = Array.from(KINDS).join('');
 
 /* サーバーから来た1件を開く。kind は暗号文の中にだけ入れてある（サーバーに種類も見せないため） */
 export async function unwrap(encKey, w) {

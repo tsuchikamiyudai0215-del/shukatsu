@@ -6,7 +6,7 @@ import { showSheet } from '../../ui/sheet.js';
 import { canStage, appendHtml, createStage } from '../../ui/stage.js';
 import { isEditing } from '../../ui/editing.js';
 import * as sync from '../../sync/engine.js';
-import { syncSection, calendarSection, placeSection, extSection, backupSection, aboutSection, welcomeBody } from './parts.js';
+import { syncSection, rowsSection, leaveSection, welcomeBody } from './parts.js';
 
 /* 開いている「アカウント」の中身の箱。閉じる動きの途中なら null */
 const dataBody = () => document.querySelector('#sheet .sheet:not(.out) > .dataView > .dataBox');
@@ -23,27 +23,29 @@ const stage = createStage();
 
 /* 詳細や追加と同じシートで出す。×・下へのスワイプ・外側を押す・Esc で一覧に戻れる。
    もう開いていれば中身だけを差し替える（シートごと作り直すと、下から出る動きがもう一度流れる） */
-export function renderData(msg) {
+export function renderData() {
   stage.cancel();
   const box = dataBody();
-  const top = html`${msg && html`<div class="setupErr" role="alert">${msg}</div>`}${syncSection(qrOpen)}`;
-  const rest = [calendarSection, placeSection, extSection, backupSection, aboutSection];
+  const rest = [() => rowsSection(qrOpen), leaveSection];
   if (box) {
     /* 押したボタンごと描き直すと、読み上げやキーボードの位置がページの先頭に戻ってしまう。見出しに移しておく */
     const move = box.contains(document.activeElement);
     const at = box.scrollTop;
-    setHtml(box, html`${top}${rest.map((part) => part())}`);
+    /* 見ている間にも描き直すので、開いた行は開いたままにする */
+    const opened = Array.from(box.querySelectorAll('details[open]'), (d) => d.dataset.key);
+    setHtml(box, html`${syncSection()}${rest.map((part) => part())}`);
+    box.querySelectorAll('details').forEach((d) => { if (opened.includes(d.dataset.key)) d.open = true; });
     box.scrollTop = at;
     if (move) focusHead();
     return;
   }
   if (!canStage(document.getElementById('sheet'))) {
-    showSheet(accountSheet(html`${top}${rest.map((part) => part())}`));
+    showSheet(accountSheet(html`${syncSection()}${rest.map((part) => part())}`));
     focusHead();
     return;
   }
-  /* 新しく開く1コマ目は、先頭の「ログインと同期」だけを置く。残りは、シートが上がり始める次のコマから足す */
-  showSheet(accountSheet(top));
+  /* 新しく開く1コマ目は、先頭のまとまり（だれで入っているか）だけを置く。残りは、シートが上がり始める次のコマから足す */
+  showSheet(accountSheet(syncSection()));
   const opened = dataBody();
   if (!opened) return;
   const steps = rest.map((part) => () => appendHtml(opened, part()));
@@ -53,22 +55,18 @@ export function renderData(msg) {
 }
 
 /* 開いているときだけ描き直す。待っている間に閉じていたら、開き直さない */
-export function update(msg) {
-  if (dataBody()) renderData(msg);
+export function update() {
+  if (dataBody()) renderData();
 }
 
 /* 画面を開く。ほかの端末で ID を決めた・変えたかもしれないので、開いたときに1回だけ聞く */
-export function openAccount(msg) {
+export function openAccount() {
   /* 下へ引いて閉じたときも、開き直したら QR はしまっておく */
   if (!dataBody()) closeQr();
-  renderData(msg);
+  renderData();
   /* つながらなくても、前に聞いた分で出してあるので黙っておく */
   sync.checkLogin().then((changed) => {
-    if (!changed || !dataBody() || isEditing()) return;
-    /* 見ている間に描き直すので、開いた所は開いたままにする */
-    const opened = Array.from(document.querySelectorAll('.dataView details[open] > summary'), (s) => s.textContent);
-    renderData(msg);
-    document.querySelectorAll('.dataView details > summary').forEach((s) => { if (opened.includes(s.textContent)) s.parentElement.open = true; });
+    if (changed && !isEditing()) update();
   }).catch(() => {});
 }
 

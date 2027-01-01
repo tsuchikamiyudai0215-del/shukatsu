@@ -3,8 +3,8 @@
  */
 import * as db from '../local/db.js';
 import * as storage from '../storage.js';
+import { forgetSettings } from '../local/settings.js';
 import { deriveKeys, parseSyncKey } from '../e2ee.js';
-import { isLocal } from '../prefs.js';
 import { validSyncEndpoint } from './endpoint.js';
 
 /* epoch：つなぎ先の世代。同期キーや同期先を変える・やめるたびに増やし、前の先から遅れて届いた返事を見分ける */
@@ -34,7 +34,7 @@ export function syncConfig() {
 
 export function enabled() {
   const c = syncConfig();
-  return isLocal() && !!c.ep && !!c.key;
+  return !!c.ep && !!c.key;
 }
 
 /* 同期を始める。鍵は自動で作ったものだけを受け付ける */
@@ -48,8 +48,8 @@ export function setSync(ep, key) {
   /* 鍵か同期先が変わったら、前の続きの目印は使えない。全部を取り直す */
   if (prev.ep !== e || prev.key !== key) {
     storage.setJson('sync_meta', { cursor: 0, offset: 0 });
-    /* カレンダーへの自動登録も止める。別のアカウントの会社で、前のアカウントの予定を入れ替えてしまわないように */
     ['sync_login', 'login_set', 'cal', 'cal_sent', 'cal_state'].forEach(storage.remove);
+    forgetSettings();
   }
   /* 別のアカウントにつないだら、途中で終わった登録の鍵は忘れる。あとでその鍵をまた使うと、サーバーに残っている前の会社が、
      端末から消したあとでも次の登録に入ってしまう */
@@ -65,6 +65,7 @@ export function restartCursor() { nextEpoch(); setMeta({ cursor: 0 }); }
 /* 同期をやめる（この端末のデータは残す） */
 export function clearSync() {
   ['sync_ep', 'sync_key', 'sync_meta', 'sync_login', 'login_set', 'cal', 'cal_sent', 'cal_state'].forEach(storage.remove);
+  forgetSettings();
   S.keys = null;
   S.keyOf = '';
   nextEpoch();

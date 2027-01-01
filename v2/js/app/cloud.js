@@ -3,7 +3,8 @@
  */
 import * as store from '../store.js';
 import * as localDb from '../local/db.js';
-import { syncEnabled, calendarOn } from '../prefs.js';
+import { syncEnabled } from '../prefs.js';
+import { calendarOn, adoptOldCalendar } from '../local/settings.js';
 import { toast } from '../ui/notice.js';
 import { runId, onStop } from './run.js';
 import { sync, account, calendar } from './mods.js';
@@ -20,7 +21,9 @@ export function syncAcct() {
 
 /* 同期がうまくいくたびに、カレンダーも合わせる。同期に失敗したときは、手元が古いかもしれないので送らない */
 function syncCalendar(m) {
-  if (!calendarOn() || m.status().error) return;
+  if (m.status().error || !m.status().last) return;
+  adoptOldCalendar();
+  if (!calendarOn()) return;
   calendar.load().then((c) => c.sendCalendar()).then(syncAcct).catch(() => {});
 }
 

@@ -5,9 +5,9 @@
  * data/parts.js   HTML を組み立てる
  * data/paint.js   画面に出す（開く・描き直す・QR）
  * data/login.js   ログインの処理（ログイン・登録・ログアウト）
- * data/link.js    ほかの端末とのつなぎの処理（同期を始める・リンクや QR でつなぐ・クラウドのデータを消す）
- * data/calendar.js  Google カレンダーへの自動登録の処理
- * data/place.js   データの置き場所の処理（端末内と GAS の切り替え・取り込み・書き出しと読み込み・外部サービス）
+ * data/link.js    ほかの端末とのつなぎの処理（始める・リンクや QR でつなぐ・クラウドのデータを消す）
+ * data/calendar.js  今すぐ合わせる・Google カレンダーへの自動登録の処理
+ * data/place.js   書き出しと読み込み（JSON）・外部サービスの ON / OFF
  * data/ask.js     この端末の分と、つなぐ先・読み込む分の合わせ方を聞く
  * data/common.js  処理で共通に使うもの
  */

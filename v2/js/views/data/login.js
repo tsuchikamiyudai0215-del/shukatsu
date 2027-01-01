@@ -8,7 +8,7 @@ import * as db from '../../local/db.js';
 import * as store from '../../store.js';
 import * as sync from '../../sync/engine.js';
 import { newLoginPassword } from '../../e2ee.js';
-import { hooks, epValue, hasLogin, dropModeCaches } from './common.js';
+import { hooks, epValue, hasLogin, dropWaiting } from './common.js';
 import { update, renderData, closeQr } from './paint.js';
 import { joinSync } from './link.js';
 
@@ -71,7 +71,7 @@ async function logout() {
   closeQr();
   if (!wipe) { update(); return; }
   db.wipe();
-  dropModeCaches();
+  dropWaiting();
   /* 選んだ画像も、その会社を見ていた跡なので残さない */
   storage.remove('file_logos');
   await hooks.restart({ fresh: true });
@@ -87,7 +87,7 @@ export const loginActions = {
     try { link = await sync.login(epValue(), f.id, f.pw); } finally { busy(false); }
     const done = await joinSync(link, { login: true });
     /* うまくいったら、そのまま一覧でデータを見せる。だめなら理由をこの画面に出す */
-    if (done && sync.status().error) renderData(sync.status().error);
+    if (done && sync.status().error) renderData();
   },
 
   'd-signup': async (form) => {

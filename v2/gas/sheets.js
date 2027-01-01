@@ -1,24 +1,14 @@
 /*
- * companies と events の2枚のシートを読み書きする。
+ * カレンダーの対応表のシートを読み書きする。
  *
  * ・1行目の見出しの名前で列を探す。列の順番には頼らない。
  * ・行は id で探す。シートの行は並べ替えない（並べ替えると、探した行と書く行がずれる）。
- *   行番号は id ごとに表で覚えておき、会社データそのものには持たせない。
- *   Domain.apply は写しを返すので、データに持たせると写したときに抜け落ちるため。
  * ・値は文字列のまま置く。書式が自動のままだと、2026-10-03 のような値が日付に化けるので、
  *   書く範囲は書式なしテキストにしてから書く。
  */
 
-/* 足した列は後ろに並べる。見出しが無いシートでは、開いたときに右端へ見出しを足す */
-var COMPANY_COLS = ['id', 'kind', 'name', 'term', 'status', 'stage', 'route', 'lostStage',
-  'dueAt', 'dueHasTime', 'submittedAt', 'resultAt', 'url', 'loginId', 'pw', 'domain', 'industry',
-  'logo', 'logoManual', 'folderUrl', 'cal', 'updatedAt', 'routeLinks', 'history'];
-/* link は、今の段階の締切とつないだ予定の印（'due'）。Domain.linkOnAdd・syncLinked を参照 */
-var EVENT_COLS = ['id', 'companyId', 'kind', 'startAt', 'endAt', 'allDay', 'daily', 'place', 'link'];
-
-var BOOL_COLS = { dueHasTime: 1, logoManual: 1, allDay: 1, daily: 1 };
-var JSON_COLS = { route: '[]', routeLinks: '[]', cal: '{}', history: '[]' };
-var DATE_ONLY_COLS = { submittedAt: 1, resultAt: 1 };
+/* JSON で置く列。空のセルや壊れた値は、空の表として読む */
+var JSON_COLS = { cal: 1 };
 
 function Table_(name, cols) {
   this.name = name;
@@ -73,19 +63,12 @@ Table_.prototype.headOf_ = function (values) {
 };
 
 Table_.prototype.fromCell_ = function (col, v) {
-  if (has_(BOOL_COLS, col)) return v === true || str_(v).trim().toUpperCase() === 'TRUE';
-  if (has_(JSON_COLS, col)) {
-    try { return JSON.parse(str_(v).trim() || JSON_COLS[col]); } catch (e) { return JSON.parse(JSON_COLS[col]); }
-  }
-  /* 書式を消し忘れたなどで Date が入っていても、日本時間の文字列にそろえる */
-  if (isDate_(v)) return dateToWall_(v, !has_(DATE_ONLY_COLS, col));
-  return str_(v);
+  if (!has_(JSON_COLS, col)) return str_(v);
+  try { return JSON.parse(str_(v).trim() || '{}') || {}; } catch (e) { return {}; }
 };
 
 Table_.prototype.toCell_ = function (col, v) {
-  if (has_(BOOL_COLS, col)) return v ? 'TRUE' : 'FALSE';
-  if (has_(JSON_COLS, col)) return JSON.stringify(v == null || v === '' ? JSON.parse(JSON_COLS[col]) : v);
-  return str_(v);
+  return has_(JSON_COLS, col) ? JSON.stringify(v || {}) : str_(v);
 };
 
 Table_.prototype.load_ = function () {
@@ -131,8 +114,8 @@ Table_.prototype.rowOf_ = function (obj, base) {
 };
 
 /*
- * シートへ渡す直前の形。書式なしテキストのセルでも、= で始まる値は数式になり、' で始まる値は先頭の ' を消される
- * （開発用シートの checkTextCells で確かめた）。パスワードがそうだと保存で壊れるので、そのときだけ先頭に ' を足す。
+ * シートへ渡す直前の形。書式なしテキストのセルでも、= で始まる値は数式になり、' で始まる値は先頭の ' を消される。
+ * 会社名がそうだと書いたものと違う値になるので、そのときだけ先頭に ' を足す。
  * シートはこの ' を「文字として扱う」印として消すので、読み戻すと書いたとおりの値になる。
  * 手元に持つ値（meta.raw など）には足さない。読み戻した値と同じ形にしておくため
  */
@@ -152,7 +135,7 @@ Table_.prototype.write = function (obj) {
     /* 今ある行は、変わった列の端から端までだけ書く。書式なしテキストは足したときに付けてある */
     var from = -1, to = -1;
     for (var k = 0; k < this.width; k++) {
-      if (String(arr[k]) === String(m.raw[k] == null ? '' : m.raw[k]) && !isDate_(m.raw[k])) continue;
+      if (String(arr[k]) === String(m.raw[k] == null ? '' : m.raw[k])) continue;
       if (from < 0) from = k;
       to = k;
     }
@@ -172,19 +155,6 @@ Table_.prototype.write = function (obj) {
   var at = -1;
   for (var i = 0; i < this.rows.length; i++) if (this.rows[i].id === obj.id) at = i;
   if (at >= 0) this.rows[at] = saved; else this.rows.push(saved);
-};
-
-/* 移行のときに、まとめて1回で書く */
-Table_.prototype.appendMany = function (objs) {
-  if (!objs.length) return;
-  this.load_();
-  var self = this;
-  var start = this.sheet.getLastRow() + 1;
-  this.ensureRows_(start + objs.length - 1);
-  var range = this.sheet.getRange(start, 1, objs.length, this.width);
-  range.setNumberFormat('@');
-  range.setValues(objs.map(function (o) { return self.rowOf_(o, null).map(cellText_); }));
-  this.rows = null;
 };
 
 Table_.prototype.ensureRows_ = function (row) {
@@ -214,22 +184,3 @@ Table_.prototype.removeMany = function (ids) {
 };
 
 var tables_ = {};
-function companies_() { return tables_.c || (tables_.c = new Table_('companies', COMPANY_COLS).open()); }
-function events_() { return tables_.e || (tables_.e = new Table_('events', EVENT_COLS).open()); }
-
-/* 画面へ返す形。パスワードとカレンダーの対応表は載せない */
-function publicCompany_(c) {
-  var o = {};
-  COMPANY_COLS.forEach(function (k) { if (k !== 'pw' && k !== 'cal') o[k] = c[k]; });
-  return o;
-}
-
-function publicEvent_(e) {
-  var o = {};
-  EVENT_COLS.forEach(function (k) { o[k] = e[k]; });
-  return o;
-}
-
-function eventsOf_(companyId) {
-  return events_().all().filter(function (e) { return e.companyId === companyId; });
-}

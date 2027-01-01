@@ -125,15 +125,15 @@ export function sweepOrphans() {
 }
 
 /*
- * 会社1つにつき1件のはずのパスワードとロゴが2件以上あれば、新しい方（同じなら id の大きい方）だけ残す。
+ * 会社1つにつき1件のはずのパスワードとロゴ、名前1つにつき1件のはずの設定が2件以上あれば、新しい方（同じなら id の大きい方）だけ残す。
  * 2台がオフラインでそれぞれ作ると、id の違うものが並ぶため。どの端末でも同じものを残すので、同期で落ち着く
  */
 function dropDuplicates(m) {
   const best = new Map();
   const extra = [];
   for (const r of m.values()) {
-    if (r.deleted_at || (r.kind !== 'p' && r.kind !== 'l') || !r.data) continue;
-    const k = r.kind + ':' + String(r.data.companyId);
+    if (r.deleted_at || (r.kind !== 'p' && r.kind !== 'l' && r.kind !== 's') || !r.data) continue;
+    const k = r.kind + ':' + String(r.kind === 's' ? r.data.name : r.data.companyId);
     const cur = best.get(k);
     if (!cur) { best.set(k, r); continue; }
     const win = r.updated_at > cur.updated_at || (r.updated_at === cur.updated_at && r.id > cur.id);

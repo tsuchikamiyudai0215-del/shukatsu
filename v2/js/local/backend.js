@@ -1,10 +1,8 @@
 /*
- * 端末内モードの「サーバー」の受付。GAS の api.js と同じ操作名・同じ返事の形で、端末の中だけで処理する。
- * 画面（store.js）から見ると GAS と区別が付かないので、先に画面を変える仕組みや食い違いのかけ直しをそのまま使える。
+ * 画面からの操作の受付。操作名と中身を受けて、端末の中だけで処理する。
  * オフラインでも、ここはその場で終わる。クラウドへ送るのは同期（js/sync/engine.js）の仕事。
  *
  * 処理は companies.js（会社）と events.js（予定）、レコードの読み書きは records.js、保存領域は db.js。
- * GAS と違うところ：Drive のフォルダ作りはしない。Google カレンダーへの登録は、同期のあとで js/calendar.js が受け持つ。
  */
 import * as db from './db.js';
 import { has, viewCompanies } from './records.js';
@@ -18,7 +16,7 @@ const OPS = {
 };
 
 /**
- * GAS の route_ と同じく、成功も失敗も { ok, … } の形で返す。書いた分は最後に1回だけ保存する
+ * 成功も失敗も { ok, … } の形で返す。書いた分は最後に1回だけ保存する
  * （途中で失敗したら、書きかけを保存しない）
  */
 export function route(action, args) {

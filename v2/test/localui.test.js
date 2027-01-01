@@ -1,6 +1,6 @@
 /*
- * 端末内保存・同期・外部サービスの OFF・「データと同期」の画面のテスト。
- * jsdom の上で本物の画面のコードを起動する（GAS の互換モードは ui.test.js）。
+ * 端末内保存・同期・外部サービスの OFF・「アカウント」の画面のテスト。
+ * jsdom の上で本物の画面のコードを起動する（選考の操作は ui.test.js）。
  * 同期先は本物の Worker（worker/src/index.js）を同じプロセスで動かす。
  */
 const test = require('node:test');
@@ -165,11 +165,8 @@ test('初めての端末：最初の画面から「この端末だけで使う�
   R.click('[data-act="w-skip"]');
   await until(() => R.$('#view'));
   assert.equal(R.$('#tabbar').style.display, '');
-  assert.equal(R.$('#cfgEp'), null, '接続設定の画面は出ない');
-  assert.equal(R.$('[data-act="reset-cfg"]'), null, '空の一覧にも接続設定のボタンは出さない');
   assert.match(R.$('#view').textContent, /まだ会社が登録されていません/);
-  assert.equal(R.w.localStorage.getItem('sk2_mode'), 'local');
-  assert.equal(R.w.localStorage.getItem('sk2_ext'), '0', '外部サービスは最初 OFF');
+  assert.notEqual(R.w.localStorage.getItem('sk2_ext'), '1', '外部サービスは最初 OFF');
   /* 外の画像を読ませない制限が足されている */
   assert.match(R.$('#cspNoExt').getAttribute('content'), /img-src 'self' data: blob:/);
   await sleep(30);
@@ -194,7 +191,7 @@ test('端末内：オフラインでも追加・状態の変更・削除がす�
   await until(() => R.db().find((x) => x.id === c.id).data.status === 'waiting');
   /* 閉じて開き直しても残る */
   R.stop();
-  const R2 = await boot({ offline: true, ls: Object.fromEntries(Object.entries({ sk2_db: R.w.localStorage.getItem('sk2_db'), sk2_mode: 'local', sk2_ext: '0' })) });
+  const R2 = await boot({ offline: true, ls: Object.fromEntries(Object.entries({ sk2_db: R.w.localStorage.getItem('sk2_db'), sk2_ext: '0' })) });
   await until(() => R2.rows().length);
   assert.deepEqual(R2.rows(), ['オフライン工業']);
   R2.stop();
@@ -231,25 +228,36 @@ test('外部サービス OFF：保存してあるロゴの URL も読みに行�
 });
 
 test('外部サービス：ON にするには確かめてから読み込み直す。OFF にするとすぐ外の画像を止める', async () => {
-  const R = await boot({ ls: { sk2_ext: '1', sk2_mode: 'local' } });
+  const R = await boot({ ls: { sk2_ext: '1' } });
   assert.equal(R.$('#cspNoExt'), null);
   await openData(R);
-  assert.match(R.$('.dataBox').textContent, /今：ON/);
-  R.click('[data-act="d-ext"]');
-  assert.equal(R.w.localStorage.getItem('sk2_ext'), '0');
+  const sw = () => R.$('[data-change="d-ext"]');
+  assert.equal(sw().checked, true);
+  R.click(sw());
+  await until(() => R.w.localStorage.getItem('sk2_ext') === '0');
   assert.ok(R.$('#cspNoExt'));
-  R.click('[data-act="d-ext"]');
-  await sleep(0);
+  /* 確かめでやめたら、スイッチも戻る */
+  const yes = R.w.confirm;
+  R.w.confirm = () => false;
+  R.click(sw());
+  await R.answerWhenAsked();
+  await until(() => !sw().checked);
+  assert.equal(R.w.localStorage.getItem('sk2_ext'), '0');
+  R.w.confirm = yes;
+  R.click(sw());
+  await R.answerWhenAsked();
+  await until(() => R.reloads.length);
   assert.equal(R.w.localStorage.getItem('sk2_ext'), '1');
   assert.equal(R.reloads.length, 1);
   R.stop();
 });
 
-test('アカウント：記録タブの下から開いて戻れる。置き場所・同期・外部サービス・バックアップ・説明と免責が並ぶ', async () => {
+test('アカウント：記録タブの下から開いて戻れる。ログイン・外で探すスイッチ・バックアップ・説明と免責が並び、同期していなければカレンダーとログアウトは出さない', async () => {
   const R = await boot();
   await openData(R);
   const text = R.$('.dataBox').textContent;
-  for (const s of ['データの置き場所', 'ログインと同期', '外部サービス', 'バックアップ', '説明と免責', '元に戻す方法はありません']) assert.ok(text.includes(s), s);
+  for (const s of ['ログインと同期', 'ロゴと会社名を外で探す', 'バックアップ', '説明と免責', '元に戻す方法はありません']) assert.ok(text.includes(s), s);
+  for (const s of ['カレンダーに自動で登録', 'ほかの端末をつなぐQR', 'ログアウト']) assert.ok(!text.includes(s), s);
   /* 詳細と同じシートで出し、後ろの画面は残しておく */
   assert.ok(R.$('#sheet .sheet > .card.dataView'));
   assert.ok(R.$('#view .ptitle') || R.$('#view'));
@@ -273,10 +281,11 @@ test('アカウント：Esc と、外側を押したときも閉じる。描き�
   await openData(R);
   const box = R.$('.dataBox');
   box.scrollTop = 120;
-  (await imp('../js/views/data.js')).renderData('つながりませんでした。');
+  R.$('details[data-key="backup"]').open = true;
+  (await imp('../js/views/data.js')).renderData();
   assert.equal(R.$('.dataBox'), box, '箱は作り直さない');
   assert.equal(box.scrollTop, 120);
-  assert.match(R.$('.dataBox .setupErr').textContent, /つながりません/);
+  assert.deepEqual(R.$$('.dataBox details[open]').map((d) => d.dataset.key), ['backup'], '開いた行は開いたまま');
   assert.ok(view.isConnected, '後ろの一覧は作り直さない');
   R.stop();
 });
@@ -290,7 +299,7 @@ test('同期を始める：鍵を自動で作り、暗号化して送る。リ�
   R.$('#dEp').value = SYNC_EP;
   R.click('[data-act="d-sync-new"]');
   await until(() => R.sent.some((x) => x.url === SYNC_EP + '/v1/sync'));
-  await until(() => R.$('.dataBox') && /未送信：0件/.test(R.$('.dataBox').textContent));
+  await until(() => R.$('.dataBox') && /同期は最新です/.test(R.$('.dataBox').textContent));
   const req = R.sent.find((x) => x.url === SYNC_EP + '/v1/sync');
   assert.match(req.headers.Authorization, /^Bearer [A-Za-z0-9_-]{43}$/);
   const key = R.w.localStorage.getItem('sk2_sync_key');
@@ -350,49 +359,6 @@ test('連携リンク：形の違う鍵（人が打った合言葉など）は�
   assert.equal(R.w.location.hash, '');
   await until(() => /同期キー/.test(R.toast()));
   assert.equal(R.w.localStorage.getItem('sk2_sync_key'), null);
-  R.stop();
-});
-
-test('GAS から端末内へ：GAS のデータを取り込み、id をランダムな UUID に振り直す。画像のロゴも写し、GAS の設定は残して戻せる', async () => {
-  const T = mk({ API_KEY: 'k' });
-  const a = T.api('addCompany', { name: 'GAS の会社', stage: '面接', pw: 'gas-pw' }).company;
-  T.api('addEvent', { companyId: a.id, kind: '説明会', startAt: '2027-04-01T10:00' });
-  const PNG = 'data:image/png;base64,iVBORw0KGgo=';
-  const R = await boot({ gas: T, ls: { sk2_ep: GAS_EP, sk2_key: 'k', sk2_file_logos: JSON.stringify({ [a.id]: PNG }) } });
-  await until(() => R.rows().length);
-  assert.equal(R.w.localStorage.getItem('sk2_mode'), 'gas');
-  assert.equal(R.w.localStorage.getItem('sk2_ext'), '1', '前から GAS でつないでいた端末は ON のまま');
-  await openData(R);
-  R.$('#dPwImport').checked = true;
-  R.click('[data-act="d-to-local"]');
-  await until(() => R.w.localStorage.getItem('sk2_mode') === 'local');
-  await until(() => R.$('#tb-list'));
-  R.click('#tb-list');
-  await until(() => R.rows().length);
-  const recs = R.db();
-  const c = recs.find((x) => x.kind === 'c');
-  assert.match(c.id, UUID);
-  assert.notEqual(c.id, a.id);
-  assert.equal(recs.find((x) => x.kind === 'e').data.companyId, c.id);
-  assert.equal(recs.find((x) => x.kind === 'p').data.pw, 'gas-pw');
-  assert.equal(JSON.parse(R.w.localStorage.getItem('sk2_file_logos'))[c.id], PNG);
-  assert.equal(R.w.localStorage.getItem('sk2_ep'), GAS_EP, '戻せるよう GAS の設定は残す');
-  /* 戻す */
-  await openData(R);
-  R.click('[data-act="d-to-gas"]');
-  await until(() => R.w.localStorage.getItem('sk2_mode') === 'gas');
-  R.click('#tb-list');
-  await until(() => R.rows().length);
-  assert.equal(R.$(`.row[data-id="${a.id}"]`) != null, true);
-  R.stop();
-});
-
-test('接続設定の画面から、GAS を使わずに端末内保存で始められる', async () => {
-  const R = await boot({ ls: { sk2_mode: 'gas' } });
-  assert.ok(R.$('#cfgEp'));
-  R.click('[data-act="use-local"]');
-  await until(() => R.$('#view'));
-  assert.equal(R.w.localStorage.getItem('sk2_mode'), 'local');
   R.stop();
 });
 
@@ -561,31 +527,27 @@ test('QR：コピーしたリンクでつなぐ。つなぐ先を確かめてか
   R.stop();
 });
 
-test('QR：GAS の互換モードの端末でも、コピーしたリンクでつなげる。GAS からは取り込まず、つないだ先の会社だけになる', async () => {
+test('前に GAS でつないでいた端末：最初の画面から始まり、ログインすれば同じデータになる。GAS には何も送らず、一覧の控えは消す', async () => {
   const key = (await imp('../js/e2ee.js')).newSyncKey();
   const env = { DB: D1.makeD1(), OPEN_REGISTRATION: '1' };
   const A = await boot({ env, seed: [{ name: '両方にある会社', stage: 'ES' }], ls: { sk2_sync_ep: SYNC_EP, sk2_sync_key: key } });
   await A.sync.syncNow('test');
   A.stop();
-  const T = mk({ API_KEY: 'k' });
-  T.api('addCompany', { name: '両方にある会社', stage: 'ES' });
-  const asked = [];
-  const B = await boot({ env, gas: T, ls: { sk2_ep: GAS_EP, sk2_key: 'k' }, confirm: (m) => { asked.push(m); return true; } });
-  assert.equal(B.w.localStorage.getItem('sk2_mode'), 'gas');
+  const B = await boot({ env, fresh: true, ls: { sk2_mode: 'gas', sk2_ep: GAS_EP, sk2_key: 'k', sk2_cache: '{"companies":[{"id":"c_1","name":"両方にある会社"}],"events":[]}' } });
+  assert.ok(B.$('.welcome'));
+  B.click('[data-act="w-skip"]');
+  await until(() => B.$('#view'));
   await openData(B);
-  assert.ok(!B.$('[data-act="d-sync-new"]'), '同期を始めるのは端末内保存だけ');
   B.clip.paste = 'https://example.github.io/shukatsu/v2/#sync=' + key + '&ep=' + encodeURIComponent(SYNC_EP);
   B.click('[data-act="d-sync-paste"]');
   await B.answerWhenAsked();
-  await B.answerWhenAsked();
-  await until(() => B.db().filter((x) => x.kind === 'c').length === 1);
-  await sleep(50);
-  assert.equal(asked.length, 2);
-  assert.match(asked[1], /GAS の互換モード/);
-  assert.equal(B.w.localStorage.getItem('sk2_mode'), 'local');
-  assert.equal(B.w.localStorage.getItem('sk2_ep'), GAS_EP, 'GAS の接続設定は残す');
-  assert.equal(B.db().filter((x) => x.kind === 'c').length, 1, '二重にならない');
+  await until(() => B.db().length);
+  assert.deepEqual(B.db().filter((x) => x.kind === 'c').map((x) => x.data.name), ['両方にある会社']);
+  assert.ok(!B.sent.some((x) => x.url.startsWith('https://script.google.com/')));
   B.stop();
+  const C = await boot({ env, ls: { sk2_mode: 'gas', sk2_cache: '{}' } });
+  assert.equal(C.w.localStorage.getItem('sk2_cache'), null);
+  C.stop();
 });
 
 test('QR：iPhone の Safari で開いたら、ホーム画面のアプリでつなぐかを聞く。アプリでならリンクをコピーするだけでつながない', async () => {
@@ -628,7 +590,7 @@ test('QR：同期先を1つに決めてあれば、URL を入れずに始めら�
     await openData(R);
     assert.ok(!R.$('#dEp'), 'URL の欄を出さない');
     R.click('[data-act="d-sync-new"]');
-    await until(() => R.$('.dataBox') && /未送信：0件/.test(R.$('.dataBox').textContent));
+    await until(() => R.$('.dataBox') && /同期は最新です/.test(R.$('.dataBox').textContent));
     const key = R.w.localStorage.getItem('sk2_sync_key');
     R.click('[data-act="d-sync-link"]');
     await until(() => R.clip.text);
@@ -644,33 +606,6 @@ test('QR：同期先を1つに決めてあれば、URL を入れずに始めら�
 // ============================================================
 // 総点検で見つけた所
 // ============================================================
-
-test('総点検：GAS から取り込むとき、パスワードを取れなかった会社があれば名前を出して確かめる。やめたら切り替えない', async () => {
-  const T = mk({ API_KEY: 'k' });
-  T.api('addCompany', { name: '取れる会社', stage: 'ES', pw: 'ok-pw' });
-  const b = T.api('addCompany', { name: '取れない会社', stage: 'ES', pw: 'ng-pw' }).company;
-  const real = T.ctx.route_;
-  T.ctx.route_ = (p) => (p.action === 'getPassword' && p.args.id === b.id ? JSON.stringify({ ok: false, error: '読めませんでした。' }) : real(p));
-  const asked = [];
-  let go = false;
-  const confirm = (m) => { asked.push(m); return /取れませんでした/.test(m) ? go : true; };
-  const R = await boot({ gas: T, confirm, ls: { sk2_ep: GAS_EP, sk2_key: 'k' } });
-  await until(() => R.rows().length);
-  await openData(R);
-  R.$('#dPwImport').checked = true;
-  R.click('[data-act="d-to-local"]');
-  await R.answerWhenAsked();
-  await sleep(30);
-  assert.match(asked.join('\n'), /1社（取れない会社）のパスワードを取れませんでした/);
-  assert.equal(R.w.localStorage.getItem('sk2_mode'), 'gas', 'やめたら切り替えない');
-  go = true;
-  R.$('#dPwImport').checked = true;
-  R.click('[data-act="d-to-local"]');
-  await R.answerWhenAsked();
-  await until(() => R.w.localStorage.getItem('sk2_mode') === 'local');
-  assert.deepEqual(R.db().filter((x) => x.kind === 'p').map((x) => x.data.pw), ['ok-pw']);
-  R.stop();
-});
 
 test('総点検：端末の容量が足りないときは、追加も読み込みも「書き込めませんでした」と出し、画面も元のまま', async () => {
   const R = await boot({ seed: [{ name: '前からある会社', stage: 'ES' }] });
@@ -705,7 +640,7 @@ test('ログイン：1台目で ID とパスワードを決め、まっさらな
   await openData(A);
   A.$('#dEp').value = SYNC_EP;
   A.click('[data-act="d-sync-new"]');
-  await until(() => A.$('form[data-submit="d-login-set"]') && /未送信：0件/.test(A.$('.dataBox').textContent));
+  await until(() => A.$('form[data-submit="d-login-set"]') && /同期は最新です/.test(A.$('.dataBox').textContent));
   assert.equal(A.$('#dLoginPw').getAttribute('autocomplete'), 'new-password');
   A.$('#dLoginId').value = 'Taro';
   A.$('#dLoginPw').value = 'short';
@@ -743,7 +678,7 @@ test('ログイン：1台目で ID とパスワードを決め、まっさらな
   B.stop();
 });
 
-test('ログイン：この端末にデータがあれば、統合か置き換えかを聞く。GAS の互換モードの端末は、切り替えてよいかも聞く', async () => {
+test('ログイン：この端末にデータがあれば、統合か置き換えかを聞く', async () => {
   const e = await imp('../js/e2ee.js');
   const env = { DB: D1.makeD1(), OPEN_REGISTRATION: '1' };
   const PW = 'correct horse battery';
@@ -766,14 +701,6 @@ test('ログイン：この端末にデータがあれば、統合か置き換�
   assert.equal(asked.length, 1);
   assert.match(asked[0], /統合.*クラウド/);
   B.stop();
-  const T = mk({ API_KEY: 'k' });
-  T.api('addCompany', { name: 'シートの会社', stage: 'ES' });
-  const asked2 = [];
-  const C = await boot({ env, gas: T, ls: { sk2_ep: GAS_EP, sk2_key: 'k' }, confirm: (m) => { asked2.push(m); return true; } });
-  await go(C);
-  await until(() => C.w.localStorage.getItem('sk2_mode') === 'local' && C.db().length >= 1);
-  assert.match(asked2[0], /GAS の互換モード/);
-  C.stop();
 });
 
 test('登録：受け付けているときは、最初の画面で ID とパスワードを決めるだけで同期まで始まる。使われている ID なら、同じ画面で決め直せる', async () => {
@@ -842,7 +769,7 @@ test('アカウント：つながっている端末には入力の欄を見せ�
   A.stop();
   const B = await boot({ env, ls });
   B.click('#acct');
-  await until(() => /ログインの ID は決めてあります/.test((B.$('.dataBox') || { textContent: '' }).textContent));
+  await until(() => /ログイン中/.test((B.$('.dataBox') || { textContent: '' }).textContent));
   assert.equal(shown(B).length, 0);
   assert.ok(!B.$$('.dataBox summary').some((s) => s.textContent === 'ID とパスワードを決める'));
   B.stop();
@@ -999,18 +926,17 @@ test('ログアウト：同期に失敗していたあとでも、やめたら�
   R.stop();
 });
 
-test('ログインを決めてあるかの返事：待っている間に GAS へ切り替えた・つなぎ直したなら使わない', async () => {
+test('ログインを決めてあるかの返事：待っている間に同期をやめた・つなぎ直したなら使わない', async () => {
   const env = { DB: D1.makeD1(), OPEN_REGISTRATION: '1' };
-  const prefs = await imp('../js/prefs.js');
   const R = await loggedIn(env, () => true);
   const ls = R.w.localStorage;
   ls.removeItem('sk2_login_set');
   const a = R.sync.checkLogin();
-  prefs.setMode('gas');
+  const { ep, key } = R.sync.syncConfig();
+  R.sync.clearSync();
   assert.equal(await a, false);
   assert.equal(ls.getItem('sk2_login_set'), null);
-  prefs.setMode('local');
-  const { ep, key } = R.sync.syncConfig();
+  R.sync.setSync(ep, key);
   const b = R.sync.checkLogin();
   R.sync.clearSync();
   R.sync.setSync(ep, key);
@@ -1145,7 +1071,7 @@ test('連携リンク：使えない鍵や空の先に「置き換え」でつ�
 
 test('最初の画面：会社を全部消しただけの前からの端末には出さない', async () => {
   const gone = JSON.stringify({ v: 1, recs: [{ id: '00000000-0000-4000-8000-000000000001', kind: 'c', data: null, updated_at: 1700000000000, deleted_at: 1700000000000, sut: 0, dirty: true }] });
-  const R = await boot({ fresh: true, ls: { sk2_mode: 'local', sk2_db: gone } });
+  const R = await boot({ fresh: true, ls: { sk2_db: gone } });
   assert.ok(!R.$('.welcome'));
   assert.ok(R.$('#view'));
   R.stop();
@@ -1289,15 +1215,11 @@ test('起動で同期の部品を読むかどうかの判定は、同期の側�
   const prefs = await imp('../js/prefs.js');
   const key = (await imp('../js/e2ee.js')).newSyncKey();
   const ls = R.w.localStorage;
-  for (const mode of ['local', 'gas']) {
-    prefs.setMode(mode);
-    for (const [ep, k] of [['', ''], [SYNC_EP, ''], ['', key], [SYNC_EP, key]]) {
-      if (ep) ls.setItem('sk2_sync_ep', ep); else ls.removeItem('sk2_sync_ep');
-      if (k) ls.setItem('sk2_sync_key', k); else ls.removeItem('sk2_sync_key');
-      assert.equal(prefs.syncEnabled(), R.sync.enabled(), `${mode}／同期先${ep ? 'あり' : 'なし'}／鍵${k ? 'あり' : 'なし'}`);
-    }
+  for (const [ep, k] of [['', ''], [SYNC_EP, ''], ['', key], [SYNC_EP, key]]) {
+    if (ep) ls.setItem('sk2_sync_ep', ep); else ls.removeItem('sk2_sync_ep');
+    if (k) ls.setItem('sk2_sync_key', k); else ls.removeItem('sk2_sync_key');
+    assert.equal(prefs.syncEnabled(), R.sync.enabled(), `同期先${ep ? 'あり' : 'なし'}／鍵${k ? 'あり' : 'なし'}`);
   }
-  prefs.setMode('local');
   R.stop();
 });
 
@@ -1344,12 +1266,12 @@ test('カレンダー：同期している端末で始めると登録され、�
   R.$('#dCalKey').value = 'chigau';
   R.click('[data-act="d-cal-on"]');
   await until(() => /鍵が違います/.test(R.toast()));
-  assert.equal(R.w.localStorage.getItem('sk2_cal'), null);
+  assert.ok(!R.db().some((x) => x.kind === 's'));
   assert.equal(T.live().length, 0);
   R.$('#dCalEp').value = GAS_EP;
   R.$('#dCalKey').value = 'secret-key';
   R.click('[data-act="d-cal-on"]');
-  await until(() => R.$('[data-act="d-cal-now"]'));
+  await until(() => R.$('[data-act="d-cal-off"]'));
   assert.equal(T.live().length, 1);
   assert.equal(startText(T.live()[0]), '2030-01-03T23:59');
 
@@ -1381,7 +1303,7 @@ test('カレンダー：失敗が続いたら人のアイコンに印を付け�
   const e = await imp('../js/e2ee.js');
   const T = mk();
   const R = await boot({ gas: T, seed: [{ name: 'A社', stage: 'ES', dueAt: '2030-01-03T23:59' }],
-    ls: { sk2_sync_ep: SYNC_EP, sk2_sync_key: e.newSyncKey(), sk2_mode: 'local', sk2_ep: GAS_EP, sk2_key: 'secret-key', sk2_cal: '1' } });
+    ls: { sk2_sync_ep: SYNC_EP, sk2_sync_key: e.newSyncKey(), sk2_ep: GAS_EP, sk2_key: 'secret-key', sk2_cal: '1' } });
   const cal = await imp('../js/calendar.js');
   await until(() => T.live().length === 1);
   await cal.sendCalendar();
@@ -1403,14 +1325,14 @@ test('カレンダー：失敗が続いたら人のアイコンに印を付け�
   const n = calSent(R).length;
   await cal.sendCalendar(true);
   assert.equal(calSent(R).length, n);
-  assert.equal(R.w.localStorage.getItem('sk2_cal'), null);
+  assert.ok(!R.db().some((x) => x.kind === 's'), '使わない鍵を端末に残さない');
 });
 
 test('カレンダー：読めないデータがある端末では、手で押しても送らない（読めない会社の予定を消さないため）', async () => {
   const e = await imp('../js/e2ee.js');
   const T = mk();
   const env = { DB: null, OPEN_REGISTRATION: '1' };
-  const ls = { sk2_sync_ep: SYNC_EP, sk2_sync_key: e.newSyncKey(), sk2_mode: 'local', sk2_ep: GAS_EP, sk2_key: 'secret-key', sk2_cal: '1' };
+  const ls = { sk2_sync_ep: SYNC_EP, sk2_sync_key: e.newSyncKey(), sk2_ep: GAS_EP, sk2_key: 'secret-key', sk2_cal: '1' };
   const A = await boot({ gas: T, ls, seed: [{ name: 'A社', stage: 'ES', dueAt: '2030-01-03T23:59' }, { name: 'B社', stage: 'ES', dueAt: '2030-01-04T23:59' }] });
   await until(() => T.live().length === 2);
   env.DB = A.env.DB;
@@ -1423,8 +1345,8 @@ test('カレンダー：読めないデータがある端末では、手で押�
   await sleep(100);
   await openData(B);
   const n = calSent(B).length;
-  B.click('[data-act="d-cal-now"]');
-  await until(() => /読めないデータ/.test(B.toast()));
+  B.click('[data-act="d-sync-now"]');
+  await until(() => /読めないデータ/.test((B.$('.dataBox .derr') || { textContent: '' }).textContent));
   assert.equal(calSent(B).length, n);
   assert.equal(T.live().length, 2);
 });
@@ -1433,7 +1355,7 @@ test('カレンダー：2台で使っても二重にならず、古いままの�
   const e = await imp('../js/e2ee.js');
   const T = mk();
   const env = { DB: D1.makeD1(), OPEN_REGISTRATION: '1' };
-  const ls = { sk2_sync_ep: SYNC_EP, sk2_sync_key: e.newSyncKey(), sk2_mode: 'local', sk2_ep: GAS_EP, sk2_key: 'secret-key', sk2_cal: '1' };
+  const ls = { sk2_sync_ep: SYNC_EP, sk2_sync_key: e.newSyncKey(), sk2_ep: GAS_EP, sk2_key: 'secret-key', sk2_cal: '1' };
   const backend = await imp('../js/local/backend.js');
   const cal = await imp('../js/calendar.js');
   const keep = (R) => Object.fromEntries(Object.keys(R.w.localStorage).map((k) => [k, R.w.localStorage.getItem(k)]));
@@ -1465,4 +1387,48 @@ test('カレンダー：2台で使っても二重にならず、古いままの�
   await cal.sendCalendar();
   assert.equal(T.live().length, 1);
   assert.equal(startText(T.live()[0]), '2030-01-06T23:59');
+});
+
+test('カレンダー：1台で始めると、ほかの端末では何も入れなくても登録される。やめると、どの端末からも送らない', async () => {
+  const e = await imp('../js/e2ee.js');
+  const T = mk();
+  const env = { DB: D1 ? D1.makeD1() : null, OPEN_REGISTRATION: '1' };
+  const ls = { sk2_sync_ep: SYNC_EP, sk2_sync_key: e.newSyncKey() };
+  const backend = await imp('../js/local/backend.js');
+  const A = await boot({ env, gas: T, ls, seed: [{ name: 'KDDI', stage: 'ES', dueAt: '2030-01-03T23:59' }] });
+  await A.sync.syncNow('test');
+  await openData(A);
+  assert.match(A.$('details[data-key="calendar"] summary').textContent, /OFF/);
+  A.$('#dCalEp').value = GAS_EP;
+  A.$('#dCalKey').value = 'secret-key';
+  A.click('[data-act="d-cal-on"]');
+  await until(() => A.$('[data-act="d-cal-off"]'));
+  await A.sync.syncNow('test');
+  A.stop();
+
+  const B = await boot({ env, gas: T, ls });
+  await until(() => B.db().some((x) => x.kind === 's'));
+  const c = backend.route('getData').companies[0];
+  backend.route('mutate', { id: c.id, op: 'setDue', args: { dueAt: '2030-01-06T23:59' }, updatedAt: c.updatedAt });
+  await until(() => startText(T.live()[0]) === '2030-01-06T23:59', 5000);
+  assert.equal(T.live().length, 1);
+  await openData(B);
+  assert.match(B.$('details[data-key="calendar"] summary').textContent, /ON/);
+  assert.ok(!B.$('.dataBox').innerHTML.includes('secret-key'), '鍵は画面に出さない');
+  B.click('[data-act="d-sync-now"]');
+  await until(() => /同期とカレンダーを合わせました/.test(B.toast()));
+  assert.match(B.$('.dataBox .ig').textContent, /同期もカレンダーも最新です/);
+  B.click('[data-act="d-cal-off"]');
+  await B.answerWhenAsked().catch(() => {});
+  await until(() => B.$('[data-act="d-cal-on"]'));
+  await B.sync.syncNow('test');
+  B.stop();
+
+  const A2 = await boot({ env, gas: T, ls });
+  await A2.sync.syncNow('test');
+  backend.route('addCompany', { name: 'あとの会社', stage: 'ES', dueAt: '2030-02-01T12:00' });
+  await A2.sync.syncNow('test');
+  await sleep(50);
+  assert.equal(calSent(A2).length, 0);
+  assert.equal(T.live().length, 1, '作ってある予定は残す');
 });

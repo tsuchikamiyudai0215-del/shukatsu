@@ -66,7 +66,6 @@ export const calendar = lazy(() => import('../calendar.js'));
 export const detail = lazy(() => withInputs(import('../views/detail.js')));
 export const add = lazy(() => withInputs(import('../views/add.js')));
 export const search = lazy(() => import('../views/search.js'));
-export const setup = lazy(() => import('../views/setup.js'));
 export const passport = lazy(() => import('../views/passport.js'));
 /** 「アカウント」と最初の画面。めったに開かないので、要るときに読み込む */
 export const account = lazy(() => Promise.all([withInputs(import('../views/data.js')), sync.load()]).then(([m]) => m));

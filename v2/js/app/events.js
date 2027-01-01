@@ -83,7 +83,7 @@ function onChange(e) {
 function onKey(e) {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault();
-    /* 最初の画面・接続設定では、探すものが後ろに無い。アカウントは入力の途中かもしれないので、検索に替えない */
+    /* 最初の画面では、探すものが後ろに無い。アカウントは入力の途中かもしれないので、検索に替えない */
     if (!document.getElementById('view') || document.querySelector('#sheet .dataView')) return;
     search.use((m) => m.openSearch());
     return;

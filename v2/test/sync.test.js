@@ -36,6 +36,7 @@ const net = { down: false, now: null, count: 0, failAt: 0 };
 let ENV;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const api = (a, args) => backend.route(a, args || {});
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const names = () => api('getData').companies.map((c) => c.name).sort();
 const serverRows = () => ENV.DB.raw.prepare('SELECT * FROM records').all();
 
@@ -112,7 +113,7 @@ test('LWW：送った返事は、送ったあとに書き換えていなけれ�
 // 端末内の「サーバー」
 // ============================================================
 
-test('端末内：GAS と同じ操作がその場で終わる。id はランダムな UUID、パスワードは一覧に載らず別のレコード', () => {
+test('端末内：どの操作もその場で終わる。id はランダムな UUID、パスワードは一覧に載らず別のレコード', () => {
   use('A');
   const r = api('addCompany', { name: '株式会社エー', stage: 'ES', pw: 'secret-pw', url: 'https://a.example' });
   assert.equal(r.ok, true);
@@ -172,10 +173,9 @@ test('端末内：面接の締切を入れると予定がつながる。会社�
 // 書き出しと読み込み
 // ============================================================
 
-test('読み込み：GAS の形も受け、id をランダムな UUID に振り直して予定をつなぎ直す。知らない項目は入れない', () => {
+test('読み込み：id をランダムな UUID に振り直して予定をつなぎ直す。知らない項目は入れない', () => {
   use('A');
-  const gas = {
-    ok: true,
+  const file = {
     companies: [
       { id: 'c_111', name: '夏の会社', term: '夏インターン', status: 'todo', stage: 'ES', cal: { due: { id: 'x@google.com' } }, pw: 'leak', evil: '<script>', route: ['ES', 'テスト', '面接', 'インターン'] },
       { id: 'c_222', name: '本選考の会社', term: '本選考', status: 'failed', stage: '面接', lostStage: '面接' },
@@ -187,12 +187,12 @@ test('読み込み：GAS の形も受け、id をランダムな UUID に振り�
       { id: 'e_3', companyId: 'c_222', kind: '面接', startAt: 'きのう' }
     ]
   };
-  const p = transfer.parseImport(gas);
+  const p = transfer.parseImport(file);
   assert.equal(p.companies.length, 2);
   assert.equal(p.events.length, 1);
   assert.equal(p.skipped, 3);
   assert.ok(p.companies.every((c) => UUID.test(c.id)));
-  assert.equal(p.events[0].companyId, p.idMap.get('c_111'));
+  assert.equal(p.events[0].companyId, p.companies[0].id);
   assert.match(p.events[0].id, UUID);
   assert.equal(p.companies[0].term, 'インターン');
   for (const k of ['cal', 'pw', 'evil']) assert.ok(!(k in p.companies[0]), k);
@@ -200,7 +200,7 @@ test('読み込み：GAS の形も受け、id をランダムな UUID に振り�
   assert.equal(res.added, 2);
   assert.deepEqual(names(), ['夏の会社', '本選考の会社']);
   /* もう一度「統合」で読むと、同じ区分の同じ名前は足さない */
-  assert.equal(transfer.importInto(transfer.parseImport(gas), 'merge').dup, 2);
+  assert.equal(transfer.importInto(transfer.parseImport(file), 'merge').dup, 2);
   /* 置き換えなら、今の分を消してから */
   transfer.importInto(transfer.parseImport({ companies: [{ name: 'だけ' }] }), 'replace');
   assert.deepEqual(names(), ['だけ']);
@@ -598,7 +598,6 @@ test('監査 M2：時計が進んでいた端末の会社も、時刻を直し�
   const store = await imp('../js/store.js');
   const KEY = e2ee.newSyncKey();
   await linked('A', KEY);
-  window.localStorage.setItem('sk2_mode', 'local');
   db.setOffset(2 * 3600000);
   const c = api('addCompany', { name: '未来商事', stage: 'ES' }).company;
   await sync.syncNow('test');
@@ -608,7 +607,6 @@ test('監査 M2：時計が進んでいた端末の会社も、時刻を直し�
   await store.refresh();
   /* 別の端末で業種を直す */
   await linked('B', KEY);
-  window.localStorage.setItem('sk2_mode', 'local');
   await sync.syncNow('test');
   const b = api('getData').companies[0];
   assert.equal(api('mutate', { id: c.id, op: 'setIndustry', args: { industry: 'IT' }, updatedAt: b.updatedAt }).ok, true);
@@ -1052,4 +1050,136 @@ test('ログイン：決めた ID とパスワードで、別の端末が同じ�
   await sync.removeLogin();
   assert.equal(sync.loginId(), '');
   await assert.rejects(() => sync.login(EP, 'taro', 'another long secret'), /違います/);
+});
+
+// ============================================================
+// 全部の端末で同じにする設定（カレンダーの登録先）
+// ============================================================
+
+const GAS = 'https://script.google.com/macros/s/AAA/exec';
+const liveS = () => db.list('s');
+
+test('設定：1台で入れた登録先がほかの端末にも渡り、やめるとどちらも止まる。サーバーには中身が出ず、一覧・書き出しにも載せない', async () => {
+  const st = await imp('../js/local/settings.js');
+  const key = e2ee.newSyncKey();
+  use('A');
+  api('addCompany', { name: 'A社', stage: 'ES' });
+  sync.setSync(EP, key);
+  st.setCalendarLink(GAS, 'himitsu-key');
+  await sync.syncNow();
+  for (const x of ['himitsu-key', 'script.google', 'calendar']) assert.ok(!JSON.stringify(serverRows()).includes(x), x);
+  for (const x of [api('getData'), transfer.exportData(true)]) assert.ok(!JSON.stringify(x).includes('himitsu-key'));
+  use('B');
+  sync.setSync(EP, key);
+  assert.equal(st.calendarOn(), false);
+  await sync.syncNow();
+  assert.deepEqual(st.calendarLink(), { ep: GAS, key: 'himitsu-key' });
+  /* ファイルの読み込みで「置き換え」ても、登録先は残る */
+  transfer.importInto(transfer.parseImport({ companies: [{ name: 'B社' }] }), 'replace');
+  assert.equal(st.calendarOn(), true);
+  st.clearCalendarLink();
+  await sync.syncNow();
+  use('A');
+  await sync.syncNow();
+  assert.equal(st.calendarOn(), false);
+  assert.ok(!devices.get('A').getItem('sk2_db').includes('himitsu-key'));
+  assert.deepEqual(names(), ['B社']);
+});
+
+test('設定：2台が別々に入れたら、あとから入れた方の1つにそろう', async () => {
+  const st = await imp('../js/local/settings.js');
+  const key = e2ee.newSyncKey();
+  use('A');
+  sync.setSync(EP, key);
+  st.setCalendarLink(GAS, 'mae-no');
+  await sleep(5);
+  use('B');
+  sync.setSync(EP, key);
+  st.setCalendarLink(GAS, 'ato-no');
+  await sync.syncNow();
+  for (const d of ['A', 'B', 'A', 'B']) { use(d); await sync.syncNow(); }
+  for (const d of ['A', 'B']) {
+    use(d);
+    assert.deepEqual(liveS().map((x) => x.key), ['ato-no'], d);
+    assert.equal(db.outbox().length, 0);
+  }
+});
+
+test('設定：同期をやめる・別のアカウントにつなぐと、手元から外す。ほかの端末の分は消さず、つなぎ直せば戻る', async () => {
+  const st = await imp('../js/local/settings.js');
+  const key = e2ee.newSyncKey();
+  use('A');
+  sync.setSync(EP, key);
+  st.setCalendarLink(GAS, 'himitsu-key');
+  await sync.syncNow();
+  sync.clearSync();
+  assert.equal(st.calendarOn(), false);
+  assert.equal(liveS().length, 0);
+  sync.setSync(EP, key);
+  await sync.syncNow();
+  assert.equal(st.calendarOn(), true);
+  sync.markAllDirty();
+  sync.setSync(EP, e2ee.newSyncKey());
+  assert.equal(st.calendarOn(), false, '前のアカウントの登録先で、別のアカウントの会社を送らない');
+  await sync.syncNow();
+  use('B');
+  sync.setSync(EP, key);
+  await sync.syncNow();
+  assert.equal(st.calendarOn(), true);
+});
+
+test('設定：端末に置いてあった登録先は、1回だけレコードに移す。ほかの端末が先に入れていたら、そちらを使う', async () => {
+  const st = await imp('../js/local/settings.js');
+  const key = e2ee.newSyncKey();
+  const old = (d, k) => { const ls = devices.get(d); ls.setItem('sk2_cal', '1'); ls.setItem('sk2_ep', GAS); ls.setItem('sk2_key', k); };
+  for (const [d, k] of [['A', 'a-key'], ['B', 'b-key']]) {
+    use(d);
+    sync.setSync(EP, key);
+    old(d, k);
+    await sync.syncNow();
+    st.adoptOldCalendar();
+    await sync.syncNow();
+    assert.equal(st.calendarLink().key, 'a-key');
+    for (const x of ['sk2_cal', 'sk2_ep', 'sk2_key']) assert.equal(devices.get(d).getItem(x), null, x);
+  }
+  st.clearCalendarLink();
+  st.adoptOldCalendar();
+  assert.equal(st.calendarOn(), false, 'やめたあとに戻らない');
+});
+
+test('設定：前の版で読めなかった種類のレコードは、読める版に変わったら取り直す。読めないままなら、何度も取り直さない', async () => {
+  const st = await imp('../js/local/settings.js');
+  const key = e2ee.newSyncKey();
+  use('A');
+  sync.setSync(EP, key);
+  api('addCompany', { name: 'A社', stage: 'ES' });
+  st.setCalendarLink(GAS, 'himitsu-key');
+  await sync.syncNow();
+  const id = liveS()[0].id;
+  use('B');
+  sync.setSync(EP, key);
+  await sync.syncNow();
+  /* 前の版が残す形にする：レコードは手元に無く、id だけ控えてある */
+  const ls = devices.get('B');
+  const disk = JSON.parse(ls.getItem('sk2_db'));
+  ls.setItem('sk2_db', JSON.stringify({ v: 1, recs: disk.recs.filter((r) => r.id !== id) }));
+  ls.setItem('sk2_sync_meta', JSON.stringify(Object.assign(sync.meta(), { unread: [id] })));
+  db.reset();
+  await sync.syncNow();
+  assert.equal(st.calendarOn(), true);
+  assert.equal(sync.meta().unread, undefined);
+  /* 本当に壊れているものは、1回取り直したら、次からはふつうの差分にする */
+  const ct = ENV.DB.raw.prepare('SELECT ct FROM records WHERE id = ?').get(id).ct;
+  ENV.DB.raw.prepare('UPDATE records SET ct = ? WHERE id = ?').run((ct[0] === 'A' ? 'B' : 'A') + ct.slice(1), id);
+  ls.setItem('sk2_sync_meta', JSON.stringify(Object.assign(sync.meta(), { unread: [id] })));
+  await sync.syncNow();
+  assert.deepEqual(sync.meta().unread, [id]);
+  const cursor = sync.meta().cursor;
+  assert.ok(cursor > 0);
+  const asked = [];
+  net.before = () => { asked.push(sync.meta().cursor); };
+  await sync.syncNow();
+  assert.equal(net.count > 0, true);
+  assert.deepEqual(asked, [cursor]);
+  assert.equal(sync.status().error, '', '差分だけなので、読めない分はもう届かない');
 });

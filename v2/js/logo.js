@@ -22,6 +22,6 @@ export { onLogoChange } from './logo/state.js';
 export { logoDomains } from './logo/domain.js';
 export { lockExternalImages, logoUrl, manualValue, logo, markReadyLogos, collectLogos, keepLogos, logoLoaded, logoFailed } from './logo/show.js';
 export { cleanName, wdSuggest, wdClaims, wdLogoAndSite, resolveBest } from './logo/find.js';
-export { EXT_OFF_MSG, hydrate, setManualUrl, refetch, fromFile, importLegacyManual, copyFileLogo, copyFileLogosById, forgetLogo } from './logo/save.js';
+export { EXT_OFF_MSG, hydrate, setManualUrl, refetch, fromFile, importLegacyManual, copyFileLogo, forgetLogo } from './logo/save.js';
 
 export function resetLogos() { resetState(); resetFind(); }

@@ -8,7 +8,7 @@ import { L, isManual, saveFiles } from './state.js';
 import { resolveBest } from './find.js';
 import { paint } from './show.js';
 
-export const EXT_OFF_MSG = '外部サービスを使う設定が OFF です。記録タブの下の「アカウント」から ON にできます。';
+export const EXT_OFF_MSG = '「ロゴと会社名を外で探す」が OFF です。「アカウント」から ON にできます。';
 
 function pump() {
   while (L.running < 3 && L.queue.length) {
@@ -126,13 +126,13 @@ export function fromFile(file, id) {
 /**
  * 旧版の画面で手で入れたロゴ（旧版の端末保存 sk_manual_logos。会社名 → 画像）を、一度だけ新版へ写す。
  * 旧版は会社名で、新版は id で覚えるので、会社の一覧が届いてから名前で対応させる（両方の区分に入れる）。
- * 画像ファイル（data URL）はシートに入らない大きさなので、この端末の保存にだけ写す。手動の扱いになる。
- * https の URL はシートにも手動として保存する。旧版の保存は消さない。
+ * 画像ファイル（data URL）は大きいので、この端末の保存にだけ写す。手動の扱いになる。
+ * https の URL は会社のロゴにも手動として保存する。旧版の保存は消さない。
  */
 export function importLegacyManual(list) {
   if (!list.length || L.legacyChecked) return;
   if (storage.get('legacy_logos_done', '') === '1') {
-    /* 写した画像の会社が、今の一覧に1つも無い。シートを移し直して id が変わったので、写し直す */
+    /* 写した画像の会社が、今の一覧に1つも無い。読み込み直して id が変わったので、写し直す */
     const keys = Object.keys(L.files);
     const ids = new Set(list.map((c) => c.id));
     if (!keys.length || keys.some((k) => ids.has(k))) { L.legacyChecked = true; return; }
@@ -165,14 +165,6 @@ export function copyFileLogo(from, to) {
   L.files[to] = L.files[from];
   saveFiles();
   if (L.onChange) L.onChange();
-}
-
-/** 端末にだけ置いた画像のロゴを、新しい id にも写す（GAS から端末内へ取り込んだとき。前の id の分も残し、GAS に戻せるようにする） */
-export function copyFileLogosById(idMap) {
-  let n = 0;
-  for (const [from, to] of idMap) if (L.files[from] && !L.files[to]) { L.files[to] = L.files[from]; n++; }
-  if (n) saveFiles();
-  return n;
 }
 
 export function forgetLogo(id) {

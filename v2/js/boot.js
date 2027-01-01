@@ -11,6 +11,7 @@ import './prefs.js';
 import './sync/merge.js';
 import './local/db.js';
 import './local/records.js';
+import './local/settings.js';
 import './local/companies.js';
 import './local/events.js';
 import './local/backend.js';
@@ -65,7 +66,7 @@ if ('serviceWorker' in navigator) {
   const loaded = document.readyState === 'complete'
     ? Promise.resolve()
     : new Promise((r) => window.addEventListener('load', r, { once: true }));
-  /* 初回の一覧フレームが画面に描かれ、GAS からの取得も終わってから登録する。
+  /* 初回の一覧フレームが画面に描かれ、データの読み込みも終わってから登録する。
      最初の描画より前に始めると、アイコン等の保存通信が一覧の表示と回線を取り合うため */
   Promise.all([app.ready.catch(() => {}), loaded]).then(() => {
     const reg = () => {

@@ -33,7 +33,5 @@ export function iosTab() {
 /* ID とパスワードを決めてあるか（この端末が知っている限りで） */
 export const hasLogin = () => !!sync.loginId() || sync.loginSet() === '1';
 
-/* 前のモードの控え（一覧の控え・待たせた操作）は、id の形が違うので持ち越さない */
-export function dropModeCaches() {
-  ['cache', 'outbox'].forEach(storage.remove);
-}
+/* 待たせた操作の控えを捨てる。データを入れ替えると id が変わり、もうかける相手がいない */
+export function dropWaiting() { storage.remove('outbox'); }

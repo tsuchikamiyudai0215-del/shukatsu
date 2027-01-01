@@ -1,17 +1,18 @@
 /*
- * 端末内保存で使っているときの、Google カレンダーへの自動登録。
+ * Google カレンダーへの自動登録。
  *
  * カレンダーを直せるのは GAS だけなので、GAS を「登録の係」として使う（受ける側は gas/calendar_push.js）。
  * 送るのは全社分の「あるべき予定」（Domain.desiredCalendar）。何を作る・直す・消すかは GAS が差分で決めるので、
  * ここでは操作ごとの処理を書かない。会社名・締切・マイページの URL・ログイン ID は Google に渡る。パスワードは送らない。
  *
+ * 送り先の URL と鍵は、暗号化した同期で全部の端末に渡る（local/settings.js）。
  * 送るのは同期が終わったあと（app/cloud.js）。どの端末も送るので、変えた端末がすぐ閉じられても、次に開いた端末が登録する。
  * 同期でどこまで受け取ったか（cursor）を付けて送り、GAS は前より古いものを断る。
  */
 import * as storage from './storage.js';
 import * as db from './local/db.js';
-import { calendarOn } from './prefs.js';
-import { callGas, config, saveConfig, validEndpoint } from './api.js';
+import { calendarOn, calendarLink, setCalendarLink, clearCalendarLink } from './local/settings.js';
+import { callGas, validEndpoint } from './gas.js';
 
 /* 続きを頼む回数の上限。1回15秒ほどで区切って返ってくる */
 const MAX_TURNS = 20;
@@ -20,13 +21,14 @@ const LOUD_AFTER = 3;
 
 let running = null;
 let again = false;
+let must = false;
 
 const state = () => storage.getJson('cal_state', {});
 
 /** 今の様子。alert は、本人に見てもらわないと直らないとき */
 export function calendarStatus() {
   const s = state();
-  return { on: calendarOn(), at: s.at || 0, error: s.error || '', left: s.left || [], alert: calendarOn() && !!s.error && (!!s.hard || s.fails >= LOUD_AFTER) };
+  return { on: calendarOn(), at: s.at || 0, error: s.error || '', alert: calendarOn() && !!s.error && (!!s.hard || s.fails >= LOUD_AFTER) };
 }
 
 /* 送る中身。会社は予定が無くても入れる（前に作った予定を、GAS が消せるように） */
@@ -50,7 +52,10 @@ function markOf(text) {
 
 function hard(msg) { const e = new Error(msg); e.hard = true; return e; }
 
-async function once(force) {
+/* to は、始める前に試すつなぎ先。ふだんは、今のつなぎ先へ送る */
+async function once(force, to) {
+  const link = to || calendarLink();
+  if (!link) return;
   /* 送り残しがあるうちは送らない。番号は同期で受け取った所までなので、手元だけの変更を混ぜると、番号と中身が合わなくなる */
   const pending = db.outbox().length;
   const meta = storage.getJson('sync_meta', {});
@@ -59,12 +64,12 @@ async function once(force) {
   if (pending || !rev || !companies.length) return;
   /* 読めない会社は手元に無いので、送ると「消した」ことになって予定が消える */
   if ((meta.unread || []).length) throw hard('同期で読めないデータがあるので、カレンダーへの登録を止めています。');
-  const mark = markOf(config().ep + rev + JSON.stringify(companies));
+  const mark = markOf(link.ep + rev + JSON.stringify(companies));
   if (!force && mark === storage.get('cal_sent', '')) return;
   let r;
   for (let n = 0; ; n++) {
-    r = await callGas('syncCalendar', { rev, companies }, { retry: 1 });
-    if (!calendarOn()) return;
+    r = await callGas(link, 'syncCalendar', { rev, companies });
+    if (!to && !calendarOn()) return;
     if (!r.more) break;
     if (n >= MAX_TURNS) throw new Error('カレンダーの登録が終わりませんでした。');
   }
@@ -72,14 +77,14 @@ async function once(force) {
   if (r.stale) return;
   if (r.failed) throw new Error('カレンダーの予定を ' + r.failed + ' 件直せませんでした。次の同期でもう一度試します。');
   storage.set('cal_sent', mark);
-  storage.setJson('cal_state', { at: Date.now(), left: Array.isArray(r.left) ? r.left.map(String) : state().left || [] });
+  storage.setJson('cal_state', { at: Date.now() });
 }
 
 function failed(e) {
   const s = state();
   const old = /知らない操作/.test(e.message);
   const error = old ? 'GAS が古いので、カレンダーに登録できません。GAS を新しくしてください。' : e.message;
-  storage.setJson('cal_state', { at: s.at || 0, left: s.left || [], error, fails: (s.fails || 0) + 1, hard: old || !!e.unauthorized || !!e.hard });
+  storage.setJson('cal_state', { at: s.at || 0, error, fails: (s.fails || 0) + 1, hard: old || !!e.unauthorized || !!e.hard });
 }
 
 /**
@@ -88,42 +93,47 @@ function failed(e) {
  */
 export function sendCalendar(force) {
   if (!calendarOn()) return Promise.resolve();
-  if (running) { again = true; return running; }
+  if (running) { again = true; must = must || !!force; return running; }
+  return run(force);
+}
+
+function run(force, to) {
+  const on = () => !!to || calendarOn();
   running = (async () => {
     try {
       do {
         again = false;
-        await once(force);
-      } while (again && calendarOn());
+        const all = force || must;
+        must = false;
+        await once(all, to);
+      } while (again && on());
     } catch (e) {
-      if (calendarOn()) failed(e);
+      if (on()) failed(e);
     } finally {
       running = null;
+      must = false;
     }
   })();
   return running;
 }
 
-/** 自動登録を始める。URL か鍵が違う・GAS が古いときは、始めずに理由を投げる。key が空なら、保存してある鍵を使う */
+/** 自動登録を始める。URL か鍵が違う・GAS が古いときは、始めずに理由を投げる */
 export async function startCalendar(ep, key) {
-  const prev = config();
-  const to = String(ep || '').trim() || prev.ep;
-  if (!validEndpoint(to)) throw new Error('URL は https://script.google.com/macros/s/.../exec の形です。');
-  const k = String(key || '').trim() || (to === prev.ep ? prev.key : '');
-  if (!k) throw new Error('鍵を入れてください。');
-  saveConfig(to, k);
-  ['cal_sent', 'cal_state'].forEach(storage.remove);
-  storage.set('cal', '1');
-  await sendCalendar(true);
+  const to = { ep: String(ep || '').trim(), key: String(key || '').trim() };
+  if (!validEndpoint(to.ep)) throw new Error('URL は https://script.google.com/macros/s/.../exec の形です。');
+  if (!to.key) throw new Error('鍵を入れてください。');
+  forget();
+  /* 先に送ってみる。使えない鍵をレコードに書くと、ほかの端末でも失敗が出る */
+  await run(true, to);
   const s = state();
-  if (!s.hard) return;
-  stopCalendar();
-  /* 前に使えていたつなぎ先を、打ち間違えた値で上書きしたままにしない */
-  saveConfig(prev.ep, prev.key);
-  throw new Error(s.error);
+  if (s.hard) { forget(); throw new Error(s.error); }
+  setCalendarLink(to.ep, to.key);
 }
 
-/** 自動登録をやめる。作ってある予定は残す */
+/** 自動登録を、どの端末からもやめる。作ってある予定は残す */
 export function stopCalendar() {
-  ['cal', 'cal_sent', 'cal_state'].forEach(storage.remove);
+  clearCalendarLink();
+  forget();
 }
+
+function forget() { ['cal_sent', 'cal_state'].forEach(storage.remove); }

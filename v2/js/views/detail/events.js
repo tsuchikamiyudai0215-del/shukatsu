@@ -3,7 +3,7 @@
  */
 import { ui, rememberEventKind } from '../../state.js';
 import * as store from '../../store.js';
-import { isLocal, calendarOn } from '../../prefs.js';
+import { calendarOn } from '../../local/settings.js';
 import { toast } from '../../ui/notice.js';
 import { ask } from '../../ui/dialog.js';
 import { syncSelects } from '../../ui/select.js';
@@ -93,8 +93,8 @@ export const eventActions = {
     const ev = store.events().find((e) => e.id === el.dataset.v);
     const c = current();
     const linked = ev && ev.link === 'due' && c && c.status === 'todo';
-    /* 端末内保存で自動登録を使っていなければ、カレンダーに予定を入れていない */
-    const gone = (linked ? 'つながっている締切も未定になります。' : '') + (isLocal() && !calendarOn() ? '元には戻せません。' : 'カレンダーからも消えます。');
+    /* 自動登録を使っていなければ、カレンダーに予定を入れていない */
+    const gone = (linked ? 'つながっている締切も未定になります。' : '') + (!calendarOn() ? '元には戻せません。' : 'カレンダーからも消えます。');
     if (!(await ask({ title: 'この予定を削除しますか？', message: gone, ok: '削除', tone: 'red' }))) return;
     const r = await runBusy('deleteEvent', { id: el.dataset.v }, '予定を削除しました。');
     if (r) renderDetail();

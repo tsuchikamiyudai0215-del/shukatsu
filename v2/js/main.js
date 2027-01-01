@@ -9,8 +9,7 @@
 import { ui, resetUi, isWide, unbindMedia } from './state.js';
 import * as store from './store.js';
 import * as localDb from './local/db.js';
-import { hasConfig } from './api.js';
-import { initPrefs, externalOn } from './prefs.js';
+import { externalOn } from './prefs.js';
 import { resetLogos, onLogoChange, lockExternalImages } from './logo.js';
 import { toast, clearNoticeTimers } from './ui/notice.js';
 import { initSheet, closeSheet, dropSheet } from './ui/sheet.js';
@@ -34,8 +33,6 @@ import { watchEvents } from './app/events.js';
 import { watchPull } from './app/pull.js';
 import { watchKeyboard } from './app/keyboard.js';
 import { watchResume } from './app/resume.js';
-
-export { setSlowWait } from './app/startup.js';
 
 detail.whenLoaded((m) => {
   m.onDetailRerender((switched) => renderAll(!!switched));
@@ -70,7 +67,7 @@ function watchWidth() {
   listen(window, 'resize', () => {
     if (isWide() === was) return;
     was = isWide();
-    /* 最初の画面・接続設定を開いている間は一覧に戻さない（入力の途中が消えるため）。閉じたときに描き直す */
+    /* 最初の画面を開いている間は一覧に戻さない（入力の途中が消えるため）。閉じたときに描き直す */
     if (!document.getElementById('view')) return;
     dropPanes();
     if (passport.now) passport.now.resetPassportCache();
@@ -99,8 +96,6 @@ function resetAll() {
 export function start() {
   beginRun();
   resetAll();
-  /* 初めての端末は端末内保存で始める。前から GAS でつないでいた端末は GAS のまま（prefs.js） */
-  initPrefs();
   /* 外部サービスが OFF の間は、外の画像を読ませない */
   if (!externalOn()) lockExternalImages();
   const syncHash = takeSyncHash();
@@ -113,7 +108,7 @@ export function start() {
   document.documentElement.classList.toggle('ios', ios);
 
   /* 最初の描画は boot が行う。それより後の変化だけをここで描き直す */
-  const redraw = () => { if (hasConfig() && document.getElementById('view')) renderAll(); };
+  const redraw = () => { if (document.getElementById('view')) renderAll(); };
   store.onChange(() => afterPress(redraw));
   store.onError(onStoreError);
   const relogo = () => renderAll();

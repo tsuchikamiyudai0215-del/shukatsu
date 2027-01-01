@@ -4,9 +4,8 @@
 import { ask } from '../../ui/dialog.js';
 import { toast, busy, copyText } from '../../ui/notice.js';
 import * as db from '../../local/db.js';
-import { isLocal, setMode } from '../../prefs.js';
 import * as sync from '../../sync/engine.js';
-import { hooks, val, epValue, iosTab, dropModeCaches } from './common.js';
+import { hooks, val, epValue, iosTab, dropWaiting } from './common.js';
 import { askHow } from './ask.js';
 import { update, openAccount, closeQr, toggleQr } from './paint.js';
 
@@ -43,11 +42,6 @@ export async function joinSync(link, opts) {
     tone: switching ? 'red' : undefined
   });
   if (!go) return false;
-  if (!isLocal()) {
-    const ok = await ask({ title: '端末内保存に切り替えてつなぎますか？', message: '今は GAS の互換モードです。GAS の接続設定は残すので、あとで「アカウント」から戻せます。', ok: '切り替えてつなぐ' });
-    if (!ok) return false;
-  }
-  const local = isLocal();
   const how = await askHow(opts && opts.login ? 'クラウド' : 'つなぐ先');
   if (!how) return false;
   db.reset();
@@ -60,12 +54,11 @@ export async function joinSync(link, opts) {
     } catch (e) { why = e.message; } finally { busy(false); }
     if (why) { toast(why + 'この端末のデータはそのままです。'); return false; }
   }
-  if (!local) { setMode('local'); dropModeCaches(); }
   /* 統合は、送る印を付け切ってからつなぐ（付け切れなければ、つながずに止まる）。置き換えは、つないでから消す */
   if (how !== 'replace') sync.markAllDirty();
   sync.setSync(link.ep, link.key);
   if (link.id) sync.keepLoginId(link.id);
-  if (how === 'replace') { db.wipe(); dropModeCaches(); }
+  if (how === 'replace') { db.wipe(); dropWaiting(); }
   /* 置き換えたら、同じ同期先のつなぎ直しでも、前の続きからではなく全部を取り直す（でないと手元が空のまま） */
   if (how === 'replace') sync.restartCursor();
   toast('つなぎました。同期しています…', true);
@@ -85,14 +78,14 @@ export const linkActions = {
     update();
     await done;
     /* 待っている間に閉じていたら出さない（失敗は人のアイコンの印で分かる） */
-    update(sync.status().error);
+    update();
   },
 
   'd-sync-join': async () => {
     const link = readLink(val('dLink'));
     if (!link) { toast('連携リンクを貼ってください。'); return; }
     const done = await joinSync(link);
-    if (done) openAccount(sync.status().error);
+    if (done) openAccount();
   },
 
   'd-sync-paste': async () => {
@@ -101,18 +94,12 @@ export const linkActions = {
     const link = readLink(raw);
     if (!link) { toast('コピーした連携リンクが見つかりません。下の欄に貼ってください。'); return; }
     const done = await joinSync(link);
-    if (done) openAccount(sync.status().error);
+    if (done) openAccount();
   },
 
   'd-sync-qr': () => toggleQr(),
 
   'd-uid': () => copyText(sync.userId(), 'user_id'),
-
-  'd-sync-now': async () => {
-    await sync.syncNow('手で');
-    update(sync.status().error);
-    if (!sync.status().error) toast('同期しました。', true);
-  },
 
   'd-sync-link': async () => {
     const ok = await ask({ title: 'リンクをコピーしますか？', message: 'このリンクを知っている人は、データを全部読めます。自分の端末にだけ送ってください（メッセージアプリやメールに残らないよう、送ったら消してください）。', ok: 'コピーする' });

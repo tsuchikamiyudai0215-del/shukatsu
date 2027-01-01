@@ -3,7 +3,6 @@
  */
 import * as store from '../store.js';
 import * as localDb from '../local/db.js';
-import { hasConfig, abortStale } from '../api.js';
 import { syncEnabled } from '../prefs.js';
 import { isWide } from '../state.js';
 import { isSheetOpen } from '../ui/sheet.js';
@@ -37,10 +36,8 @@ function comeBack() {
   resumeTick();
   /* ほかの端末の変更を取りに行く */
   syncSoon('戻った');
-  /* 裏にいる間に止まっていた通信は、時計も止まっていて打ち切られていない。ここで打ち切ってやり直させる */
-  abortStale();
   const view = document.getElementById('view');
-  if (isEditing() || !hasConfig() || !view) return;
+  if (isEditing() || !view) return;
   /* スマホで詳細シートを開いたままマイページ等から戻ったときは、後ろの一覧を無条件に捨てない（期限切れだけ後で作り直す） */
   if (!isSheetOpen() || isWide()) renderAll();
   else {

@@ -41,7 +41,7 @@ test('読み込みが輪になっていない（輪になると、どちらを�
 test('読み込みは上から下への一方向だけ（main → app → views → ui・保存と通信）', () => {
   /* 下の層が上を読むと、部品を1つ直すのに画面全体を読むことになる */
   const under = (f, ...dirs) => dirs.some((d) => f === 'js/' + d + '.js' || f.startsWith('js/' + d + '/'));
-  const DATA = ['local', 'sync', 'logo', 'api', 'calendar', 'store', 'prefs', 'storage', 'state', 'e2ee', 'format', 'html', 'qr'];
+  const DATA = ['local', 'sync', 'logo', 'api', 'gas', 'calendar', 'store', 'prefs', 'storage', 'state', 'e2ee', 'format', 'html', 'qr'];
   for (const [f, { now, later }] of graph) {
     for (const to of now.concat(later)) {
       const why = f + ' → ' + to;

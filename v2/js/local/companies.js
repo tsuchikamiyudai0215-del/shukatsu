@@ -1,5 +1,5 @@
 /*
- * 端末内保存の、会社の処理。GAS の api.js と同じ操作名・同じ返事の形にする。
+ * 会社の処理。
  * 状態の変わり方は Domain（shared/domain.js）だけを使い、ここには書かない。
  */
 import * as db from './db.js';
@@ -29,7 +29,7 @@ export const companyOps = {
     return withEvents(next);
   },
 
-  /* ロゴは見た目だけの値なので、updatedAt を進めない（同じ端末の操作とぶつけないため。GAS と同じ）。
+  /* ロゴは見た目だけの値なので、updatedAt を進めない（同じ端末の操作とぶつけないため）。
      会社とは別のレコードに書く。会社のレコードに書くと、ほかの端末での選考の変更と LWW で比べられ、どちらかが消える */
   saveLogo(args) {
     const c = view(mustFind(args.id));
@@ -47,7 +47,7 @@ export const companyOps = {
     f = f || {};
     const c = Domain.create(newId(), f);
     checkDuplicate(c.name, c.term, null);
-    /* 同じ会社の別コースが GAS から移した書類フォルダを持っていれば、それを指す。新しく作りはしない */
+    /* 同じ会社の別コースが書類フォルダを持っていれば、それを指す。新しく作りはしない */
     const fo = Domain.folderFor(companies(), c);
     c.folderUrl = fo.url || '';
     const now = new Date();

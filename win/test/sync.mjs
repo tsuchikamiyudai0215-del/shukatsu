@@ -250,14 +250,14 @@ const GROUPS = {
     const rev = async () => (await (await fetch(gas, { method: 'POST', body: JSON.stringify({ key: 'dev-key', action: 'syncCalendar', args: { rev: 1, companies: [{ id: 'x' }] } }) })).json()).stale === true;
     await d.account(w);
     await w.fill('#dCalEp', gas); await w.fill('#dCalKey', 'chigau'); await w.click('[data-act=d-cal-on]'); await w.nap(1500);
-    t.check('鍵が違えば始まらない', (await w.ask("localStorage.getItem('sk2_cal')+document.getElementById('toast').textContent")) === 'null鍵が違います。');
-    for (const a of [w, e]) {
-      if (a === e) await d.account(e);
-      await a.fill('#dCalEp', gas); await a.fill('#dCalKey', 'dev-key'); await a.click('[data-act=d-cal-on]');
-      await a.until("document.querySelector('[data-act=d-cal-now]')");
-      const s = JSON.parse(await a.ask(st));
-      t.check((a === w ? 'Windows 版' : '今のアプリ') + 'で始めると登録される', s.at > 0 && !s.error, [JSON.stringify(s)]);
-    }
+    t.check('鍵が違えば始まらない', (await w.ask("document.getElementById('toast').textContent+!!document.querySelector('[data-act=d-cal-off]')")) === '鍵が違います。false');
+    await w.fill('#dCalEp', gas); await w.fill('#dCalKey', 'dev-key'); await w.click('[data-act=d-cal-on]');
+    await w.until("document.querySelector('[data-act=d-cal-off]')");
+    const first = JSON.parse(await w.ask(st));
+    t.check('Windows 版で始めると登録される', first.at > 0 && !first.error, [JSON.stringify(first)]);
+    await d.settle(w, e);
+    const other = JSON.parse(await e.ask(st));
+    t.check('今のアプリは、何も入れなくても登録を始める', other.at > 0 && !other.error, [JSON.stringify(other)]);
     t.check('GAS が受け取った所を覚えていて、古い内容を断る', await rev());
     const at = JSON.parse(await w.ask(st)).at;
     await w.click('[data-act=d-close]'); await w.nap(900);

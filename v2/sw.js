@@ -19,7 +19,7 @@
  *
  * 保存するファイルや方針を変えたら VERSION を上げること。古い保存分が捨てられる。
  */
-const VERSION = 'v16';
+const VERSION = 'v17';
 /* 保存版が無いときにネットを待つ上限 */
 const NET_WAIT_MS = 4000;
 /* 裏の更新を重ねて走らせないための最小間隔 */
@@ -59,6 +59,7 @@ const CODE_URLS = [
   './js/e2ee.js',
   './js/fallback.js',
   './js/format.js',
+  './js/gas.js',
   './js/glass/controls/draw.js',
   './js/glass/controls/physics.js',
   './js/glass/controls/runtime.js',
@@ -74,6 +75,7 @@ const CODE_URLS = [
   './js/local/db.js',
   './js/local/events.js',
   './js/local/records.js',
+  './js/local/settings.js',
   './js/local/transfer.js',
   './js/logo.js',
   './js/logo/domain.js',
@@ -141,8 +143,7 @@ const CODE_URLS = [
   './js/views/passport.js',
   './js/views/passport/paint.js',
   './js/views/passport/parts.js',
-  './js/views/search.js',
-  './js/views/setup.js'
+  './js/views/search.js'
 ];
 const ASSET_URLS = [
   './manifest.json',

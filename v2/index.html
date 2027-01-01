@@ -29,7 +29,7 @@
 <!-- 状態の変わり方。GAS と同じファイルで、グローバルに Domain を置く。defer にすると画面の読み込みを止めず、module より先に動く -->
 <script defer src="shared/domain.js"></script>
 <!-- ビルド無しの ES モジュールは辿るたびに通信が直列になるため、初回の一覧表示に要る部品だけを最初から並列で取りに行く。
-     詳細・追加・検索・接続設定の部品は、一覧を画面に出した直後に裏で読み込む（初回描画までの通信と解釈を軽くするため） -->
+     詳細・追加・検索・アカウントの部品は、一覧を画面に出した直後に裏で読み込む（初回描画までの通信と解釈を軽くするため） -->
 <link rel="modulepreload" href="js/boot.js">
 <link rel="modulepreload" href="js/main.js">
 <link rel="modulepreload" href="js/html.js">
@@ -68,6 +68,7 @@
 <link rel="modulepreload" href="js/app/keyboard.js">
 <link rel="modulepreload" href="js/app/resume.js">
 <link rel="modulepreload" href="js/local/records.js">
+<link rel="modulepreload" href="js/local/settings.js">
 <link rel="modulepreload" href="js/local/companies.js">
 <link rel="modulepreload" href="js/local/events.js">
 <link rel="modulepreload" href="js/logo/state.js">

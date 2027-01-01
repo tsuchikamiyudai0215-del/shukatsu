@@ -48,7 +48,7 @@
     0 2px 10px -4px rgba(0,0,0,0.4),
     0 10px 28px -14px rgba(0,0,0,0.5);
   --glass-drop-lg:0 20px 56px -10px rgba(0,0,0,0.8);
-  /* 詳細・右パネル・検索・接続設定・お知らせの板。無地の濃い灰色 */
+  /* 詳細・右パネル・検索・最初の画面・お知らせの板。無地の濃い灰色 */
   --panel:linear-gradient(var(--n-2),var(--n-2));
   /* 板の中のまとまり・ボタンの塗り・区切り線・2番目の文字 */
   --ios-group:var(--n-4);
@@ -136,7 +136,7 @@
   /* 面に重ねる線は、面と同じ形にする。違うと、端で線だけが面からはみ出る */
   .tabbar::before,.seg::before,.tabbar::after,.seg::after{corner-shape:inherit}
   /* 入力欄や低い行・小さいタイルは、丸と squircle の間の曲がり方（指数 2.6。iPhone の候補を測った形）。squircle だと四角く見える */
-  .f,.setupErr,details.acc > summary,.xCell,.coRow,.rgate,.rrow,.gopt,.wband,.dqr{corner-shape:superellipse(1.38)}
+  .f,details.acc > summary,.xCell,.coRow,.rgate,.rrow,.gopt,.wband,.dqr{corner-shape:superellipse(1.38)}
   [data-glass-highlight]{corner-shape:inherit}
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -925,8 +925,6 @@ input[type="date"],input[type="time"]{
   box-shadow:var(--hair),var(--glass-drop-lg);animation:rise .42s var(--spring)}
 .setupMark{outline:none;font-size:26px;font-weight:700;letter-spacing:.24em;padding-left:.24em;text-align:center}
 .setupLead{font-size:12px;color:var(--muted);line-height:var(--lh-body);margin-top:14px;text-align:center}
-.setupErr{margin-top:14px;padding:10px 14px;border-radius:var(--r-input);font-size:12px;line-height:1.7;
-  background:rgba(255,69,58,.16);border:1px solid rgba(255,69,58,.4);color:var(--hot-text)}
 .setupBox .lab{margin:18px 0 8px}
 #toast{position:fixed;left:50%;transform:translate3d(-50%,26px,0) scale(.9);
   bottom:calc(96px + env(safe-area-inset-bottom));z-index:var(--z-notice);opacity:0;pointer-events:none;
@@ -1637,7 +1635,7 @@ details.acc.acc-moving:not(.acc-closing):not(.acc-back) > :not(summary){animatio
 }
 
 /* ---------- データと同期（js/views/data.js） ---------- */
-/* 「アカウント」は追加と同じシート、最初の画面は接続設定と同じ板。どちらも、詳細と同じまとまり（.ig）を並べる */
+/* 「アカウント」は追加と同じシート、最初の画面は1枚の板。どちらも、詳細と同じまとまり（.ig）を並べる */
 .setupBox.dataBox{max-width:520px}
 .dataBox .ig{background:var(--ios-group)}
 .dnote{font-size:13px;line-height:var(--lh-body);color:var(--ios-label2);margin:2px 0}
@@ -1659,18 +1657,22 @@ details.acc.acc-moving:not(.acc-closing):not(.acc-back) > :not(summary){animatio
 .wor{margin:18px 0 0;text-align:center;font-size:12px;color:var(--muted)}
 .welcome .wor + .dclose,.welcome .dclose + .dclose{margin-top:12px}
 .wabout{margin-top:20px}
-/* たたんだ「くわしい設定」。中の行も、まとまりの直下にあるときと同じ見た目にする */
+/* 見出しの無いまとまり。行だけなので、上の余白も1行目の線も要らない */
+.ig.plain{padding:0}
+.ig.plain > :first-child{border-top:none}
+/* 押すと中が開く行。中の行も、まとまりの直下にあるときと同じ見た目にする */
 .dmore{margin:0 18px;border-top:1px solid var(--ios-sep)}
 /* まとまりの中では、開け閉めの見出しも板にせず、ほかの行（.irow）と同じ文字だけの行にする。矢印と動きは .acc のまま */
-details.dmore > summary,.ig details.dabout > summary{background:none;box-shadow:none;border-radius:0;color:var(--blue);font-size:16px}
-details.dmore > summary{padding:14px 0}
+details.dmore > summary{padding:14px 0;background:none;box-shadow:none;border-radius:0;font-size:16px}
+/* 右の様子と矢印は灰色。文字を左いっぱいに広げて、どちらも右の端へ寄せる */
+.dttl{flex:1;min-width:0;color:var(--text)}
+.dval{flex:0 0 auto}
 /* 文字だけの行なので、縮めずに薄くする */
-details.dmore > summary:active,.ig details.dabout > summary:active{transform:none;opacity:.5}
-.ig details.dabout > summary{padding:0}
-details.dmore > summary:hover,.ig details.dabout > summary:hover{color:var(--blue)}
+details.dmore > summary:active{transform:none;opacity:.5}
 .wabout > .dabout > summary{font-size:14px}
 .dmore .ig-body{padding:14px 0;border-top:1px solid var(--ios-sep)}
 .dmore .irow{width:100%;border-top:1px solid var(--ios-sep)}
+.dataBox .ig-title{min-width:0;overflow-wrap:anywhere}
 /* QR は白地に黒でないと読めない端末があるので、暗い見た目でも白い台に載せる */
 .dqr{margin:10px auto 4px;width:min(260px,70vw);padding:0;border-radius:var(--r-input);overflow:hidden;background:#fff}
 .dqr svg{display:block;width:100%;height:auto}

@@ -62,7 +62,7 @@ class LS {
 }
 
 const imp = (p) => import(pathToFileURL(path.join(__dirname, p)).href);
-let db, backend, sync, W, D1, KEY;
+let db, backend, sync, settings, W, D1, KEY;
 let ENV, disks, skews, world;
 const net = { before: null, after: null };
 
@@ -70,6 +70,7 @@ test.before(async () => {
   db = await imp('../js/local/db.js');
   backend = await imp('../js/local/backend.js');
   sync = await imp('../js/sync/engine.js');
+  settings = await imp('../js/local/settings.js');
   sync.SYNC_ENDPOINTS.splice(0);
   W = await imp('../../worker/src/index.js');
   D1 = await imp('../../worker/test/d1.js');
@@ -112,7 +113,7 @@ const need = (ok, message) => { if (!ok) throw new Broken(message); };
  */
 const MODES = ['near', 'far', 'idle'];
 const ACTIONS = ['add', 'add', 'change', 'change', 'change', 'change', 'change', 'addEvent', 'moveEvent', 'dropEvent',
-  'drop', 'pw', 'pw', 'logo', 'copy', 'sync', 'sync', 'sync', 'sync', 'syncEdit', 'syncDown', 'syncLost'];
+  'drop', 'pw', 'pw', 'logo', 'copy', 'cal', 'sync', 'sync', 'sync', 'sync', 'syncEdit', 'syncDown', 'syncLost'];
 
 function planOf(seed) {
   const r = randomOf(seed);
@@ -158,6 +159,14 @@ function edit(act, r) {
   const e = all.events.length ? pick(all.events, r[0]) : null;
   const newPw = () => { const pw = 'pw-' + world.pws.length + '-end'; world.pws.push(pw); return pw; };
   const before = saved();
+  /* カレンダーの登録先。会社に付かない、1件だけのレコード */
+  if (act === 'cal') {
+    if (r[1] > 0.7) { settings.clearCalendarLink(); return 'カレンダーの登録をやめる'; }
+    const key = 'cal-' + world.cals.length + '-end';
+    world.cals.push(key);
+    settings.setCalendarLink('https://script.google.com/macros/s/A/exec', key);
+    return 'カレンダーの登録先を ' + key + ' にする';
+  }
   let call;
   if (act === 'add' || (!c && act !== 'drop')) {
     call = ['addCompany', { name: '会社' + Math.floor(r[1] * 1e6), stage: pick(STAGES, r[2]), dueAt: pick(DUES, r[3]), hasTime: r[3] > 0.5, pw: r[4] > 0.5 ? newPw() : '' }];
@@ -264,10 +273,10 @@ function settled(mode) {
     const all = api('getData');
     const sort = (l) => l.slice().sort((a, b) => (a.id < b.id ? -1 : 1));
     const pws = all.companies.map((c) => [c.id, api('getPassword', { id: c.id }).pw]).sort();
-    return { d, companies: sort(all.companies), events: sort(all.events), pws };
+    return { d, companies: sort(all.companies), events: sort(all.events), pws, cal: settings.calendarLink() };
   });
   for (const v of views.slice(1)) {
-    for (const k of ['companies', 'events', 'pws']) {
+    for (const k of ['companies', 'events', 'pws', 'cal']) {
       need(JSON.stringify(v[k]) === JSON.stringify(views[0][k]), '端末 A と ' + v.d + ' で中身が違う（' + k + '）\n  A：' + JSON.stringify(views[0][k]) + '\n  ' + v.d + '：' + JSON.stringify(v[k]));
     }
   }
@@ -278,8 +287,10 @@ function settled(mode) {
   const rows = ENV.DB.raw.prepare('SELECT * FROM records').all();
   for (const d of DEVICES) {
     const live = recsOf(d).filter((r) => !r.deleted_at);
-    for (const r of live) if (r.kind !== 'c') need(alive.has(r.data.companyId), d + '：会社が消えたのに残っている（' + r.kind + '）');
+    need(live.filter((r) => r.kind === 's').length === (views[0].cal ? 1 : 0), d + '：カレンダーの登録先が1つになっていない');
+    for (const r of live) if (r.kind !== 'c' && r.kind !== 's') need(alive.has(r.data.companyId), d + '：会社が消えたのに残っている（' + r.kind + '）');
     const disk = Array.from(disks.get(d).m.values()).join('\n');
+    for (const k of world.cals) need((views[0].cal && views[0].cal.key === k) || !disk.includes(k), d + '：使っていないカレンダーの鍵が、端末に残っている');
     for (const pw of world.pws) need(shown.has(pw) || !disk.includes(pw), d + '：画面から見えないパスワードが、端末に残っている');
     need(live.map((r) => r.id).sort().join() === rows.filter((r) => r.deleted_at == null).map((r) => r.id).sort().join(), d + ' とサーバーで、生きているレコードが違う');
   }
@@ -298,7 +309,7 @@ async function play(plan) {
   clock.t = START;
   skews = plan.skew;
   idRandom = randomOf(plan.seed);
-  world = { pws: [], top: new Map(), made: new Set(), dropped: new Set() };
+  world = { pws: [], cals: [], top: new Map(), made: new Set(), dropped: new Set() };
   disks = new Map(DEVICES.map((d) => [d, new LS()]));
   /* 1回に返す件数を減らして、何ページにも分かれる取り方も通す */
   ENV = { DB: D1.makeD1(), OPEN_REGISTRATION: '1', ALLOWED_ORIGINS: 'http://localhost:*', PULL_LIMIT: '7', RATE_PER_MIN: '9999' };

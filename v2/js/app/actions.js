@@ -10,7 +10,6 @@ import { applyFilter, syncCollapsibleLane } from '../views/list.js';
 import { detail, add, search, account } from './mods.js';
 import { dropPanes } from './panes.js';
 import { renderAll, setTerm, setPage } from './render.js';
-import { connectActions } from './connect.js';
 
 const show = (el) => detail.use((m) => m.openDetail(el.dataset.id));
 /* スマホで、前の会社の板が閉じている途中に押したときは、抜けきってから次の会社を出す */
@@ -80,8 +79,7 @@ export const actions = {
   search: () => search.use((m) => m.openSearch()),
   add: () => { if (!isWide()) ui.openId = null; return add.use((m) => m.openAdd()); },
   'data-open': (el) => { accountFrom = el; return account.use((m) => m.openAccount()); },
-  reload: () => window.location.reload(),
-  ...connectActions
+  reload: () => window.location.reload()
 };
 
 export function addActions(more) { Object.assign(actions, more); }

@@ -9,15 +9,12 @@
 const vm = require('node:vm');
 const fs = require('node:fs');
 const path = require('node:path');
-const crypto = require('node:crypto');
 
 const GAS_DIR = path.join(__dirname, '..', 'gas');
 const DEV_SHEET = 'dev_sheet';
 const PROD_SHEET = '1v-nnIz3_production';
 const DEV_CAL = 'dev_cal@group.calendar.google.com';
 const PRIMARY_CAL = 'me@gmail.com';
-const PARENT = 'parent_folder';
-
 class Range {
   constructor(sh, r, c, nr, nc) { Object.assign(this, { sh, r, c, nr, nc }); }
   cell(i, j) {
@@ -120,15 +117,6 @@ class Book {
   deleteSheet(sh) { for (const k of Object.keys(this.sheets)) if (this.sheets[k] === sh) delete this.sheets[k]; }
 }
 
-/* 日本時間での書式。Utilities.formatDate の代わり */
-function formatDate(d, tz, fmt) {
-  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
-    timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
-  }).formatToParts(d).map((p) => [p.type, p.value]));
-  return fmt.replace(/'T'/, 'T').replace('yyyy', parts.year).replace('MM', parts.month)
-    .replace('dd', parts.day).replace('HH', parts.hour).replace('mm', parts.minute);
-}
-
 function mk(props) {
   const log = [];
   const books = {
@@ -182,29 +170,11 @@ function mk(props) {
     [PRIMARY_CAL]: mkCalendar(PRIMARY_CAL, '本番', true)
   };
 
-  const folders = {};
-  function mkFolder(id, name) {
-    const f = {
-      id, name, children: [],
-      getName: () => name,
-      getUrl: () => 'https://drive.google.com/drive/folders/' + id,
-      getFoldersByName(n) {
-        const hit = f.children.filter((c) => c.name === n);
-        let i = 0;
-        return { hasNext: () => i < hit.length, next: () => hit[i++] };
-      },
-      createFolder(n) { const c = mkFolder('f' + Object.keys(folders).length, n); f.children.push(c); return c; }
-    };
-    folders[id] = f;
-    return f;
-  }
-  mkFolder(PARENT, '就活（開発用）');
-
   let held = false;
   let locks = 0;
   const cache = {};
   const scriptProps = Object.assign({
-    SHEET_ID: DEV_SHEET, CALENDAR_ID: DEV_CAL, DRIVE_PARENT_ID: PARENT, API_KEY: 'secret-key'
+    SHEET_ID: DEV_SHEET, CALENDAR_ID: DEV_CAL, API_KEY: 'secret-key'
   }, props || {});
 
   const ctx = {
@@ -222,9 +192,6 @@ function mk(props) {
     CalendarApp: {
       getDefaultCalendar() { throw new Error('既定のカレンダーは使わない'); },
       getCalendarById: (id) => calendars[id] || null
-    },
-    DriveApp: {
-      getFolderById(id) { if (!folders[id]) throw new Error('そのフォルダは無い'); return folders[id]; }
     },
     LockService: {
       getScriptLock: () => ({
@@ -253,7 +220,6 @@ function mk(props) {
       }),
       getUserProperties() { throw new Error('ユーザーのプロパティは使わない'); }
     },
-    Utilities: { getUuid: () => crypto.randomUUID(), formatDate },
     ContentService: {
       createTextOutput: (s) => ({ s, setMimeType() { return this; } }),
       MimeType: { JSON: 'json' }
@@ -267,7 +233,7 @@ function mk(props) {
   for (const f of files) vm.runInContext(fs.readFileSync(path.join(GAS_DIR, f), 'utf8'), ctx, { filename: f });
 
   const T = {
-    ctx, books, calendars, allEvents, calCalls, folders, cache, scriptProps, log, opened,
+    ctx, books, calendars, allEvents, calCalls, cache, scriptProps, log, opened,
     dev: books[DEV_SHEET],
     heldLock: () => held,
     lockCount: () => locks,
@@ -291,4 +257,4 @@ function mk(props) {
   return T;
 }
 
-module.exports = { mk, formatDate, DEV_SHEET, PROD_SHEET, DEV_CAL, PRIMARY_CAL, PARENT, Sheet };
+module.exports = { mk, DEV_SHEET, PROD_SHEET, DEV_CAL, PRIMARY_CAL };

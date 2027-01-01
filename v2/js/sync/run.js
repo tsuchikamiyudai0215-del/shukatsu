@@ -6,7 +6,7 @@ import * as records from './records.js';
 import { note } from '../api.js';
 import { S, syncConfig, enabled, keys, meta, setMeta, stopRevoked, tellStatus } from './state.js';
 import { post, MAX_ROUNDS } from './net.js';
-import { unwrap, nextBatch } from './wire.js';
+import { unwrap, nextBatch, READABLE } from './wire.js';
 
 /* 書き換えてから送るまでの間。続けて操作したときに1回にまとめる */
 const DEBOUNCE_MS = 1500;
@@ -66,7 +66,9 @@ async function syncOnce() {
   const { token, encKey } = await keys();
   check();
   const t0 = Date.now();
-  let cursor = Number(meta().cursor) || 0;
+  /* 読めなかった分は、もう届かない。読める種類が増えた版に変わったら、1回だけ全部を取り直す */
+  const retry = (meta().unread || []).length > 0 && meta().kinds !== READABLE;
+  let cursor = retry ? 0 : Number(meta().cursor) || 0;
   let fullFloor = cursor === 0 ? 0 : null;
   /* 時計を戻したときは、間が空いたかが分からないので、空いたとみなす */
   const gap = t0 - (Number(meta().last) || 0);
@@ -79,7 +81,7 @@ async function syncOnce() {
   /* 読めないレコードは次の同期ではもう届かないので、id を控えておく。あるうちは手元が全部そろっていないと分かるように
      （カレンダーの登録は、手元に無い会社の予定を消すので、そろっていないと送れない） */
   const lost = new Set(fullFloor != null ? [] : meta().unread || []);
-  const keep = () => setMeta({ cursor, unread: lost.size ? [...lost] : undefined });
+  const keep = () => setMeta({ cursor, unread: lost.size ? [...lost] : undefined, kinds: lost.size ? READABLE : undefined });
   const skip = new Set();
   let changed = false, sent = 0, got = 0, bad = 0, warn = '', clockRetried = false;
   for (let round = 0; round < MAX_ROUNDS; round++) {

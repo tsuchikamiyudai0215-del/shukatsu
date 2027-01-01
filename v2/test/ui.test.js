@@ -1,5 +1,7 @@
 /*
- * 画面のテスト。jsdom の上で本物の画面のコードを起動し、裏は GAS の模擬環境（本物の GAS のコード）につなぐ。
+ * 画面のテスト。jsdom の上で本物の画面のコードを起動する（端末の保存・同期・アカウントの画面は localui.test.js）。
+ * 受け手（js/local/backend.js）は本物だが、画面とは別の保存を持たせて挟む。
+ * 「ほかの端末で変わっていた」「返事が遅れた・来なかった」を、間に入って起こすため。
  * RENEWAL_PLAN.md 2章のチェックリストのうち、画面で確かめられるものを1つずつ置く。
  */
 const test = require('node:test');
@@ -8,14 +10,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { JSDOM, VirtualConsole } = require('jsdom');
-const { mk } = require('./gas_mock.js');
 
 const PAGE = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8')
   .replace(/<script[\s\S]*?<\/script>/g, '');   // スクリプトはこちらで読み込む
-const EP = 'https://script.google.com/macros/s/test/exec';
-const EP2 = 'https://script.google.com/macros/s/production/exec';
 const Domain = require('../shared/domain.js');
-let main;
+const imp = (p) => import(pathToFileURL(path.join(__dirname, p)).href);
+let main, backend, db;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(fn, ms = 2000) {
@@ -39,7 +39,36 @@ function atMs(ms) {
   return d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate()) + 'T' + pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes());
 }
 
-/* よく使う会社を GAS の模擬環境に入れる */
+/* 画面とは別の保存を持つ受け手。T.api はほかの端末での操作のつもりで使う */
+function mk() {
+  const box = new Map();
+  const localStorage = {
+    getItem: (k) => (box.has(k) ? box.get(k) : null),
+    setItem: (k, v) => { box.set(k, String(v)); },
+    removeItem: (k) => { box.delete(k); }
+  };
+  /* 受け手はその場で終わるので、動かす間だけ保存先を差し替える */
+  const inside = (fn) => {
+    const keep = global.window;
+    global.window = { localStorage };
+    global.Domain = Domain;
+    db.reset();
+    try { return fn(); } finally { global.window = keep; db.reset(); }
+  };
+  const route = (action, args) => inside(() => JSON.stringify(backend.route(action, args)));
+  return {
+    route,
+    api: (action, args) => JSON.parse(route(action, args)),
+    /* レコードを直に直す（前の形のデータを作るため） */
+    edit: (fn) => {
+      const j = JSON.parse(box.get('sk2_db'));
+      j.recs = fn(j.recs) || j.recs;
+      box.set('sk2_db', JSON.stringify(j));
+    }
+  };
+}
+
+/* よく使う会社を受け手に入れる */
 function standard(T) {
   const add = (f) => {
     const r = T.api('addCompany', Object.assign({ logo: 'none' }, f));
@@ -69,19 +98,20 @@ function standard(T) {
 
 /* 裏で取り直したときに中身が変わるよう、サーバー側で1社を書き換える（同じ中身なら画面は作り直さない） */
 function touchServer(R) {
-  const c = R.T.api('getData', {}).companies[0];
+  const c = R.T.api('getData', {}).companies.find((x) => x.kind !== 'mgmt');
   R.T.api('mutate', { id: c.id, op: 'setIndustry', args: { industry: c.industry === '金融' ? '商社' : '金融' }, updatedAt: c.updatedAt });
 }
 
 async function boot(opts = {}) {
+  if (!db) { db = await imp('../js/local/db.js'); backend = await imp('../js/local/backend.js'); }
   /* opts.T を渡すと、前の起動と同じ模擬のサーバーにつなぐ（アプリを閉じて開き直すのを試すため） */
-  const T = opts.T || mk({ API_KEY: 'k' });
+  const T = opts.T || mk();
   let ids = opts.ids || {};
   if (!opts.T) {
     /* 前からある会社として試すので、ルートを渡さずに足した会社は前の初期のルート（エントリー → … → 内定）にする */
     const api0 = T.api;
-    T.api = (action, args, key) => api0(action,
-      action === 'addCompany' && args && !args.route ? Object.assign({ route: Domain.LEGACY_ROUTE }, args) : args, key);
+    T.api = (action, args) => api0(action,
+      action === 'addCompany' && args && !args.route ? Object.assign({ route: Domain.LEGACY_ROUTE }, args) : args);
     ids = opts.seed === false ? {} : standard(T);
     if (opts.after) opts.after(T, ids);
   }
@@ -107,44 +137,28 @@ async function boot(opts = {}) {
   Object.defineProperty(w.navigator, 'clipboard', { value: { writeText: async (t) => { clip.text = t; } }, configurable: true });
 
   const ls = w.localStorage;
-  if (opts.config !== false) { ls.setItem('sk2_ep', EP); ls.setItem('sk2_key', opts.key || 'k'); }
+  ls.setItem('sk2_welcomed', '1');
+  ls.setItem('sk2_ext', '1');
   for (const [k, v] of Object.entries(opts.ls || {})) ls.setItem(k, v);
 
   const calls = [];
-  /* drop：届く前に切れる（true を返した回だけ）。lose：GAS では処理されたのに、応答が届く前に切れる */
-  const net = { fail: opts.fail || null, delay: opts.delay || null, down: false, drop: null, lose: null, hang: opts.hang || null,
-    http: null, after404: null, hollow: null, late: null };
-  /* EP は開発用、EP2 は本番に見立てた別のウェブアプリ（中身は別の模擬環境） */
-  const T2 = opts.other || null;
-  w.fetch = async (url, o) => {
-    if (!String(url).startsWith('https://script.google.com/')) return opts.web ? opts.web(String(url)) : { ok: true, json: async () => ({}) };
-    const body = JSON.parse(o.body);
-    calls.push(Object.assign({ keepalive: !!o.keepalive, url: String(url) }, body));
+  /* drop：届く前に切れる（true を返した回だけ）。lose：書き込まれたのに、返事が届かない。late：読んだあと、返事だけ遅れて届く */
+  const net = { fail: opts.fail || null, delay: opts.delay || null, down: false, drop: null, lose: null, late: null };
+  const cut = () => Object.assign(new Error('通信できませんでした。'), { transient: true });
+  w.fetch = async (url) => (opts.web ? opts.web(String(url)) : { ok: true, json: async () => ({}) });
+  (await imp('../js/api.js')).setBackend(async (action, args) => {
+    const body = { action, args: JSON.parse(JSON.stringify(args)) };
+    calls.push(body);
     if (net.delay) await sleep(net.delay(body) || 0);
-    /* hang：返事が来ないまま止まる（スマホが裏に回って止まった通信のつもり）。打ち切られたときだけ失敗する */
-    if (net.hang && net.hang(body)) {
-      return new Promise((_, rej) => { if (o.signal) o.signal.addEventListener('abort', () => rej(new TypeError('aborted'))); });
-    }
-    if (net.down) throw new TypeError('offline');
-    if (net.drop && net.drop(body)) throw new TypeError('offline');
-    /* http：GAS の手前で 404 などが返る（書き込まれない） */
-    const st = net.http && net.http(body);
-    if (st) return { ok: false, status: st, text: async () => '<html>404</html>' };
+    if (net.down || (net.drop && net.drop(body))) throw cut();
     const msg = net.fail && net.fail(body);
-    const backend = String(url) === EP2 && T2 ? T2 : T;
-    const text = msg ? JSON.stringify({ ok: false, error: msg }) : backend.ctx.route_(body);
-    /* late：サーバーで読んだあと、返事だけ遅れて届く（その間にほかの保存が先に届く） */
+    const text = msg ? JSON.stringify({ ok: false, error: msg }) : T.route(action, body.args);
     if (net.late) await sleep(net.late(body) || 0);
-    if (net.lose && net.lose(body)) throw new TypeError('offline');
-    /* after404：GAS では書き込まれたのに、返事の転送で 404 になる */
-    if (net.after404 && net.after404(body)) return { ok: false, status: 404, text: async () => '<html>404</html>' };
-    /* hollow：「ok」だけで中身の無い返事 */
-    if (net.hollow && net.hollow(body)) return { ok: true, status: 200, text: async () => '{"ok":true}' };
-    return { ok: true, status: 200, text: async () => text };
-  };
+    if (net.lose && net.lose(body)) throw cut();
+    return JSON.parse(text);
+  });
 
   if (!main) main = await import(pathToFileURL(path.join(__dirname, '../js/main.js')).href);
-  main.setSlowWait(opts.slow || 6000);
   /* 送り直すまでの間も、テストでは縮める */
   (await import(pathToFileURL(path.join(__dirname, '../js/store.js')).href)).setResendWait([100, 200, 300]);
   /* iPhone のキーボードやアドレスバーで変わる、見えている範囲の大きさ（jsdom には無いので、試すときだけ渡す） */
@@ -189,24 +203,6 @@ test.afterEach(() => { for (const R of Array.from(running)) R.stop(); });
 // 接続と同期
 // ============================================================
 
-test('接続設定：未設定なら設定画面。URL の形と鍵を確かめ、端末にだけ保存する', async () => {
-  /* 初めての端末は端末内保存で始まる（localui.test.js）。ここは GAS の互換モードを選んだ端末 */
-  const R = await boot({ config: false, ls: { sk2_mode: 'gas' } });
-  assert.ok(R.$('#cfgEp'));
-  assert.equal(R.$('#tabbar').style.display, 'none');
-  R.$('#cfgEp').value = 'https://evil.example/exec';
-  R.$('#cfgKey').value = 'k';
-  R.click('[data-act="setup"]');
-  assert.match(R.$('.setupErr').textContent, /script\.google\.com/);
-  R.$('#cfgEp').value = EP;
-  R.$('#cfgKey').value = 'k';
-  R.click('[data-act="setup"]');
-  await until(() => R.rows().length);
-  assert.equal(R.w.localStorage.getItem('sk2_ep'), EP);
-  assert.equal(R.$('#tabbar').style.display, '');
-  R.stop();
-});
-
 test('キーボードの見張り：文字を入れていない間は、見えている範囲が変わってもページの変数を書き換えない（iPhone のスクロールを重くしない）', async () => {
   let vv;
   const R = await boot({ vv: (w) => {
@@ -232,52 +228,7 @@ test('キーボードの見張り：文字を入れていない間は、見え�
   R.stop();
 });
 
-test('通信：一覧の取得は、一瞬切れても少し置いてやり直す', async () => {
-  const R = await boot();
-  const store = await import(pathToFileURL(path.join(__dirname, '../js/store.js')).href);
-  let n = 0;
-  R.net.drop = (b) => b.action === 'getData' && n++ === 0;      // 1回目だけ切れる
-  const before = R.calls.filter((c) => c.action === 'getData').length;
-  await store.refresh();                                        // 失敗を投げずに取れる
-  assert.equal(R.calls.filter((c) => c.action === 'getData').length - before, 2);
-  R.stop();
-});
-
-test('通信：一覧の取得の返事が遅いときは、もう1本並べて出し、先に返ったほうを使う', async () => {
-  const R = await boot();
-  const api = await import(pathToFileURL(path.join(__dirname, '../js/api.js')).href);
-  const store = await import(pathToFileURL(path.join(__dirname, '../js/store.js')).href);
-  api.setHedgeWait(150);
-  try {
-    let first = true;
-    R.net.hang = (b) => { if (b.action !== 'getData' || !first) return false; first = false; return true; };   // 1本目だけ止まる
-    const before = R.calls.filter((c) => c.action === 'getData').length;
-    const t0 = Date.now();
-    await store.refresh();
-    assert.ok(Date.now() - t0 < 2000);                                  // 40秒待たずに、2本目で取れた
-    assert.equal(R.calls.filter((c) => c.action === 'getData').length - before, 2);
-    const log = JSON.parse(R.w.localStorage.getItem('sk2_netlog'));
-    assert.ok(log.some((x) => /もう1本出した/.test(x.result)));
-    assert.equal(log.filter((x) => x.what === 'getData' && /取り下げ|通信できません/.test(x.result)).length, 0);   // 取り下げた1本目は記録しない
-  } finally { api.setHedgeWait(8000); }
-  R.stop();
-});
-
-test('通信：手元に会社があるのに0社で返ってきたら、一覧も端末の控えも空で上書きしない', async () => {
-  const R = await boot();
-  const store = await import(pathToFileURL(path.join(__dirname, '../js/store.js')).href);
-  const n = R.rows().length;
-  const f = R.w.fetch;
-  R.w.fetch = async (u, o) => (JSON.parse(o.body).action === 'getData'
-    ? { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, companies: [], events: [] }) }
-    : f(u, o));
-  await assert.rejects(store.refresh(), /空の一覧/);
-  assert.equal(R.rows().length, n);
-  assert.ok(JSON.parse(R.w.localStorage.getItem('sk2_cache')).companies.length > 0);
-  R.stop();
-});
-
-test('通信：アプリに戻ったときの裏の取り直しは、失敗しても一覧が出ていれば赤い知らせを出さない', async () => {
+test('アプリに戻ったときの裏の読み直しは、失敗しても一覧が出ていれば赤い知らせを出さない', async () => {
   const R = await boot();
   R.net.down = true;
   /* 知らせは3秒ほどで消えるので、途中で一度でも出たかを見張る */
@@ -289,48 +240,9 @@ test('通信：アプリに戻ったときの裏の取り直しは、失敗し�
   try {
     R.d.dispatchEvent(new R.w.Event('visibilitychange'));
     await until(() => R.calls.filter((c) => c.action === 'getData').length >= 2, 3000);
-    await sleep(4500);                                          // やり直しの2回が済むまで待つ
+    await sleep(300);
   } finally { Date.now = real; }
   assert.equal(seen.some((t) => /取得できませんでした/.test(t)), false);
-  assert.ok(R.rows().length > 0);
-  R.stop();
-});
-
-test('通信：裏に回って止まったままの取得は、アプリに戻ったときに打ち切ってやり直す。重ねて取りに行かない', async () => {
-  const R = await boot();
-  const gets = () => R.calls.filter((c) => c.action === 'getData').length;
-  let hang = true;
-  R.net.hang = (b) => b.action === 'getData' && hang;
-  const real = Date.now;
-  let skew = 240000;
-  Date.now = () => real() + skew;                               // 前に取ってから4分たって戻ってきた
-  try {
-    R.d.dispatchEvent(new R.w.Event('visibilitychange'));
-    await until(() => gets() === 2, 3000);                       // 取りに行ったが、返事が来ないまま止まった
-    R.d.dispatchEvent(new R.w.Event('visibilitychange'));
-    await sleep(1200);
-    assert.equal(gets(), 2);                                     // 取りに行っている最中は、もう1本出さない
-    hang = false;
-    skew += 60000;                                               // 裏にいる間に1分たった（打ち切りの時計は止まっていた）
-    R.d.dispatchEvent(new R.w.Event('visibilitychange'));
-    await until(() => gets() === 3, 4000);                       // 止まっていた分を打ち切って、やり直した
-  } finally { Date.now = real; }
-  assert.ok(R.rows().length > 0);
-  R.stop();
-});
-
-test('控えが無くて返事が遅いときは、読み込みの画面に「再読み込み」を出す', async () => {
-  let hang = true;
-  const R = await boot({ hang: (b) => b.action === 'getData' && hang, slow: 150, wait: false });
-  await until(() => R.$('#splashMore [data-act="reload"]'), 2000);
-  assert.match(R.$('#splashMore').textContent, /サーバーの返事を待っています/);
-  /* 止まった通信を片付けてから終える（40秒の打ち切りの時計が残らないように） */
-  hang = false;
-  const api = await import(pathToFileURL(path.join(__dirname, '../js/api.js')).href);
-  const real = Date.now;
-  Date.now = () => real() + 60000;
-  try { api.abortStale(); } finally { Date.now = real; }
-  await R.app.ready;
   assert.ok(R.rows().length > 0);
   R.stop();
 });
@@ -338,18 +250,18 @@ test('控えが無くて返事が遅いときは、読み込みの画面に「�
 test('通信の記録：記録タブの下に出す。鍵や送った中身は残さない', async () => {
   const R = await boot();
   const log = JSON.parse(R.w.localStorage.getItem('sk2_netlog'));
-  assert.deepEqual(log.map((x) => x.what), ['起動', 'getData']);
-  assert.match(log[1].result, /^ok \d+社$/);
+  assert.deepEqual(log.map((x) => x.what), ['起動']);
+  assert.match(log[0].result, /^\d+社$/);
   log.forEach((x) => assert.deepEqual(Object.keys(x).sort(), ['bg', 'ms', 'ng', 'result', 't', 'what']));
   /* 失敗だけを赤くする。送り直しや起動のお知らせは赤くしない */
-  assert.deepEqual(log.map((x) => x.ng), [0, 0]);
+  assert.deepEqual(log.map((x) => x.ng), [0]);
   R.click('#tb-pass');
   assert.match(R.$('.netlog summary').textContent, /通信の記録/);
-  assert.equal(R.$$('.netrows > div').length, 2);
+  assert.equal(R.$$('.netrows > div').length, 1);
   R.stop();
 });
 
-test('通信：保存は1回だけやり直す。1回目が実は届いていたら、失敗とは言わずに最新を出す', async () => {
+test('通信：保存の返事が届かなければ送り直す。1回目が実は届いていたら、失敗とは言わずに最新を出す', async () => {
   const R = await boot();
   let n = 0;
   R.net.lose = (b) => b.action === 'mutate' && n++ === 0;       // 保存はされたが、応答が届かない
@@ -363,11 +275,11 @@ test('通信：保存は1回だけやり直す。1回目が実は届いていた
   R.stop();
 });
 
-test('通信：404 などが続いても、保存は捨てずに少し置いて送り直す。その間も画面は戻さない', async () => {
+test('通信：届かないことが続いても、保存は捨てずに少し置いて送り直す。その間も画面は戻さない', async () => {
   const R = await boot();
   const server = () => R.T.api('getData', {}).companies.find((c) => c.id === R.ids.b);
   let n = 0;
-  R.net.http = (b) => (b.action === 'mutate' && n++ < 3 ? 404 : null);     // 最初の送信（やり直し込みで2回）と、送り直しの1回目が 404
+  R.net.drop = (b) => b.action === 'mutate' && n++ < 2;                    // 最初の送信と、送り直しの1回目が届かない
   R.click(`.row[data-id="${R.ids.b}"]`);
   R.click('#sheet [data-act="done"]');
   await until(() => /あとで自動で送り直します/.test(R.toast()), 4000);
@@ -380,38 +292,23 @@ test('通信：404 などが続いても、保存は捨てずに少し置いて�
   R.stop();
 });
 
-test('通信：書き込まれたのに返事だけ 404 だった保存は、送り直しで二重にかけない', async () => {
+test('通信：書き込まれたのに返事だけ届かなかった保存は、送り直しで二重にかけない', async () => {
   const R = await boot();
   const store = await import(pathToFileURL(path.join(__dirname, '../js/store.js')).href);
   const server = () => R.T.api('getData', {}).companies.find((c) => c.id === R.ids.w);
   const before = server().stage;
   let lost = true;
-  R.net.after404 = (b) => b.action === 'mutate' && lost;
+  R.net.lose = (b) => b.action === 'mutate' && lost;
   R.click(`.row[data-id="${R.ids.w}"]`);
   R.click('#sheet [data-act="pass"]');
   await until(() => /あとで自動で送り直します/.test(R.toast()), 4000);
   const after = server().stage;
-  assert.notEqual(after, before);                                          // GAS では1回目で通過が保存されている
+  assert.notEqual(after, before);                                          // 1回目で通過は保存されている
   lost = false;
   await store.refresh();                                                   // 送り直す前に、保存後の一覧が届いた
   await sleep(1500);
   assert.equal(server().stage, after);                                     // もう1段階は進めない
   assert.ok(JSON.parse(R.w.localStorage.getItem('sk2_netlog')).some((x) => x.result === 'もう届いていた'));
-  R.stop();
-});
-
-test('通信：「ok」だけで中身の無い返事は、届いたとはみなさない', async () => {
-  const R = await boot();
-  const server = () => R.T.api('getData', {}).companies.find((c) => c.id === R.ids.b);
-  let n = 0;
-  R.net.hollow = (b) => b.action === 'mutate' && n++ < 2;
-  R.T.api('mutate', { id: R.ids.b, op: 'setIndustry', args: { industry: '金融' }, updatedAt: server().updatedAt });
-  const store = await import(pathToFileURL(path.join(__dirname, '../js/store.js')).href);
-  await store.refresh();
-  R.click(`.row[data-id="${R.ids.b}"]`);
-  R.click('#sheet [data-act="done"]');
-  await until(() => /あとで自動で送り直します/.test(R.toast()), 4000);
-  await until(() => server().status === 'waiting', 8000);
   R.stop();
 });
 
@@ -435,95 +332,19 @@ test('通信：1回目が届いていないのに、やり直しの前にほか�
   R.stop();
 });
 
-test('通信：鍵が違うと言われても、一覧が出ていれば消さずに上で知らせる', async () => {
-  const R = await boot();
-  R.w.localStorage.setItem('sk2_key', 'wrong');
-  const touch = (type, y) => {
-    const e = new R.w.Event(type, { bubbles: true });
+/* 引っ張って更新 */
+function pull(R) {
+  for (const [type, y] of [['touchstart', 10], ['touchmove', 30], ['touchmove', 200], ['touchend', null]]) {
+    const e = new R.w.Event(type, { bubbles: true, cancelable: true });
     e.touches = y == null ? [] : [{ clientX: 100, clientY: y }];
     R.d.getElementById('view').dispatchEvent(e);
-  };
-  touch('touchstart', 10); touch('touchmove', 30); touch('touchmove', 200); touch('touchend');
-  await until(() => /鍵が違う/.test(R.$('#stale').textContent), 3000);
-  assert.equal(R.$('.setupBox'), null);
-  assert.ok(R.rows().length > 0);
-  R.stop();
-});
+  }
+}
 
-test('接続設定：鍵が違えば、理由を添えて設定画面に戻す', async () => {
-  const R = await boot({ key: 'wrong' });
-  assert.match(R.$('.setupErr').textContent, /鍵が違います/);
-  R.stop();
-});
-
-test('接続先を変える：記録タブの下から開き、「やめる」で戻れる', async () => {
+test('更新している間にもう一度引っぱっても、くるくるは1個だけ出す', async () => {
   const R = await boot();
-  R.click('#tb-pass');
-  R.click('[data-act="setup-open"]');
-  assert.equal(R.$('#cfgEp').value, EP);
-  assert.equal(R.$('#tabbar').style.display, 'none');
-  R.click('[data-act="setup-cancel"]');
-  assert.ok(R.$('.ptitle'));
-  assert.equal(R.$('#tabbar').style.display, '');
-  R.stop();
-});
-
-test('接続先を変えたら、前のシートの控えと画像ロゴを捨て、旧版の手動ロゴを新しい id で写し直す', async () => {
-  const PNG = 'data:image/png;base64,iVBORw0KGgo=';
-  /* 本番に見立てた別のシート。同じ会社名でも id は違う */
-  const P = mk({ API_KEY: 'k2' });
-  const prodA = P.api('addCompany', { name: '株式会社エー', stage: 'ES' }).company;
-  P.api('saveLogo', { id: prodA.id, logo: 'none', manual: false });
-  const R = await boot({ other: P, ls: { sk_manual_logos: JSON.stringify({ '株式会社エー': PNG }) } });
-  assert.equal(JSON.parse(R.w.localStorage.getItem('sk2_file_logos'))[R.ids.a], PNG);
-  R.click('#tb-pass');
-  R.click('[data-act="setup-open"]');
-  R.$('#cfgEp').value = EP2;
-  R.$('#cfgKey').value = 'k2';
-  R.click('[data-act="setup"]');
-  await until(() => R.$('.ptitle') || R.rows().length);
-  R.click('#tb-list');
-  assert.deepEqual(R.rows(), ['エー']);
-  const files = JSON.parse(R.w.localStorage.getItem('sk2_file_logos'));
-  assert.deepEqual(Object.keys(files), [prodA.id]);            // 前のシートの id は捨て、新しい id で写し直した
-  assert.equal(R.$(`.row[data-id="${prodA.id}"] .logo img`).getAttribute('src'), PNG);
-  assert.equal(JSON.parse(R.w.localStorage.getItem('sk2_cache')).companies.length, 1);
-  assert.equal(R.calls[R.calls.length - 1].url, EP2);
-  R.stop();
-});
-
-test('同じ接続先のまま鍵だけ直したときは、端末の保存を捨てない', async () => {
-  const R = await boot();
-  R.click('#tb-pass');
-  R.click('[data-act="setup-open"]');
-  R.$('#cfgKey').value = 'k';
-  R.click('[data-act="setup"]');
-  await until(() => R.$('.ptitle'));
-  assert.equal(R.w.localStorage.getItem('sk2_legacy_logos_done'), '1');
-  R.stop();
-});
-
-test('起動時は端末の保存分を先に出し、裏で最新を取る。くるくるを出す', async () => {
-  const R0 = await boot();
-  const cache = R0.w.localStorage.getItem('sk2_cache');
-  R0.stop();
-  const R = await boot({ ls: { sk2_cache: cache }, delay: () => 150, wait: false });
-  await until(() => R.rows().length);
-  assert.ok(R.$('#stale').classList.contains('on'));
-  assert.ok(R.$('#stale.spin .spinner[aria-label="更新中"]'));
-  assert.equal(R.$('#stale').textContent, '');
-  assert.equal(R.calls.length, 1);
-  await R.app.ready;
-  assert.equal(R.$('#stale').classList.contains('on'), false);
-  R.stop();
-});
-
-test('起動してすぐ引っぱって更新しても、くるくるは1個だけ出す', async () => {
-  const R0 = await boot();
-  const cache = R0.w.localStorage.getItem('sk2_cache');
-  R0.stop();
-  const R = await boot({ ls: { sk2_cache: cache }, delay: () => 400, wait: false });
-  await until(() => R.rows().length);
+  R.net.delay = () => 400;
+  pull(R);
   const touch = (type, y) => {
     const e = new R.w.Event(type, { bubbles: true, cancelable: true });
     e.touches = y == null ? [] : [{ clientX: 50, clientY: y }];
@@ -554,20 +375,19 @@ test('起動してすぐ引っぱって更新しても、くるくるは1個だ�
   R.stop();
 });
 
-test('最新が取れなければ、保存分を出したまま「取得できませんでした」と出す', async () => {
-  const R0 = await boot();
-  const cache = R0.w.localStorage.getItem('sk2_cache');
-  R0.stop();
-  const R = await boot({ ls: { sk2_cache: cache }, fail: () => '通信に失敗しました。' });
+test('最新が取れなければ、一覧を出したまま「取得できませんでした」と出す', async () => {
+  const R = await boot();
+  R.net.fail = () => '読めませんでした。';
+  await (await imp('../js/app/refresh.js')).refresh(false);
   assert.ok(R.rows().length > 0);
   assert.match(R.$('#stale').textContent, /取得できませんでした/);
   assert.ok(!R.$('#stale').classList.contains('spin'));
   R.stop();
 });
 
-test('保存分が無く取得も失敗したら、再読み込みと接続設定を出す', async () => {
+test('一覧を読めなかったら、再読み込みを出す', async () => {
   const R = await boot({ fail: () => 'だめ' });
-  assert.ok(R.$('[data-act="reload"]') && R.$('[data-act="setup-open"]'));
+  assert.ok(R.$('[data-act="reload"]'));
   R.stop();
 });
 
@@ -578,6 +398,7 @@ test('保存を待たずに画面を先に変え、裏で送る。送るとき�
   const head = () => R.$('#sheet .card-head').textContent;
   R.click('#sheet [data-act="done"]');
   assert.match(head(), /結果待ち/);                     // 応答より先に変わっている
+  await sleep(0);
   assert.equal(R.mutates().length, 1);
   assert.ok(R.mutates()[0].args.updatedAt);
   /* スマホで詳細を開いている間は、後ろの一覧を描き直さない。閉じたら1回で追いつく */
@@ -589,13 +410,13 @@ test('保存を待たずに画面を先に変え、裏で送る。送るとき�
 });
 
 test('保存に失敗したら元に戻し、理由を出す', async () => {
-  const R = await boot({ fail: (b) => (b.action === 'mutate' ? 'シートに書けませんでした。' : null) });
+  const R = await boot({ fail: (b) => (b.action === 'mutate' ? '端末に書けませんでした。' : null) });
   R.click(`.row[data-id="${R.ids.b}"]`);
   const head = () => R.$('#sheet .card-head').textContent;
   R.click('#sheet [data-act="skip"]');
   assert.match(head(), /見送り/);
   await until(() => /対応中/.test(head()));
-  assert.match(R.toast(), /保存できませんでした：シートに書けませんでした/);
+  assert.match(R.toast(), /保存できませんでした：端末に書けませんでした/);
   R.stop();
 });
 
@@ -669,8 +490,8 @@ test('画面を離れるときに、保存待ちの編集を送り切る', async
   R.click('#sheet [data-act="tab"][data-v="route"]');
   (await import(pathToFileURL(path.join(__dirname, '../js/views/detail.js')).href)).moveStage(0, 1);
   R.w.dispatchEvent(new R.w.Event('pagehide'));
+  await sleep(0);
   assert.equal(R.mutates().length, 1);
-  assert.equal(R.mutates()[0].keepalive, true);
   R.stop();
 });
 
@@ -782,8 +603,7 @@ test('区分の切り替えは「インターン」「本選考」。端末に�
     ls: { sk2_ui: JSON.stringify({ page: 'list', term: '夏インターン', filt: 'all' }) },
     after: (T) => {
       old = T.api('addCompany', { name: '前の名前社', logo: 'none' }).company;
-      const sh = T.sheet('companies');
-      sh.d.find((r) => r[0] === old.id)[sh.d[0].indexOf('term')] = '夏インターン';
+      T.edit((recs) => { recs.find((r) => r.id === old.id).data.term = '夏インターン'; });
     }
   });
   assert.deepEqual(R.$$('#seg button').map((b) => b.querySelector('span').textContent), ['インターン', '本選考']);
@@ -952,7 +772,7 @@ test('記録：下の2つの操作は1枚のまとまり（Button Group）に並
   await until(() => R.$('#view .btngroup'));
   const g = R.$('#view .btngroup');
   assert.equal(g.getAttribute('role'), 'group');
-  assert.deepEqual([...g.querySelectorAll('button')].map((b) => b.dataset.act), ['swap-terms', 'setup-open']);
+  assert.deepEqual([...g.querySelectorAll('button')].map((b) => b.dataset.act), ['swap-terms', 'data-open']);
   assert.equal(R.$$('#view .pcard[style*="gradient"]').length, 0);
   R.stop();
 });
@@ -1076,8 +896,9 @@ test('通信：1回目が届いていたと分かったあとも、後ろに並�
 });
 
 test('通信：送れずに控えた同じ会社の操作が2件あっても、次に開いたときに順に全部送る', async () => {
-  const T = mk({ API_KEY: 'k' });
-  const ids = standard(T);
+  const first = await boot();
+  const { T, ids } = first;
+  first.stop();
   const cur = T.api('getData', {}).companies.find((c) => c.id === ids.b);
   const at = new Date().toISOString();
   const outbox = [
@@ -1115,25 +936,6 @@ test('通信：一覧を取り直して中身が同じなら、裏の枠を捨�
   R.stop();
 });
 
-test('接続設定：やり直したあとに別の URL を入れたら、前の接続先の控え（送れていない操作も）を捨てる', async () => {
-  const R = await boot();
-  const api = await import(pathToFileURL(path.join(__dirname, '../js/api.js')).href);
-  const setup = await import(pathToFileURL(path.join(__dirname, '../js/views/setup.js')).href);
-  R.w.localStorage.setItem('sk2_outbox', '[{"id":"x"}]');
-  R.w.localStorage.setItem('sk2_file_logos', '{"x":"data:"}');
-  api.clearConfig();
-  for (const [id, v] of [['cfgEp', 'https://script.google.com/macros/s/OTHER/exec'], ['cfgKey', 'k2']]) {
-    const el = R.w.document.createElement('input');
-    el.id = id;
-    el.value = v;
-    R.w.document.body.appendChild(el);
-  }
-  assert.equal(setup.readSetup().changed, true);
-  assert.equal(R.w.localStorage.getItem('sk2_outbox'), null);
-  assert.equal(R.w.localStorage.getItem('sk2_file_logos'), null);
-  R.stop();
-});
-
 test('確認を出している間に別の会社を開いたら、確認のあとでその会社に操作をかけない', async () => {
   const R = await boot();
   const server = (id) => R.T.api('getData', {}).companies.find((c) => c.id === id);
@@ -1155,7 +957,7 @@ test('「取り消す」の待ち時間中に閉じても、次に開いたと�
   const server = (T, id) => T.api('getData', {}).companies.find((c) => c.id === id);
   R.click(`.row[data-id="${R.ids.b}"]`);
   R.click('#sheet [data-act="done"]');
-  const ls = { sk2_outbox: R.w.localStorage.getItem('sk2_outbox'), sk2_cache: R.w.localStorage.getItem('sk2_cache') };
+  const ls = { sk2_outbox: R.w.localStorage.getItem('sk2_outbox') };
   assert.ok(ls.sk2_outbox);
   assert.doesNotMatch(ls.sk2_outbox, /"pw"/);                          // 控えにパスワードは入らない
   R.stop();                                                           // 送る前にアプリが閉じた
@@ -1169,7 +971,7 @@ test('「取り消す」の待ち時間中に閉じても、次に開いたと�
   const R3 = await boot({ undo: 5000 });
   R3.click(`.row[data-id="${R3.ids.b}"]`);
   R3.click('#sheet [data-act="skip"]');
-  const ls3 = { sk2_outbox: R3.w.localStorage.getItem('sk2_outbox'), sk2_cache: R3.w.localStorage.getItem('sk2_cache') };
+  const ls3 = { sk2_outbox: R3.w.localStorage.getItem('sk2_outbox') };
   R3.stop();
   const cur = server(R3.T, R3.ids.b);
   R3.T.api('mutate', { id: R3.ids.b, op: 'setIndustry', args: { industry: '金融' }, updatedAt: cur.updatedAt });
@@ -1216,7 +1018,8 @@ test('「取り消す」は、もう送ったあとなら取り消せないと�
 });
 
 test('概要：マイページを開く（Chrome で開く設定つき）、書類フォルダ、ログインIDをコピー', async () => {
-  const R = await boot();
+  /* 前に取り込んだ会社には、書類フォルダの場所が入っている */
+  const R = await boot({ after: (T, ids) => T.edit((recs) => { recs.find((r) => r.id === ids.a).data.folderUrl = 'https://drive.google.com/drive/folders/x'; }) });
   R.click(`.row[data-id="${R.ids.a}"]`);
   const my = R.$$('#sheet a.big').find((a) => a.textContent === 'マイページ');
   assert.equal(my.getAttribute('href'), 'https://a.example');
@@ -1272,10 +1075,10 @@ test('パスワード：伏せ字の欄から変える。保存したら欄を�
 test('パスワード：保存できなかったときは、入れた文字を残す', async () => {
   const R = await boot();
   R.click(`.row[data-id="${R.ids.b}"]`);
-  R.net.fail = (b) => b.action === 'setPassword' && '鍵が違います。';
+  R.net.fail = (b) => b.action === 'setPassword' && '書けませんでした。';
   R.$('#sheet #coPw').value = 'keep-me';
   R.click('#sheet [data-act="set-pw"]');
-  await until(() => /鍵が違います/.test(R.toast()));
+  await until(() => /書けませんでした/.test(R.toast()));
   assert.equal(R.$('#sheet #coPw').value, 'keep-me');
   R.stop();
 });
@@ -1455,7 +1258,7 @@ test('ロゴ探し：断られずに何も見つからなければ「見つか�
   R.stop();
 });
 
-test('設定：ロゴを URL で指定するとシートにも保存し、手動の印を付ける', async () => {
+test('設定：ロゴを URL で指定すると会社のデータに保存し、手動の印を付ける', async () => {
   const R = await boot();
   R.click(`.row[data-id="${R.ids.b}"]`);
   R.$('#sheet #logoUrl').value = 'https://logo.example/b.png';
@@ -2065,10 +1868,10 @@ test('旧版の画面で手で入れたロゴを、初めて開いたときに�
   const img = R.$(`.row[data-id="${R.ids.a}"] .logo img`);
   assert.equal(img.getAttribute('src'), PNG);
   assert.equal(JSON.parse(R.w.localStorage.getItem('sk2_file_logos'))[R.ids.a], PNG);
-  /* URL はシートにも手動として保存する */
+  /* URL は会社のロゴにも手動として保存する */
   await until(() => R.T.api('getData', {}).companies.find((c) => c.id === R.ids.h).logoManual === true);
   assert.equal(R.T.api('getData', {}).companies.find((c) => c.id === R.ids.h).logo, 'https://logo.example/h.png');
-  /* 画像ファイルはシートには送らない */
+  /* 画像ファイルは会社のデータには入れない */
   assert.equal(R.calls.some((c) => JSON.stringify(c).includes('base64')), false);
   assert.equal(R.w.localStorage.getItem('sk_manual_logos'), legacy);
   assert.equal(R.w.localStorage.getItem('sk2_legacy_logos_done'), '1');
@@ -2078,14 +1881,13 @@ test('旧版の画面で手で入れたロゴを、初めて開いたときに�
 
   /* 2回目に開いたときは写さない（新版で変えたロゴを、旧版の値で戻さない） */
   const changed = Object.assign({}, saved, { sk2_file_logos: '{}', sk_manual_logos: JSON.stringify({ 'ビー銀行': PNG }) });
-  delete changed.sk2_cache;
   const R2 = await boot({ ls: changed });
   assert.notEqual(R2.$(`.row[data-id="${R2.ids.b}"] .logo img`) && R2.$(`.row[data-id="${R2.ids.b}"] .logo img`).getAttribute('src'), PNG);
   assert.equal(R2.w.localStorage.getItem('sk2_file_logos'), '{}');
   R2.stop();
 });
 
-test('シートを移し直して id が変わったら、旧版の手動ロゴを新しい id で写し直す', async () => {
+test('読み込み直して id が変わったら、旧版の手動ロゴを新しい id で写し直す', async () => {
   const PNG = 'data:image/png;base64,iVBORw0KGgo=';
   /* 前の移行のときの id で写してあった */
   const R = await boot({ ls: {
@@ -2203,36 +2005,6 @@ test('ページに読み込みの制限（CSP）があり、ページの中に�
     assert.match(s, /^<script[^>]*src="[^"]+"[^>]*><\/script>$/, 'スクリプトはファイルにする：' + s.slice(0, 40));
   }
   assert.doesNotMatch(src, / on[a-z]+="/, 'onclick などは CSP で止まる');
-});
-
-test('接続設定を開き直しても、保存した鍵を画面に書き戻さない。鍵を空のまま保存すれば今の鍵を使う', async () => {
-  const T = mk({ API_KEY: 'saved-key' });
-  T.api('addCompany', { name: 'A社', stage: 'ES' }, 'saved-key');
-  const R = await boot({ key: 'saved-key', T });
-  R.click('#tb-pass');
-  R.click('[data-act="setup-open"]');
-  assert.equal(R.$('#cfgKey').value, '');
-  assert.doesNotMatch(R.w.document.body.innerHTML, /saved-key/);
-  assert.match(R.$('#cfgKey').getAttribute('placeholder'), /保存済み/);
-  R.click('[data-act="setup"]');
-  assert.equal(R.w.localStorage.getItem('sk2_key'), 'saved-key');
-  await until(() => R.$('.ptitle'));
-  /* 接続先を変えるときは、鍵を入れ直してもらう */
-  R.click('[data-act="setup-open"]');
-  R.$('#cfgEp').value = EP2;
-  R.click('[data-act="setup"]');
-  assert.match(R.$('.setupErr').textContent, /鍵を入れて/);
-  assert.equal(R.w.localStorage.getItem('sk2_ep'), EP);
-  R.stop();
-});
-
-test('保存領域の接続先がよその URL に書き換えられていたら、鍵を送らない', async () => {
-  const sent = [];
-  const R = await boot({ ls: { sk2_ep: 'https://evil.example/exec' }, web: (u) => { sent.push(u); return { ok: true, status: 200, text: async () => '{}', json: async () => ({}) }; } });
-  await sleep(50);
-  assert.deepEqual(sent.filter((u) => u.startsWith('https://evil.example')), []);
-  assert.equal(R.calls.length, 0);
-  R.stop();
 });
 
 test('shift のページ：読み込みの制限があり、スクリプトはファイルだけ。画面に入れる値はエスケープし、送り先を確かめる', () => {
@@ -2353,7 +2125,7 @@ test('起動の幕は、ガラスの用意を待ってから外す。用意が�
 test('起動：ガラスの用意を先に始め、少しだけ待ってから一覧を1回だけ描く。ほかの部品は、幕が外れ始めてから読む', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'js', 'app', 'startup.js'), 'utf8');
   assert.match(src, /export async function boot\(\) \{\r?\n[^\n]*\r?\n  loadGlass\(\);/);
-  assert.equal(src.split(/await glassFirst\(\);\r?\n\s+hideSplash\(true\);\r?\n\s+renderAll\(true\);/).length - 1, 2);
+  assert.equal(src.split(/await glassFirst\(\);\r?\n\s+hideSplash\(true\);\r?\n\s+renderAll\(true\);/).length - 1, 1);
   assert.match(src, /glass\.finally\(\(\) => afterPaint\(\(\) => \{\r?\n\s+Promise\.all\(\[detail,/);
   /* 用意が終わらない端末でも、一覧を待たせるのは 0.15 秒まで */
   assert.match(fs.readFileSync(path.join(__dirname, '..', 'js', 'app', 'splash.js'), 'utf8'), /LIST_WAIT_MS = 150;/);
@@ -2441,7 +2213,7 @@ test('面接の予定を足すとき、締切が別の日時なら聞いてか�
   const R = await boot({ after: (T) => {
     ids.m = T.api('addCompany', { name: '面接中', stage: '面接', dueAt: '2030-05-01T10:00', route: Domain.LEGACY_ROUTE }).company.id;
     /* つなぐ仕組みより前に入れた締切（つないだ予定が無い）として試すので、追加でできた予定の行を外す */
-    T.sheet('events').d.splice(1);
+    T.edit((recs) => recs.filter((r) => r.kind !== 'e'));
   } });
   const asked = [];
   R.w.confirm = (m) => { asked.push(m); return true; };
@@ -2685,38 +2457,14 @@ test('スマホで詳細シートを開いたまま画面復帰しても、期�
   R.stop();
 });
 
-test('端末の控えと同じ内容なら refresh で localStorage を書き直さず、hasMainCompany も追加に追従する', async () => {
-  const R1 = await boot();
-  const cached = R1.w.localStorage.getItem('sk2_cache');
-  assert.ok(cached);
-  const T = R1.T;
-  const ids = R1.ids;
-  R1.stop();
-
-  const R = await boot({ T, ids, ls: { sk2_cache: cached } });
-  const store = await import(pathToFileURL(path.join(__dirname, '../js/store.js')).href);
-  let cacheWrites = 0;
-  const proto = R.w.Storage.prototype;
-  const origSet = proto.setItem;
-  proto.setItem = function (k, v) {
-    if (k === 'sk2_cache') cacheWrites++;
-    return origSet.call(this, k, v);
-  };
-  try {
-    /* 同じ内容の refresh では書き直さない */
-    await store.refresh();
-    assert.equal(cacheWrites, 0);
-
-    /* 本選考の同名判定が追加に追従し、データ変化時は控えも書き直す */
-    assert.equal(store.hasMainCompany('エイチ本選考'), true);
-    assert.equal(store.hasMainCompany('新規本選考社'), false);
-    T.api('addCompany', { name: '新規本選考社', term: '本選考', stage: 'ES' });
-    await store.refresh();
-    assert.equal(cacheWrites, 1);
-    assert.equal(store.hasMainCompany('新規本選考社'), true);
-  } finally {
-    proto.setItem = origSet;
-  }
+test('一覧を読み直して会社が増えたら、本選考に同じ名前の会社があるかの判定も追従する', async () => {
+  const R = await boot();
+  const store = await imp('../js/store.js');
+  assert.equal(store.hasMainCompany('エイチ本選考'), true);
+  assert.equal(store.hasMainCompany('新規本選考社'), false);
+  R.T.api('addCompany', { name: '新規本選考社', term: '本選考', stage: 'ES' });
+  await store.refresh();
+  assert.equal(store.hasMainCompany('新規本選考社'), true);
   R.stop();
 });
 

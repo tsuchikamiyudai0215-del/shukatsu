@@ -1,8 +1,8 @@
 /*
- * 端末内のデータの書き出し・読み込みと、GAS（スプレッドシート）からの取り込み。
+ * 端末内のデータの書き出しと読み込み（JSON）。
  *
  * 読み込むときは、どこから来たデータでも id をランダムな UUID に振り直す
- * （GAS の id「c_…」や、別の端末の書き出しの id をそのままクラウドへ出さないため。予定の companyId もつなぎ直す）。
+ * （別の端末の書き出しの id をそのままクラウドへ出さないため。予定の companyId もつなぎ直す）。
  * 値は知っている項目だけを、決まった型にそろえて取り込む（知らない項目や、型の違う値をそのまま入れない）。
  */
 import * as db from './db.js';
@@ -65,8 +65,7 @@ function cleanEvent(raw, id, companyId) {
 
 /**
  * 読み込むデータを確かめて、新しい id にそろえる。
- * 受け付ける形：このアプリの書き出し（format）と、GAS の getData の返事（{ companies, events }）
- * 返すのは { companies, events, passwords, idMap（前の id → 新しい id）, skipped }
+ * 返すのは { companies, events, passwords, skipped }
  */
 export function parseImport(obj) {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw new Error('読み込めない形のファイルです。');
@@ -98,7 +97,7 @@ export function parseImport(obj) {
     hasPw.add(cid);
     passwords.push({ id: newId(), companyId: cid, pw: str(raw.pw) });
   }
-  return { companies, events, passwords, idMap, skipped };
+  return { companies, events, passwords, skipped };
 }
 
 /**

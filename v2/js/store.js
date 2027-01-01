@@ -12,7 +12,6 @@
  */
 import { call, note } from './api.js';
 import * as storage from './storage.js';
-import { isLocal } from './prefs.js';
 
 const s = {};
 
@@ -22,7 +21,7 @@ export function resetStore() {
   s.errorListeners = [];
 }
 
-/* データだけを捨てる（接続設定をやり直すとき）。見張りの登録は残す */
+/* データだけを捨てる（つなぎ先や中身を入れ替えるとき）。見張りの登録は残す */
 export function clearData() {
   if (s.timers) s.timers.forEach((t) => clearTimeout(t));
   s.confirmed = new Map();   // id → サーバーで確定した会社
@@ -131,17 +130,14 @@ export function hasPending() {
 // 取り込む
 // ============================================================
 
-function saveCache() {
+/* 今の中身を控える。次に一覧を読んだとき、同じ中身なら画面の作り直しを省くため */
+function remember() {
   if (!s.cacheDirty) return;
   s.cacheDirty = false;
-  const body = JSON.stringify({ companies: s.order.map((id) => s.confirmed.get(id)), events: s.events });
-  /* 中身が前とまったく同じなら、端末の保存領域への書き直しを省く */
-  if (body === s.lastCache) return;
-  s.lastCache = body;
-  /* 端末内モードは、保存そのもの（sk2_db）がすぐ読めるので控えは要らない。書くと容量も時間も2倍かかる */
-  if (isLocal()) return;
-  storage.set('cache', body.slice(0, -1) + ',"at":' + Date.now() + '}');
+  s.lastCache = bodyOf(s.order, s.confirmed, s.events);
 }
+
+const bodyOf = (order, confirmed, events) => JSON.stringify({ companies: order.map((id) => confirmed.get(id)), events });
 
 /* 区分を今の名前にそろえる。前の名前（夏インターン）のままの行や端末の控えでも、一覧から消えないように */
 function tidy(c) {
@@ -149,29 +145,21 @@ function tidy(c) {
   return c.term === term ? c : Object.assign({}, c, { term });
 }
 
-/* サーバーの一覧を丸ごと取り込む。未確定の操作は列に残るので、見た目は消えない。
-   中身が手元と同じなら false を返し、画面の作り直しを省かせる */
+/* 一覧を丸ごと取り込む。未確定の操作は列に残るので、見た目は消えない。
+   中身が手元と同じなら false を返し、画面の作り直しを省かせる。
+   updatedAt は比べず、いつも届いた方にする。一覧は端末の保存そのもので古くならないので、比べると、時計が進んでいた端末で
+   付いた updatedAt に負けて、そのあとの変更（ほかの端末からの分も）を出さなくなる */
 function adopt(data) {
-  const prev = s.confirmed;
-  const prevEvents = s.events;
   const confirmed = new Map();
   const order = [];
-  const kept = new Set();
   for (const raw of data.companies || []) {
     if (!raw || !raw.id) continue;
     const c = tidy(raw);
-    /* 裏で取った一覧が、直前に保存した応答より古いことがある。新しい方を残し、その会社の予定も手元のままにする。
-       端末内保存では、一覧は端末の保存そのもので古くならない。比べると、時計が進んでいた端末で付いた updatedAt に負けて、
-       そのあとの変更（ほかの端末からの分も）を出さなくなるので比べない */
-    const old = prev.get(c.id);
-    if (!isLocal() && old && String(old.updatedAt) > String(c.updatedAt)) { confirmed.set(c.id, old); kept.add(c.id); }
-    else confirmed.set(c.id, c);
+    confirmed.set(c.id, c);
     order.push(c.id);
   }
-  let events = Array.isArray(data.events) ? data.events.filter((e) => !kept.has(e.companyId)) : [];
-  if (kept.size) events = events.concat(prevEvents.filter((e) => kept.has(e.companyId)));
-  const body = JSON.stringify({ companies: order.map((id) => confirmed.get(id)), events });
-  const same = s.loaded && body === s.lastCache;
+  const events = Array.isArray(data.events) ? data.events : [];
+  const same = s.loaded && bodyOf(order, confirmed, events) === s.lastCache;
   s.confirmed = confirmed;
   s.order = order;
   s.events = events;
@@ -187,8 +175,7 @@ function adopt(data) {
 function adoptCompany(raw, evs) {
   if (!raw || !raw.id) return;
   const c = tidy(raw);
-  const old = s.confirmed.get(c.id);
-  if (!old || isLocal() || String(c.updatedAt) >= String(old.updatedAt)) s.confirmed.set(c.id, c);
+  s.confirmed.set(c.id, c);
   if (!s.order.includes(c.id)) s.order.push(c.id);
   if (Array.isArray(evs)) s.events = s.events.filter((e) => e.companyId !== c.id).concat(evs);
   s.seq++;
@@ -206,40 +193,15 @@ function forget(id) {
   invalidateViews();
 }
 
-/* 端末に残っている分を先に出す。無ければ false */
-export function loadCache() {
-  const raw = storage.get('cache', null);
-  if (!raw) return false;
-  let c = null;
-  try { c = JSON.parse(raw); } catch (e) { c = null; }
-  if (!c || !Array.isArray(c.companies)) return false;
-  s.loaded = false;
-  adopt(c);
-  /* 読んだ直後の文字列を控えておき、直後の裏取得で中身が同じなら localStorage への書き直しを省く */
-  s.lastCache = raw.replace(/,"at":\d+\}$/, '}');
-  s.cacheDirty = false;
-  emit('cache');
-  return true;
-}
-
 export async function refresh(again) {
   const gen = s.gen, seq = s.seq;
-  /* 読むだけなので、通信が一瞬切れたくらいなら2回までやり直す */
-  const r = await call('getData', {}, { retry: 2, expect: 'companies', hedge: true });
-  /* 接続先を変えたなど、データを捨てたあとに返ってきた応答は使わない */
+  const r = await call('getData', {});
+  /* つなぎ先を変えたなど、データを捨てたあとに返ってきた応答は使わない */
   if (gen !== s.gen) return r;
   /* 取っている間に追加・削除・予定の保存が届いた。一覧はそれより前の形かもしれないので、1回だけ取り直す */
   if (seq !== s.seq && !again) return refresh(true);
-  /* 手元に会社があるのに0社で返ってきたら、取り込まない。全部消した覚えは無いはずなので、
-     GAS 側の一時的な読み違いとみなし、画面と端末の控えを空で上書きしない */
-  const had = s.order.length;
-  /* 端末内モードは手元が正なので、0社もそのまま（ほかの端末で全部消したときなど） */
-  if (had && !isLocal() && !(Array.isArray(r.companies) && r.companies.length)) {
-    note('空の一覧', '取り込まずに ' + had + '社を残した');
-    throw new Error('サーバーから空の一覧が返ってきました。手元の一覧はそのまま残します。');
-  }
   const changed = adopt(r);
-  saveCache();
+  remember();
   /* 中身が手元と同じなら、画面に知らせない（裏の枠まで作り直させない） */
   if (changed) emit('fetched');
   return r;
@@ -389,7 +351,7 @@ async function send(id, item, keepalive) {
   s.inflight.add(id);
   item.sent = true;
   const base = s.confirmed.get(id);
-  /* 送り直しの前に、もう届いているかを確かめる。GAS は書き込んだあとの返事で 404 になることがあり、
+  /* 送り直しの前に、もう届いているかを確かめる。書き込めたのに返事だけ失敗することがあり、
      そのあと一覧を取り直すと、手元はもう保存後の形になっている。そこへ同じ操作を送ると二重にかかる（通過で2段階進むなど） */
   if (item.first && base && String(base.updatedAt) !== String(item.first.updatedAt) && landed(item.first, item, base)) {
     const q = s.queues.get(id);
@@ -405,8 +367,7 @@ async function send(id, item, keepalive) {
   if (!item.first) item.first = base;
   let keep = false;
   try {
-    /* 通信が切れたときは1回だけやり直す。1回目が実は届いていたら、やり直しは「ほかの端末で変わっている」と返る（下で扱う） */
-    const r = await call('mutate', { id, op: item.op, args: item.args, updatedAt: base ? base.updatedAt : '' }, { keepalive, retry: 1, expect: 'company' });
+    const r = await call('mutate', { id, op: item.op, args: item.args, updatedAt: base ? base.updatedAt : '' });
     if (gen !== s.gen) return;
     adoptCompany(r.company, r.events);
     if (r.warning) {
@@ -423,7 +384,7 @@ async function send(id, item, keepalive) {
   } catch (e) {
     if (gen !== s.gen) return;
     /* 前の送信で実は届いていたら、やり直しは「ほかの端末で変わっている」と返る */
-    if (e.conflict && e.company && (e.retried || item.tries) && landed(item.first || base, item, e.company)) {
+    if (e.conflict && e.company && item.tries && landed(item.first || base, item, e.company)) {
       /* やり直しでぶつかり、しかもサーバーの最新がこの操作をかけたあとの形になっている。1回目が届いて保存できていた。
          最新を出して、失敗とは言わない。後ろに並んでいる操作はそのまま続けて送る（finally で先頭だけ外す）。
          形が違うなら、たまたまほかで変わっただけなので、下のふつうの「ぶつかった」として扱う */
@@ -459,7 +420,7 @@ async function send(id, item, keepalive) {
       const q = s.queues.get(id);
       if (q) q.length = 1;
     } else if (e.transient) {
-      /* 通信や GAS の一時的な失敗。捨てて画面を戻すと「保存できない」になるので、列に残して少し置いてから送り直す。
+      /* 一時的な失敗。捨てて画面を戻すと「保存できない」になるので、列に残して少し置いてから送り直す。
          アプリを閉じても消えないよう、端末にも控える */
       keep = true;
       item.sent = false;
@@ -487,7 +448,7 @@ function finishSend(id, item, keep) {
   invalidateViews();
   /* 届いた（または失敗を知らせた）ので、控えから外す。応答を受け取れずにページが閉じたら控えは残り、次に開いたときに確かめる */
   saveOutbox();
-  saveCache();
+  remember();
   emit('saved');
   pump(id);
 }
@@ -520,7 +481,7 @@ export async function settle(ms) {
  * パスワードの取り出しはここを通さない（手元に残さないため）。
  */
 /* 予定の操作で締切（会社）も変わるときに、ほかの端末の新しい締切を上書きしないよう、見ていた updatedAt を付ける。
-   その会社の保存を待っている間は付けない（待ち中の自分の保存とぶつかるため。GAS は付いたときだけ確かめる） */
+   その会社の保存を待っている間は付けない（待ち中の自分の保存とぶつかるため。付いたときだけ確かめられる） */
 const EVENT_ACTIONS = { addEvent: 1, moveEvent: 1, deleteEvent: 1 };
 
 function withFresh(action, args) {
@@ -541,7 +502,7 @@ export async function run(action, args) {
     /* ぶつかったら最新の会社と予定を出してから、失敗として返す */
     if (gen === s.gen && e.conflict && e.company) {
       adoptCompany(e.company, e.events);
-      saveCache();
+      remember();
       emit('run');
     }
     throw e;
@@ -549,7 +510,7 @@ export async function run(action, args) {
   if (gen !== s.gen) return r;
   if (action === 'deleteCompany') forget(args.id);
   else if (r.company) adoptCompany(r.company, r.events);
-  saveCache();
+  remember();
   emit('run');
   return r;
 }
@@ -565,7 +526,7 @@ export async function saveLogo(id, logo, manual) {
     s.cacheDirty = true;
     invalidateViews();
   }
-  saveCache();
+  remember();
   return r;
 }
 

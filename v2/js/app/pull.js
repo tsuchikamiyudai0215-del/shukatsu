@@ -1,7 +1,6 @@
 /*
  * 一番上から引っぱって更新する（スマホ）。
  */
-import { hasConfig } from '../api.js';
 import { toast, staleShow, stalePull, stalePullEnd, spinHide } from '../ui/notice.js';
 import { isSheetOpen } from '../ui/sheet.js';
 import { listen, onStop } from './run.js';
@@ -50,7 +49,7 @@ export function watchPull() {
     if (!pulling) return;
     pulling = false;
     reset();
-    if (!(dist > 110 && locked && hasConfig())) return;
+    if (!(dist > 110 && locked)) return;
     staleShow();
     if (await refresh(true)) toast('最新に更新しました。', true);
     else spinHide();

@@ -3,7 +3,6 @@
  * 記録タブ・裏画面・スマホのシート表示中は止めて CPU の起床をなくす。
  */
 import { ui, isWide } from '../state.js';
-import { hasConfig } from '../api.js';
 import { isSheetOpen } from '../ui/sheet.js';
 import { tickHero } from '../views/list.js';
 
@@ -18,7 +17,7 @@ export function stopTick() {
 
 /** 今の画面に合わせて、秒読みを始めるか止める。onExpire は、先頭の締切を過ぎて並べ直すとき */
 export function syncTick(onExpire) {
-  if (!visible() || !hasConfig()) { stopTick(); return; }
+  if (!visible()) { stopTick(); return; }
   if (timer) return;
   timer = setInterval(() => {
     if (!visible()) { stopTick(); return; }
