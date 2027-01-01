@@ -3,23 +3,30 @@
  */
 import * as store from '../store.js';
 import * as localDb from '../local/db.js';
-import { syncEnabled } from '../prefs.js';
+import { syncEnabled, calendarOn } from '../prefs.js';
 import { toast } from '../ui/notice.js';
 import { runId, onStop } from './run.js';
-import { sync, account } from './mods.js';
+import { sync, account, calendar } from './mods.js';
 
-/* 同期が止まっているときは、一覧の上の人のアイコンに印を付ける。開かないと気付けないため */
+/* 同期やカレンダーの登録が止まっているときは、一覧の上の人のアイコンに印を付ける。開かないと気付けないため */
 export function syncAcct() {
   const el = document.getElementById('acct');
   if (!el) return;
   const bad = sync.now ? sync.now.status().alert : false;
-  el.classList.toggle('warn', bad);
-  el.setAttribute('aria-label', bad ? 'アカウント（同期が止まっています）' : 'アカウント');
+  const cal = calendar.now ? calendar.now.calendarStatus().alert : false;
+  el.classList.toggle('warn', bad || cal);
+  el.setAttribute('aria-label', bad ? 'アカウント（同期が止まっています）' : cal ? 'アカウント（カレンダーに登録できていません）' : 'アカウント');
+}
+
+/* 同期がうまくいくたびに、カレンダーも合わせる。同期に失敗したときは、手元が古いかもしれないので送らない */
+function syncCalendar(m) {
+  if (!calendarOn() || m.status().error) return;
+  calendar.load().then((c) => c.sendCalendar()).then(syncAcct).catch(() => {});
 }
 
 function wire(m) {
   if (!runId()) return;
-  m.onStatus(syncAcct);
+  m.onStatus(() => { syncAcct(); syncCalendar(m); });
   /* ほかの端末の変更を取り込んだら、手元の一覧を読み直して描き直す */
   m.onRemoteChange(() => { store.refresh().catch(() => {}); });
   /* 止まっている印は読み込む前には分からないので、ここで付け直す */

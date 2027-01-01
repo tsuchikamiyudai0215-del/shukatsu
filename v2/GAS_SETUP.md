@@ -243,6 +243,13 @@ npx clasp create-deployment --deploymentId <デプロイ ID> --description "v2 �
 
 画面の接続設定には、`https://script.google.com/macros/s/<デプロイ ID>/exec` と `API_KEY` を入れる。
 
+### 端末内保存の端末から、カレンダーだけを登録する
+
+端末内保存で使っている端末でも、同じウェブアプリの URL と `API_KEY` で、カレンダーの登録だけを頼める。同期している端末の「アカウント」→「Google カレンダー」に入れる（端末ごとに1回）。
+
+- 最初に呼ばれたときに、対応表を置く `calendar` シートが自動で足される。`companies` と `events` のシートは読むだけで、書き換えない
+- カレンダーは、スクリプトのプロパティの `CALENDAR_ID` のものを使う
+
 ## 8. 画面を手元で試す
 
 ```

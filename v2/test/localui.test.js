@@ -1323,3 +1323,146 @@ test('同期：裏に回っている間に書き終えた分は、待たずに�
   assert.equal(R.db().length >= 2, true);
   assert.ok(db);
 });
+
+// ============================================================
+// Google カレンダーへの自動登録（js/calendar.js と gas/calendar_push.js を、つないで動かす）
+// ============================================================
+
+const calSent = (R) => R.sent.filter((x) => x.url.startsWith('https://script.google.com/')).map((x) => JSON.parse(x.body));
+const startText = (e) => new Date(e.start.getTime() + 9 * 3600000).toISOString().slice(0, 16);
+
+test('カレンダー：同期している端末で始めると登録され、締切を変える・会社を消すと追いつく。パスワードは送らない', async () => {
+  const e = await imp('../js/e2ee.js');
+  const T = mk();
+  const R = await boot({ gas: T, seed: [{ name: 'KDDI', stage: 'ES', dueAt: '2030-01-03T23:59', pw: 'himitsu-pw' }],
+    ls: { sk2_sync_ep: SYNC_EP, sk2_sync_key: e.newSyncKey() } });
+  await R.sync.syncNow('test');
+  assert.equal(calSent(R).length, 0, '始めるまでは GAS に何も送らない');
+  await openData(R);
+  /* 鍵が違えば始めない */
+  R.$('#dCalEp').value = GAS_EP;
+  R.$('#dCalKey').value = 'chigau';
+  R.click('[data-act="d-cal-on"]');
+  await until(() => /鍵が違います/.test(R.toast()));
+  assert.equal(R.w.localStorage.getItem('sk2_cal'), null);
+  assert.equal(T.live().length, 0);
+  R.$('#dCalEp').value = GAS_EP;
+  R.$('#dCalKey').value = 'secret-key';
+  R.click('[data-act="d-cal-on"]');
+  await until(() => R.$('[data-act="d-cal-now"]'));
+  assert.equal(T.live().length, 1);
+  assert.equal(startText(T.live()[0]), '2030-01-03T23:59');
+
+  /* 締切を変えると、何も押さなくても、同じ予定が動く */
+  const backend = await imp('../js/local/backend.js');
+  const c = backend.route('getData').companies[0];
+  const id = T.live()[0].id;
+  assert.equal(backend.route('mutate', { id: c.id, op: 'setDue', args: { dueAt: '2030-01-06T23:59' }, updatedAt: c.updatedAt }).ok, true);
+  await until(() => startText(T.live()[0]) === '2030-01-06T23:59', 5000);
+  assert.equal(T.live()[0].id, id);
+
+  /* 変わっていない同期では、GAS に送らない */
+  await sleep(50);
+  const n = calSent(R).length;
+  await R.sync.syncNow('test');
+  await sleep(50);
+  assert.equal(calSent(R).length, n);
+  assert.ok(!R.sent.some((x) => String(x.body).includes('himitsu-pw')));
+
+  /* 会社が残っているときに1社消すと、その予定も消える */
+  backend.route('addCompany', { name: '残る会社', stage: 'ES', dueAt: '2030-02-01T12:00' });
+  await until(() => T.live().length === 2, 5000);
+  backend.route('deleteCompany', { id: c.id });
+  await until(() => T.live().length === 1, 5000);
+  assert.match(T.live()[0].title, /残る会社/);
+});
+
+test('カレンダー：失敗が続いたら人のアイコンに印を付け、つながれば次の同期で登録して消す。ログアウトしたら送らない', async () => {
+  const e = await imp('../js/e2ee.js');
+  const T = mk();
+  const R = await boot({ gas: T, seed: [{ name: 'A社', stage: 'ES', dueAt: '2030-01-03T23:59' }],
+    ls: { sk2_sync_ep: SYNC_EP, sk2_sync_key: e.newSyncKey(), sk2_mode: 'local', sk2_ep: GAS_EP, sk2_key: 'secret-key', sk2_cal: '1' } });
+  const cal = await imp('../js/calendar.js');
+  await until(() => T.live().length === 1);
+  await cal.sendCalendar();
+  const made = T.calendars[Object.keys(T.calendars)[0]];
+  const make = made.createEvent;
+  made.createEvent = () => { throw new Error('混み合い'); };
+  const backend = await imp('../js/local/backend.js');
+  backend.route('addCompany', { name: 'B社', stage: 'ES', dueAt: '2030-02-01T12:00' });
+  const warn = () => R.$('#acct').classList.contains('warn');
+  for (let i = 0; i < 3; i++) { await R.sync.syncNow('test'); await cal.sendCalendar(); await sleep(20); }
+  await until(warn);
+  assert.match(R.$('#acct').getAttribute('aria-label'), /カレンダー/);
+  made.createEvent = make;
+  await R.sync.syncNow('test');
+  await until(() => T.live().length === 2);
+  await until(() => !warn());
+
+  R.sync.clearSync();
+  const n = calSent(R).length;
+  await cal.sendCalendar(true);
+  assert.equal(calSent(R).length, n);
+  assert.equal(R.w.localStorage.getItem('sk2_cal'), null);
+});
+
+test('カレンダー：読めないデータがある端末では、手で押しても送らない（読めない会社の予定を消さないため）', async () => {
+  const e = await imp('../js/e2ee.js');
+  const T = mk();
+  const env = { DB: null, OPEN_REGISTRATION: '1' };
+  const ls = { sk2_sync_ep: SYNC_EP, sk2_sync_key: e.newSyncKey(), sk2_mode: 'local', sk2_ep: GAS_EP, sk2_key: 'secret-key', sk2_cal: '1' };
+  const A = await boot({ gas: T, ls, seed: [{ name: 'A社', stage: 'ES', dueAt: '2030-01-03T23:59' }, { name: 'B社', stage: 'ES', dueAt: '2030-01-04T23:59' }] });
+  await until(() => T.live().length === 2);
+  env.DB = A.env.DB;
+  const id = (await imp('../js/local/backend.js')).route('getData').companies[0].id;
+  A.stop();
+  const ct = (await env.DB.prepare('SELECT ct FROM records WHERE id = ?').bind(id).first()).ct;
+  await env.DB.prepare('UPDATE records SET ct = ? WHERE id = ?').bind((ct[0] === 'A' ? 'B' : 'A') + ct.slice(1), id).run();
+  const B = await boot({ env, gas: T, ls });
+  await until(() => B.db().length);
+  await sleep(100);
+  await openData(B);
+  const n = calSent(B).length;
+  B.click('[data-act="d-cal-now"]');
+  await until(() => /読めないデータ/.test(B.toast()));
+  assert.equal(calSent(B).length, n);
+  assert.equal(T.live().length, 2);
+});
+
+test('カレンダー：2台で使っても二重にならず、古いままの端末の中身で戻らない', async () => {
+  const e = await imp('../js/e2ee.js');
+  const T = mk();
+  const env = { DB: D1.makeD1(), OPEN_REGISTRATION: '1' };
+  const ls = { sk2_sync_ep: SYNC_EP, sk2_sync_key: e.newSyncKey(), sk2_mode: 'local', sk2_ep: GAS_EP, sk2_key: 'secret-key', sk2_cal: '1' };
+  const backend = await imp('../js/local/backend.js');
+  const cal = await imp('../js/calendar.js');
+  const keep = (R) => Object.fromEntries(Object.keys(R.w.localStorage).map((k) => [k, R.w.localStorage.getItem(k)]));
+  const A = await boot({ env, gas: T, ls, seed: [{ name: 'KDDI', stage: 'ES', dueAt: '2030-01-03T23:59' }] });
+  await until(() => T.live().length === 1);
+  await cal.sendCalendar();
+  const old = keep(A);
+  A.stop();
+
+  const B = await boot({ env, gas: T, ls });
+  await until(() => B.db().length);
+  await cal.sendCalendar();
+  const c = backend.route('getData').companies[0];
+  backend.route('mutate', { id: c.id, op: 'setDue', args: { dueAt: '2030-01-06T23:59' }, updatedAt: c.updatedAt });
+  await until(() => startText(T.live()[0]) === '2030-01-06T23:59', 5000);
+  assert.equal(T.live().length, 1);
+  await cal.sendCalendar();
+  B.stop();
+
+  /* 古い中身のまま、同期先にだけつながらない端末が送ろうとしても、GAS が断る */
+  delete old.sk2_cal_sent;
+  const A2 = await boot({ env, gas: T, ls: old, offline: true });
+  A2.net.down = false;
+  await cal.sendCalendar(true);
+  assert.equal(calSent(A2).length, 1);
+  assert.equal(startText(T.live()[0]), '2030-01-06T23:59');
+  /* 同期で追いつくと、そのまま何も変わらない */
+  await A2.sync.syncNow('test');
+  await cal.sendCalendar();
+  assert.equal(T.live().length, 1);
+  assert.equal(startText(T.live()[0]), '2030-01-06T23:59');
+});

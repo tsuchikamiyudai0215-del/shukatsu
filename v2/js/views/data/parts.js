@@ -4,8 +4,9 @@
  */
 import { html } from '../../html.js';
 import { section, rowBtn } from '../ig.js';
-import { isLocal, externalOn } from '../../prefs.js';
-import { hasGasConfig } from '../../api.js';
+import { isLocal, externalOn, syncEnabled } from '../../prefs.js';
+import { hasGasConfig, config } from '../../api.js';
+import { calendarStatus } from '../../calendar.js';
 import * as sync from '../../sync/engine.js';
 import { LOGIN_PW_MIN } from '../../e2ee.js';
 import { makeQr, qrPath } from '../../qr.js';
@@ -34,7 +35,7 @@ export function placeSection() {
   const rows = local
     ? html`${rowBtn('d-to-gas', hasGasConfig() ? 'GAS の互換モードに戻す' : 'GAS の互換モードにする', 'blue')}`
     : html`${rowBtn('d-to-local', 'GAS のデータを取り込んで端末内に切り替える', 'blue')}`;
-  return section('building', 'var(--blue)', 'データの置き場所', html`<div class="ig-body">${note('今の置き場所：' + now)}${local && note('この端末だけで使うなら、ログインも接続設定も要りません。オフラインでも追加・編集・削除ができます。カレンダーへの自動登録と Drive のフォルダ作りは、GAS の互換モードだけの機能です。')}${!local && html`<label class="dcheck"><span>パスワードも取り込む（1社ずつ取りに行くので時間がかかります）</span><input type="checkbox" class="sw" id="dPwImport"></label>`}</div>${rows}`);
+  return section('building', 'var(--blue)', 'データの置き場所', html`<div class="ig-body">${note('今の置き場所：' + now)}${local && note('この端末だけで使うなら、ログインも接続設定も要りません。オフラインでも追加・編集・削除ができます。Drive のフォルダ作りは、GAS の互換モードだけの機能です。')}${!local && html`<label class="dcheck"><span>パスワードも取り込む（1社ずつ取りに行くので時間がかかります）</span><input type="checkbox" class="sw" id="dPwImport"></label>`}</div>${rows}`);
 }
 
 /* 連携リンクでつなぐ行 */
@@ -85,6 +86,18 @@ function signedIn(st, qrOpen) {
 export function syncSection(qrOpen) {
   const st = sync.status();
   return st.enabled ? signedIn(st, qrOpen) : signedOut(st.error);
+}
+
+/* Google カレンダーへの自動登録。同期している端末にだけ出す（理由は prefs.js の calendarOn） */
+export function calendarSection() {
+  if (!syncEnabled()) return html``;
+  const s = calendarStatus();
+  if (s.on) {
+    const left = s.left.length > 0 && note('前に作った予定のうち、今のアプリに会社が無い分はカレンダーに残しています：' + s.left.slice(0, 8).join('、') + (s.left.length > 8 ? ' ほか' : '') + '。要らなければカレンダーで消してください。');
+    return section('day', 'var(--hot)', 'Google カレンダー', html`<div class="ig-body">${note('締切と予定を、カレンダーに自動で登録しています。最後に合わせた時刻：' + fmtTime(s.at))}${s.error && html`<div class="dnote derr" role="alert">${s.error}</div>`}${left}</div>${rowBtn('d-cal-now', '今すぐカレンダーを合わせる', 'blue')}${rowBtn('d-cal-off', '自動登録をやめる', 'red')}`);
+  }
+  const c = config();
+  return section('day', 'var(--hot)', 'Google カレンダー', html`<div class="ig-body">${note('締切と予定を変えるたびに、カレンダーへ自動で登録します。登録は自分の GAS がします。会社名・日時・マイページの URL・ログイン ID が自分の Google に渡ります。パスワードは渡しません。')}<div class="lab">ウェブアプリの URL</div><input class="f" id="dCalEp" aria-label="ウェブアプリの URL" inputmode="url" autocomplete="off" placeholder="https://script.google.com/macros/s/.../exec" value="${c.ep}"><div class="lab">鍵</div><input class="f" id="dCalKey" type="password" aria-label="鍵" autocomplete="off" placeholder="${c.key ? '保存済み（変えるときだけ入力）' : 'スクリプトのプロパティの API_KEY'}"></div>${rowBtn('d-cal-on', 'カレンダーに自動で登録する', 'blue')}`);
 }
 
 export function extSection() {

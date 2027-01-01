@@ -69,8 +69,11 @@ function updateCalEvent_(ev, item) {
  * 戻り値：{ cal: 新しい対応表, failed: 失敗した数 }
  */
 function syncCalendar_(company, events, now) {
-  var current = company.cal || {};
-  var desired = Domain.desiredCalendar(company, events, now);
+  return applyCalendar_(Domain.desiredCalendar(company, events, now), company.cal || {});
+}
+
+/* あるべき予定と今の対応表から、カレンダーを合わせる。端末内保存の端末から届いた予定（calendar_push.js）もここを通す */
+function applyCalendar_(desired, current) {
   var diff = Domain.calendarDiff(desired, current);
   var next = {};
   var failed = 0;

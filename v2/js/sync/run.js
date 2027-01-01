@@ -15,8 +15,8 @@ const ASK_FIRST_MS = 10 * 60000;
 /* サーバーの上限（worker の MAX_RECORDS と同じ）。知らせの文言にだけ使う */
 const LIMIT_TEXT = '500件';
 
-/* 届いた分を開く。読めた分と、読めなかった件数を返す。サーバーにあった id は seen に入れる */
-async function openAll(encKey, list, seen) {
+/* 届いた分を開く。読めた分と、読めなかった件数を返す。サーバーにあった id は seen に、読めないままの id は lost に入れる */
+async function openAll(encKey, list, seen, lost) {
   const incoming = [];
   let unread = 0;
   for (const w of list) {
@@ -24,10 +24,12 @@ async function openAll(encKey, list, seen) {
       const r = await unwrap(encKey, w);
       incoming.push(r);
       seen.add(r.id);
+      lost.delete(r.id);
     } catch (e) {
       /* 鍵の違うものや書き換えられたものは取り込まない。消しもしない（手元の分を守る） */
       unread++;
       seen.add(String(w && w.id));
+      lost.add(String(w && w.id));
     }
   }
   return { incoming, unread };
@@ -74,6 +76,10 @@ async function syncOnce() {
   S.fresh = '';
   let hold = !fresh && (fullFloor != null || gap < 0 || gap > ASK_FIRST_MS);
   const seen = new Set();
+  /* 読めないレコードは次の同期ではもう届かないので、id を控えておく。あるうちは手元が全部そろっていないと分かるように
+     （カレンダーの登録は、手元に無い会社の予定を消すので、そろっていないと送れない） */
+  const lost = new Set(fullFloor != null ? [] : meta().unread || []);
+  const keep = () => setMeta({ cursor, unread: lost.size ? [...lost] : undefined });
   const skip = new Set();
   let changed = false, sent = 0, got = 0, bad = 0, warn = '', clockRetried = false;
   for (let round = 0; round < MAX_ROUNDS; round++) {
@@ -99,6 +105,7 @@ async function syncOnce() {
       /* 取り直しの途中でもう一度言われたら、それまでに見た分は数えない。その間に消されて片付けられた分を、
          「サーバーにある」と思って残してしまうため（このあと受け付けられた分と、取り直した分だけで数え直す） */
       seen.clear();
+      lost.clear();
     }
     const acc = res.accepted || [];
     records.accepted(acc);
@@ -108,7 +115,7 @@ async function syncOnce() {
     acc.forEach((a) => seen.add(a.id));
     /* サーバーの方が新しかった分は、取り込んで手元を合わせる。読めなかったときも、この同期ではもう送らない */
     (res.rejected || []).forEach((w) => skip.add(String(w && w.id)));
-    const { incoming, unread } = await openAll(encKey, (res.records || []).concat(res.rejected || []), seen);
+    const { incoming, unread } = await openAll(encKey, (res.records || []).concat(res.rejected || []), seen, lost);
     bad += unread;
     check();
     if (incoming.length) {
@@ -118,7 +125,7 @@ async function syncOnce() {
     }
     if (Number.isSafeInteger(res.cursor)) cursor = res.cursor;
     /* 取り直しの途中は目印を残さない（途中で止まったら、次は 0 から） */
-    if (fullFloor == null) setMeta({ cursor });
+    if (fullFloor == null) keep();
     const invalid = res.invalid || [];
     invalid.forEach((x) => skip.add(String(x.id)));
     warn = invalidText(invalid) || warn;
@@ -134,7 +141,7 @@ async function syncOnce() {
       if (dropped.length) changed = true;
       if (!fresh && records.restampLate(seen)) changed = true;
       fullFloor = null;
-      setMeta({ cursor });
+      keep();
     }
     hold = false;
     if (!db.outbox().some((r) => !skip.has(r.id))) break;

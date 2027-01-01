@@ -1503,3 +1503,132 @@ test('カレンダーの予定は、変わったところだけ書き換える�
   /* 件名だけ。説明・時刻・リマインダーは同じなので書かない */
   assert.equal(T.calCalls.update - before, 1);
 });
+
+// ============================================================
+// 端末内保存の端末からの、カレンダーの登録（calendar_push.js）
+// ============================================================
+
+const DomainS = require('../shared/domain.js');
+/* 端末が送る形（js/calendar.js の payload と同じ） */
+const co = (id, f) => Object.assign({ id, name: id + '社', term: '本選考', status: 'todo', stage: 'ES', dueAt: '2030-01-10T12:00', dueHasTime: true, url: '', loginId: '' }, f);
+const push = (T, rev, cs, evs = []) => T.api('syncCalendar', { rev, companies: cs.map((c) => ({
+  id: c.id, name: c.name, term: c.term, closed: DomainS.isClosed(c), items: DomainS.desiredCalendar(c, evs, new Date()) })) });
+const titles = (T) => T.live().map((e) => e.title).sort();
+
+test('端末からの登録：作る・直す・消すを差分だけで行い、会社と予定のシートには書かない', () => {
+  const T = mk();
+  const ev = { id: 'e1', companyId: 'b', kind: '面接', startAt: '2030-02-01T10:00', endAt: '', place: '本社' };
+  assert.deepEqual(push(T, 10, [co('a'), co('b', { status: 'waiting' })], [ev]), { ok: true, failed: 0, left: [] });
+  assert.deepEqual(titles(T), ['【就活】a社 (ES) 締め切り', '【面接】b社']);
+  assert.deepEqual(T.live().find((e) => /締め切り/.test(e.title)).reminders, [5760, 2880]);
+  /* 同じ内容なら、カレンダーに何も問い合わせない */
+  T.resetCalls();
+  push(T, 11, [co('a'), co('b', { status: 'waiting' })], [ev]);
+  assert.deepEqual(T.calCalls, { create: 0, update: 0, remove: 0, get: 0 });
+  /* 締切を動かすと、作り直さずに動く */
+  const id = T.live().find((e) => /a社/.test(e.title)).id;
+  push(T, 12, [co('a', { dueAt: '2030-01-13T12:00' }), co('b', { status: 'waiting' })], [ev]);
+  assert.equal(T.allEvents[id].start.getTime(), jst('2030-01-13T12:00').getTime());
+  /* 完了にすると締切が、見送りにすると先の予定が消える */
+  push(T, 13, [co('a', { status: 'waiting' }), co('b', { status: 'skipped' })], [ev]);
+  assert.deepEqual(titles(T), []);
+  assert.deepEqual(T.rows('companies'), []);
+});
+
+test('端末からの登録：アプリで消した会社の予定を消す。手で入れた予定には触らない', () => {
+  const T = mk();
+  T.calendars[DEV_CAL].createEvent('自分で入れた予定', jst('2030-01-10T12:00'), jst('2030-01-10T13:00'));
+  push(T, 10, [co('a'), co('b')]);
+  push(T, 11, [co('b')]);
+  assert.deepEqual(titles(T), ['【就活】b社 (ES) 締め切り', '自分で入れた予定'].sort());
+  assert.deepEqual(T.rows('calendar').map((r) => r.id).sort(), ['_meta', 'b']);
+});
+
+test('端末からの登録：前より古い内容は断る。空の一覧や、形の違うものも受けない', () => {
+  const T = mk();
+  push(T, 20, [co('a', { dueAt: '2030-01-13T12:00' })]);
+  assert.deepEqual(push(T, 19, [co('a')]), { ok: true, stale: true });
+  assert.equal(T.live()[0].start.getTime(), jst('2030-01-13T12:00').getTime());
+  assert.equal(push(T, 21, []).ok, false);
+  assert.equal(T.api('syncCalendar', { rev: 'x', companies: [{ id: 'a' }] }).ok, false);
+  assert.equal(T.api('syncCalendar', { rev: 30, companies: [{ id: 'a', items: [{ key: '__proto__' }] }] }).ok, false);
+  assert.equal(T.api('syncCalendar', { rev: 30, companies: [{ id: '_meta' }] }).ok, false);
+  assert.equal(T.live().length, 1);
+});
+
+test('端末からの登録：シートで使っていたころの予定を引き継ぎ、二重にしない', () => {
+  const T = mk();
+  const a = addCo(T, { name: 'KDDI', stage: 'ES', dueAt: '2030-01-03T23:59' });
+  const b = addCo(T, { name: 'B社', dueAt: '2030-01-05T12:00' });
+  addCo(T, { name: '今は無い会社', dueAt: '2030-01-06T12:00' });
+  const e1 = T.api('addEvent', { companyId: b.id, kind: '説明会', startAt: '2030-03-01T10:00' });
+  assert.equal(e1.ok, true, e1.error);
+  T.api('addEvent', { companyId: b.id, kind: '面談', startAt: '2030-03-05T10:00' });
+  const before = Object.fromEntries(T.live().map((e) => [e.title, e.id]));
+  const sheet = JSON.stringify(T.rows('companies'));
+  T.resetCalls();
+  /* KDDI は締切が動き、B社は説明会が動いて面談が消えた。予定の id は振り直してある */
+  const r = push(T, 10, [co('k', { name: 'KDDI', stage: 'ES', dueAt: '2030-01-06T23:59' }), co('b', { name: 'B社', stage: b.stage, dueAt: '2030-01-05T12:00' })],
+    [{ id: 'new-1', companyId: 'b', kind: '説明会', startAt: '2030-03-02T10:00', endAt: '' }]);
+  assert.deepEqual(r, { ok: true, failed: 0, left: ['今は無い会社'] });
+  assert.equal(T.calCalls.create, 0);
+  const k = T.live().find((e) => /KDDI/.test(e.title));
+  assert.equal(k.id, before['【就活】KDDI (ES) 締め切り']);
+  assert.equal(k.start.getTime(), jst('2030-01-06T23:59').getTime());
+  const s = T.live().find((e) => /説明会/.test(e.title));
+  assert.equal(s.id, before['【説明会】B社']);
+  assert.equal(s.start.getTime(), jst('2030-03-02T10:00').getTime());
+  assert.ok(!T.live().some((e) => /面談/.test(e.title)));
+  assert.ok(T.live().some((e) => /今は無い会社/.test(e.title)), '勝手に消さない');
+  assert.equal(JSON.stringify(T.rows('companies')), sheet, '控えのシートは書き換えない');
+  /* 引き継ぐのは最初だけ。あとで同じ名前の会社を足しても、前の予定とはつながない */
+  assert.equal(push(T, 11, [co('k', { name: 'KDDI' }), co('z', { name: '今は無い会社' })]).left, undefined);
+  assert.equal(T.live().filter((e) => /今は無い会社/.test(e.title)).length, 2);
+  assert.equal(a.name, 'KDDI');
+});
+
+test('端末からの登録：時間切れなら続きを頼み、もう一度呼ぶと残りが済む。落選の会社の終わった予定を、あとから作らない', () => {
+  const T = mk();
+  const real = Date.now;
+  let t = real();
+  T.ctx.Date = class extends Date { constructor(...a) { super(...(a.length ? a : [t])); } static now() { return (t += 6000); } };
+  const cs = ['a', 'b', 'c', 'd', 'e'].map((x) => co(x));
+  let r, n = 0;
+  do { r = push(T, 10, cs); n++; } while (r.more && n < 20);
+  assert.ok(n > 1, '区切られている');
+  assert.equal(r.failed, 0);
+  assert.equal(T.live().length, 5);
+  T.ctx.Date = Date;
+  const past = { id: 'p1', companyId: 'f', kind: '面接', startAt: '2020-02-01T10:00', endAt: '' };
+  push(T, 11, cs.concat(co('f', { status: 'failed', dueAt: '' })), [past]);
+  assert.ok(!T.live().some((e) => /f社/.test(e.title)));
+});
+
+test('端末からの登録：引き継ぎが何回かに分かれても、会社がある分は「会社が見つからない」に入れない', () => {
+  const T = mk();
+  for (const n of ['A社', 'B社', 'C社']) {
+    const c = addCo(T, { name: n, dueAt: '2030-01-05T12:00' });
+    T.api('addEvent', { companyId: c.id, kind: '面談', startAt: '2030-03-05T10:00' });
+  }
+  addCo(T, { name: '今は無い会社', dueAt: '2030-01-06T12:00' });
+  const real = Date.now;
+  let t = real();
+  T.ctx.Date = class extends Date { constructor(...a) { super(...(a.length ? a : [t])); } static now() { return (t += 9000); } };
+  let r, n = 0;
+  do { r = push(T, 10, ['A社', 'B社', 'C社'].map((x, i) => co('x' + i, { name: x, dueAt: '2030-01-07T12:00' }))); n++; } while (r.more && n < 20);
+  assert.ok(n > 1, '区切られている');
+  assert.deepEqual(r.left, ['今は無い会社']);
+  assert.equal(T.live().length, 4);
+});
+
+test('端末からの登録：カレンダーの失敗は数を返し、同じ内容でもう一度呼べば直る。パスワードの欄は持たない', () => {
+  const T = mk();
+  push(T, 10, [co('a')]);
+  const cal = T.calendars[DEV_CAL], make = cal.createEvent;
+  cal.createEvent = () => { throw new Error('混み合い'); };
+  assert.equal(push(T, 11, [co('a'), co('b')]).failed, 1);
+  cal.createEvent = make;
+  assert.equal(push(T, 11, [co('a'), co('b')]).failed, 0);
+  assert.equal(T.live().length, 2);
+  assert.deepEqual(T.sheet('calendar').d[0], ['id', 'name', 'term', 'cal']);
+});

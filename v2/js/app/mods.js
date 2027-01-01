@@ -60,6 +60,8 @@ const withInputs = (loading) => Promise.all([loading, installInputs()]).then(([m
 
 /** 同期（sync/engine.js と e2ee.js）。同期を使っていない起動では、初回描画のあとに裏で読み込む */
 export const sync = lazy(() => import('../sync/engine.js'));
+/** Google カレンダーへの自動登録。使っている端末で、同期が終わったときに読み込む */
+export const calendar = lazy(() => import('../calendar.js'));
 
 export const detail = lazy(() => withInputs(import('../views/detail.js')));
 export const add = lazy(() => withInputs(import('../views/add.js')));

@@ -19,7 +19,7 @@
  *
  * 保存するファイルや方針を変えたら VERSION を上げること。古い保存分が捨てられる。
  */
-const VERSION = 'v15';
+const VERSION = 'v16';
 /* 保存版が無いときにネットを待つ上限 */
 const NET_WAIT_MS = 4000;
 /* 裏の更新を重ねて走らせないための最小間隔 */
@@ -55,6 +55,7 @@ const CODE_URLS = [
   './js/app/startup.js',
   './js/app/tick.js',
   './js/boot.js',
+  './js/calendar.js',
   './js/e2ee.js',
   './js/fallback.js',
   './js/format.js',
@@ -113,6 +114,7 @@ const CODE_URLS = [
   './js/views/add.js',
   './js/views/data.js',
   './js/views/data/ask.js',
+  './js/views/data/calendar.js',
   './js/views/data/common.js',
   './js/views/data/link.js',
   './js/views/data/login.js',

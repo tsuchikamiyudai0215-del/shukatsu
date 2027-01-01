@@ -27,7 +27,9 @@ var ACTIONS = {
   addEvent:      { fn: addEvent_ },
   deleteEvent:   { fn: deleteEvent_ },
   moveEvent:     { fn: moveEvent_ },
-  setPassword:   { fn: setPassword_, cache: false }
+  setPassword:   { fn: setPassword_, cache: false },
+  /* 別のファイル（calendar_push.js）の関数。GAS はファイルを順に読むので、ここで名前を書くとまだ無い。呼ぶときに探す */
+  syncCalendar:  { fn: function (args) { return pushCalendar_(args); }, cache: false }
 };
 
 function doPost(e) {

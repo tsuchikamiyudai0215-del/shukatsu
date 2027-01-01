@@ -6,7 +6,7 @@ import { showSheet } from '../../ui/sheet.js';
 import { canStage, appendHtml, createStage } from '../../ui/stage.js';
 import { isEditing } from '../../ui/editing.js';
 import * as sync from '../../sync/engine.js';
-import { syncSection, placeSection, extSection, backupSection, aboutSection, welcomeBody } from './parts.js';
+import { syncSection, calendarSection, placeSection, extSection, backupSection, aboutSection, welcomeBody } from './parts.js';
 
 /* 開いている「アカウント」の中身の箱。閉じる動きの途中なら null */
 const dataBody = () => document.querySelector('#sheet .sheet:not(.out) > .dataView > .dataBox');
@@ -27,7 +27,7 @@ export function renderData(msg) {
   stage.cancel();
   const box = dataBody();
   const top = html`${msg && html`<div class="setupErr" role="alert">${msg}</div>`}${syncSection(qrOpen)}`;
-  const rest = [placeSection, extSection, backupSection, aboutSection];
+  const rest = [calendarSection, placeSection, extSection, backupSection, aboutSection];
   if (box) {
     /* 押したボタンごと描き直すと、読み上げやキーボードの位置がページの先頭に戻ってしまう。見出しに移しておく */
     const move = box.contains(document.activeElement);

@@ -243,6 +243,29 @@ const GROUPS = {
     t.check('押すと、その会社の詳細が開く', (await next.ask("document.querySelector('#side').textContent.includes('出る会社')")) === 'true');
     await next.close();
   },
+  /* GAS は手元のサーバーの模擬環境。本物のカレンダーには触らない */
+  async カレンダー(t, d) {
+    const [w, e] = await d.pair();
+    const gas = t.page.replace('/v2/', '/api'), st = "localStorage.getItem('sk2_cal_state')||'{}'";
+    const rev = async () => (await (await fetch(gas, { method: 'POST', body: JSON.stringify({ key: 'dev-key', action: 'syncCalendar', args: { rev: 1, companies: [{ id: 'x' }] } }) })).json()).stale === true;
+    await d.account(w);
+    await w.fill('#dCalEp', gas); await w.fill('#dCalKey', 'chigau'); await w.click('[data-act=d-cal-on]'); await w.nap(1500);
+    t.check('鍵が違えば始まらない', (await w.ask("localStorage.getItem('sk2_cal')+document.getElementById('toast').textContent")) === 'null鍵が違います。');
+    for (const a of [w, e]) {
+      if (a === e) await d.account(e);
+      await a.fill('#dCalEp', gas); await a.fill('#dCalKey', 'dev-key'); await a.click('[data-act=d-cal-on]');
+      await a.until("document.querySelector('[data-act=d-cal-now]')");
+      const s = JSON.parse(await a.ask(st));
+      t.check((a === w ? 'Windows 版' : '今のアプリ') + 'で始めると登録される', s.at > 0 && !s.error, [JSON.stringify(s)]);
+    }
+    t.check('GAS が受け取った所を覚えていて、古い内容を断る', await rev());
+    const at = JSON.parse(await w.ask(st)).at;
+    await w.click('[data-act=d-close]'); await w.nap(900);
+    await d.add(w, 'あとから足した会社'); await d.settle(w, e);
+    const s = JSON.parse(await w.ask(st));
+    t.check('会社を足すと、何も押さなくても送る', s.at > at && !s.error, [JSON.stringify(s)]);
+    await w.close();
+  },
   async ログアウト(t, d) {
     const w = new Win(t, 'a');
     await d.signup(w); await d.add(w, '元の会社'); await d.settle(w);

@@ -39,3 +39,7 @@ export function setExternal(on) { storage.set('ext', on ? '1' : '0'); }
 export function syncEnabled() {
   return isLocal() && !!storage.get('sync_ep', '') && !!storage.get('sync_key', '');
 }
+
+/* 端末内保存で、Google カレンダーへの自動登録を使っているか（js/calendar.js）。同期しているときだけにするのは、
+   ログアウトして古くなっていく端末が、ほかの端末の入れた予定を昔の中身に戻さないように */
+export function calendarOn() { return syncEnabled() && storage.get('cal', '') === '1'; }

@@ -4,7 +4,7 @@
  * オフラインでも、ここはその場で終わる。クラウドへ送るのは同期（js/sync/engine.js）の仕事。
  *
  * 処理は companies.js（会社）と events.js（予定）、レコードの読み書きは records.js、保存領域は db.js。
- * GAS と違うところ：Google カレンダーへの登録と Drive のフォルダ作りはしない（どちらも GAS の機能）。
+ * GAS と違うところ：Drive のフォルダ作りはしない。Google カレンダーへの登録は、同期のあとで js/calendar.js が受け持つ。
  */
 import * as db from './db.js';
 import { has, viewCompanies } from './records.js';
