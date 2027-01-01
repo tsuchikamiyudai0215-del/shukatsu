@@ -442,6 +442,14 @@ test('新しい会社は初期のルートの ES から。最後まで通ると�
 // そのほかの書き換え
 // ============================================================
 
+test('書類フォルダのリンク：http(s) だけを入れられ、空にすると外れる。予定には触らない', () => {
+  const n = D.apply(co(), { type: 'setFolder', url: ' https://drive.google.com/drive/folders/x ' }, NOW);
+  assert.equal(n.folderUrl, 'https://drive.google.com/drive/folders/x');
+  assert.equal(D.apply(n, { type: 'setFolder', url: '' }, NOW).folderUrl, '');
+  assert.throws(() => D.apply(co(), { type: 'setFolder', url: 'javascript:alert(1)' }, NOW), /https:\/\//);
+  assert.equal(D.touchesEvents('setFolder'), false);
+});
+
 test('マイページ・業種・ドメイン・ロゴ・改名', () => {
   let n = D.apply(co(), { type: 'setInfo', url: ' https://a.example/ ', loginId: ' id1 ' }, NOW);
   assert.equal(n.url, 'https://a.example/');

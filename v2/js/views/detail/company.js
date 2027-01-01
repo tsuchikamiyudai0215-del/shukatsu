@@ -52,6 +52,12 @@ export const companyActions = {
     act('setDue', { dueAt: '' }, ev ? '締切を未定にして、予定も削除しました。' : '締切を未定にしました。', c.id);
   },
   'set-info': () => act('setInfo', { url: val('coUrl'), loginId: val('coId') }, 'マイページを保存しました。'),
+  'set-folder': () => {
+    const input = field('coFolder'), url = val('coFolder');
+    /* 入力中は描き直しを待つ作りなので、先に入力を終えて、概要のボタンがすぐ出るようにする */
+    if (input) input.blur();
+    act('setFolder', { url }, url ? 'フォルダを保存しました。' : 'フォルダを外しました。');
+  },
   'set-industry': () => {
     const v = val('indVal');
     /* 入力中は描き直しを待つ作りなので、先に入力を終えて、プルダウンに今の業種が出るようにする */

@@ -144,6 +144,7 @@ function changeOf(c, r, r2) {
     ['setDue', { dueAt: pick(DUES, r2), hasTime: r2 > 0.5 }],
     ['setDue', { dueAt: pick(DUES.slice(1), r2), hasTime: true }],
     ['setIndustry', { industry: '業種' + Math.floor(r2 * 9) }],
+    ['setFolder', { url: r2 < 0.3 ? '' : 'https://drive.example/' + Math.floor(r2 * 9) }],
     ['setInfo', { url: 'https://example.com/' + Math.floor(r2 * 9), loginId: 'id' + Math.floor(r2 * 9) }],
     ['setLink', { stage: pick(route, r2), on: r2 > 0.3 }],
     ['removeStage', { stage: pick(route, r2) }],

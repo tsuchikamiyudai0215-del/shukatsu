@@ -497,6 +497,13 @@ var Domain = (function () {
       c.loginId = str(op.loginId).trim();
     },
 
+    /* 書類フォルダ（Google Drive など）のリンク。空にすると、概要のボタンも消える */
+    setFolder: function (c, op) {
+      var url = str(op.url).trim();
+      checkUrl(url);
+      c.folderUrl = url;
+    },
+
     setIndustry: function (c, op) { c.industry = str(op.industry).trim(); },
 
     setDomain: function (c, op) { c.domain = str(op.domain).trim(); },
@@ -850,9 +857,9 @@ var Domain = (function () {
     if (days.length === 1) { var d1 = copy(days[0]); d1.link = 'due'; out.write.push(d1); }
   }
 
-  /* 業種・ドメイン・つなぐ印・ロゴは、締切・予定・カレンダーのどれにも出ない。
+  /* 業種・ドメイン・つなぐ印・ロゴ・書類フォルダは、締切・予定・カレンダーのどれにも出ない。
      この操作では GAS が予定を読まずに会社の行だけを書けるので、保存が速くなる */
-  var QUIET_OPS = { setIndustry: 1, setDomain: 1, setLink: 1, setLogo: 1 };
+  var QUIET_OPS = { setIndustry: 1, setDomain: 1, setLink: 1, setLogo: 1, setFolder: 1 };
   function touchesEvents(type) { return QUIET_OPS[str(type)] !== 1; }
 
   var FINISH_OPS = { done: 1, pass: 1, fail: 1, skip: 1, join: 1, advance: 1 };

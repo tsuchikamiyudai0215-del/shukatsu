@@ -1017,6 +1017,22 @@ test('「取り消す」は、もう送ったあとなら取り消せないと�
   R.stop();
 });
 
+test('設定：書類フォルダのリンクを貼ると概要にボタンが出て、空にすると消える', async () => {
+  const R = await boot();
+  const link = () => R.$$('#sheet a.big').find((a) => a.textContent === '書類フォルダ');
+  const save = (v) => { R.$('#sheet #coFolder').focus(); R.$('#sheet #coFolder').value = v; R.click('#sheet [data-act="set-folder"]'); };
+  R.click(`.row[data-id="${R.ids.a}"]`);
+  assert.equal(link(), undefined);
+  save('drive.google.com/x');                                    // https:// が無いものは保存しない
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(company(R, R.ids.a).folderUrl, '');
+  save(' https://drive.google.com/drive/folders/x ');
+  await until(() => company(R, R.ids.a).folderUrl === 'https://drive.google.com/drive/folders/x');
+  await until(() => link() && link().getAttribute('href') === 'https://drive.google.com/drive/folders/x');
+  save('');
+  await until(() => company(R, R.ids.a).folderUrl === '' && !link());
+});
+
 test('概要：マイページを開く（Chrome で開く設定つき）、書類フォルダ、ログインIDをコピー', async () => {
   /* 前に取り込んだ会社には、書類フォルダの場所が入っている */
   const R = await boot({ after: (T, ids) => T.edit((recs) => { recs.find((r) => r.id === ids.a).data.folderUrl = 'https://drive.google.com/drive/folders/x'; }) });
